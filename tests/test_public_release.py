@@ -41,11 +41,19 @@ class PublicReleaseTest(unittest.TestCase):
         names = set(release.FILES)
         self.assertEqual(len(names), len(release.FILES))
         for name in names:
-            self.assertIn(Path(name).suffix, {".py", ".md", ".yaml"})
+            self.assertIn(Path(name).suffix, {".py", ".md", ".yaml", ".json"})
             self.assertTrue((ROOT / name).is_file(), name)
         for item in (ROOT / release.SKILL).rglob("*"):
             if item.suffix in {".py", ".yaml", ".md"} and item.name != "local.md":   # machine notes, git-ignored
                 self.assertIn(item.relative_to(ROOT).as_posix(), names)
+
+    def test_author_files(self):
+        self.assertEqual(len(set(release.AUTHOR)), len(release.AUTHOR))
+        for name in release.AUTHOR:
+            self.assertIn(Path(name).suffix, {".py", ".json"})
+            self.assertTrue((ROOT / name).is_file(), name)
+        self.assertEqual((PLUGIN / "tools/stock.json").read_bytes(),
+                         (ROOT / release.SKILL / "references/stock.json").read_bytes())
 
     def test_incorrect_binary_is_rejected(self):
         for data in (b"", b"MZ"+b"\0"*80):

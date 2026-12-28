@@ -1,4 +1,24 @@
-using System;using System.Collections.Generic;using System.IO;using System.Linq;using WeaponLink;
-static class AntTool{static int Main(string[] a){try{ // in out frontend(0/1) registration...
- var rep=new List<AntBank.Report>();var o=AntBank.Merge(File.ReadAllBytes(a[0]),a.Skip(3).Select(x=>AntEntry.Parse(File.ReadAllBytes(x))).OrderBy(x=>x.Name,StringComparer.Ordinal).ToList(),a[2]=="1",rep);File.WriteAllBytes(a[1],o);
- foreach(var r in rep)Console.WriteLine(r.Weapon+"\t"+r.Column+"\t"+r.Cells+"\t"+r.Clones+"\t"+r.Clips+"\t"+string.Join("|",r.Unused)+"\t"+string.Join("|",r.Notes.Distinct()));return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}}}
+using System;
+using System.IO;
+using System.Linq;
+using WeaponLink;
+
+// Preserve the old command line for scripts that only need a merged bank.
+static class AntTool {
+    static int Main(string[] args) {
+        try {
+            if (args.Length < 4 || (args[2] != "1" && args[2] != "0"))
+                throw new ArgumentException("input output frontend(0|1) registration...");
+            var folder = Path.GetDirectoryName(Path.GetFullPath(args[0]));
+            var result = Input.Merge(File.ReadAllBytes(args[0]),
+                args.Skip(3).Select(p => Input.Load(File.ReadAllBytes(p))).ToList(),
+                args[2] == "1", key => File.ReadAllBytes(Path.Combine(folder, key + ".bin")));
+            File.WriteAllBytes(args[1], result);
+            Console.WriteLine(Wire.Hash(result));
+            return 0;
+        } catch (Exception e) {
+            Console.Error.WriteLine(e);
+            return 1;
+        }
+    }
+}

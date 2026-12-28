@@ -212,13 +212,17 @@ def read_file(path):
             require(prefix not in bank_map, "Duplicate registration group")
             bank_map[prefix] = paths
             warnings.extend(reg["warnings"])
+            if reg["format"] == "7":
+                warnings.append(reg["scope"])
             declared = {name:v["key"] for name,v in reg["actions"].items()}
             declared.update({"alt."+k:v for k,v in reg["alternates"].items()})
             for name, key in declared.items():
                 info = records[key]
                 result = dict(frames=info["nominal_frames"], codec=info["codec"], layout=info["channel_key"],
                               sha256=info["record_sha256"], scope="record identity only")
-                if info["codec"] == "RAW":
+                if reg["format"] == "7":
+                    result["scope"] = "U7 stored blob identity, inspect linked channel layout separately"
+                elif info["codec"] == "RAW":
                     result.update(raw_tracks(blob, info))
                 animations[prefix+"/"+name] = result
     require(any("/mesh1p/" in m for m in meshes) and any("/mesh3p/" in m for m in meshes),

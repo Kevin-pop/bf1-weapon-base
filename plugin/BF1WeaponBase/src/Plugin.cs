@@ -14,12 +14,12 @@ using FrostySdk.Managers;
 [assembly: System.Reflection.AssemblyTitle("bf1 weapon base")]
 [assembly: System.Reflection.AssemblyProduct("bf1 weapon base")]
 [assembly: System.Reflection.AssemblyCompany("cainiao524")]
-[assembly: System.Reflection.AssemblyVersion("0.3.0.3")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.0.3")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.3-lab3")]
+[assembly: System.Reflection.AssemblyVersion("0.7.0.1")]
+[assembly: System.Reflection.AssemblyFileVersion("0.7.0.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.7.0-lab1")]
 [assembly: PluginDisplayName("bf1 weapon base")]
 [assembly: PluginAuthor("cainiao524")]
-[assembly: PluginVersion("0.3-lab3")]
+[assembly: PluginVersion("0.7.0-lab1")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Res, typeof(WeaponLink.AntHandler), (ResourceType)0x51A3C853, "")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TableHandler), ResourceType.Invalid, "InventoryData")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TextHandler), ResourceType.Invalid, "UIItemDescriptionAsset")]
@@ -46,12 +46,19 @@ public sealed class AntHandler:ICustomActionHandler {
     public HandlerUsage Usage{get{return HandlerUsage.Merge;}}
     public void SaveToMod(FrostyModWriter w,AssetEntry e){throw new NotSupportedException("Use the bf1 weapon base registration tool to build packages");}
     public IEnumerable<string> GetResourceActions(string name,byte[] data){return new[]{name+";Ant;Merge"};}
-    public object Load(object existing,byte[] d){var l=(List<AntEntry>)existing??new List<AntEntry>();l.Add(AntEntry.Parse(d));return l;}
+    public object Load(object existing,byte[] d){var l=(List<Input>)existing??new List<Input>();l.Add(Input.Load(d));return l;}
     public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
         lock(Gate){
-        var w=((List<AntEntry>)data).OrderBy(x=>x.Name,StringComparer.Ordinal).ToList(); var stock=am.GetResEntry(e.Name); Bin.Need(stock!=null,"level animation bank not found: "+e.Name);
-        var rep=new List<AntBank.Report>(); var raw=AntBank.Merge(Out.Read(am.GetRes(stock)),w,e.Name.EndsWith("/frontend_win32_antstate",StringComparison.OrdinalIgnoreCase),rep);
-        Out.Finish(e,raw,out outData); foreach(var r in rep)foreach(var u in r.Unused)Out.Log("warning: "+r.Weapon+" has clip "+u+" that its template does not use");
+        var w=((List<Input>)data).OrderBy(x=>x.Name,StringComparer.Ordinal).ToList(); var stock=am.GetResEntry(e.Name); Bin.Need(stock!=null,"level animation bank not found: "+e.Name);
+
+        string folder=e.Name.Substring(0,e.Name.LastIndexOf('/')+1);
+        Func<string,byte[]> library=key=>{
+            var sub=am.GetResEntry(folder+key+"_win32_antstate");
+            Bin.Need(sub!=null,"missing animation library "+folder+key);
+            return Out.Read(am.GetRes(sub));
+        };
+        var raw=Input.Merge(Out.Read(am.GetRes(stock)),w,e.Name.EndsWith("/frontend_win32_antstate",StringComparison.OrdinalIgnoreCase),library);
+        Out.Finish(e,raw,out outData);
         Out.Log(e.Name.Split('/').Last()+": "+w.Count+" weapon(s)"); raw=null;
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect();}
     }

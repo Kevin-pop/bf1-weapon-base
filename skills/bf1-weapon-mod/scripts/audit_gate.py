@@ -30,10 +30,11 @@ WORLD_MB = 2.0  # Reference line for one gun, not an engine limit. Largest stock
 MARK = {"ok": "通过", "bad": "失败", "flaw": "缺陷", "look": "复核", "skip": "未查"}
 # Only these stop a delivery: crashes, kicks to the menu, a failed merge, or damage to other content.
 # Any other fault is a "flaw": the file can still be handed over as a test build with the flaw listed.
-BLOCKING = {"B3", "B4", "B10", "D1", "D4", "F1", "G2", "I2", "I3", "I8", "I9", "J2", "Z1"}
+BLOCKING = {"A8", "B3", "B4", "B10", "D1", "D4", "F1", "G2", "I2", "I3", "I8", "I9", "J2", "Z1"}
 UNREADABLE = re.compile(r"\b(?:unsupported|unrecognized|unknown|unverified|no supported)\b", re.I)
 # Existing audit messages mapped to pitfall IDs. First match wins, anything else is Z1.
 RULES = [
+    ("U7 ", "A8"), ("cannot parse extended format 6/7", "A8"),
     ("wcol", "B6"), ("non-private meshes", "B3"), ("sound chunks not listed", "F1"), ("Sound / SoundRemotePlayer", "F6"),
     ("early start", "F9"), ("reload", "F9"), ("inverted", "B2"), ("winding", "B2"), ("triangle coverage", "B2"),
     ("untagged private RID", "I2"), ("duplicates RID", "I2"), ("Shared private RID", "I2"),
@@ -86,6 +87,8 @@ def grade(scope, code, state, message):
     """Turn a raw 'bad' into blocking, flaw or look. scope is the file name, 整组 or 本机."""
     if state != "bad":
         return state
+    if code == "A8":
+        return "bad"
     if scope == "整组" and UNREADABLE.search(message):
         return "look"  # The checker does not know this layout. That says nothing about the package.
     if scope == "本机" or "Inconsistent table and animation owners" in message:
@@ -323,15 +326,23 @@ def package_facts(path):
             text = head.partition(b"\0")[0].decode("utf-8-sig")
             fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
             owner = fields.get("name")
-            roots = [fields[k] for k in ("root", "world") if k in fields]
+            reg = wc.registration(head)
+            if reg["format"] == "7":
+                banks7 = reg["banks"]
+                add("D3", "ok", f"U7 ABI 1 已读取 {len(banks7)} 个目标库和 {reg['records']} 个片段")
+                add("D18", "skip", "U7 的实际通道、换弹骨架与选择器需在逐图合并后回读")
+                roots = reg["exports"]
+            else:
+                roots = [reg[k] for k in ("root", "world") if k in reg]
             wrong = [k for k in roots if bytes.fromhex(k) not in weapons]
             add("D2", "bad" if wrong or not roots else "ok",
                 "武器蓝图没有用到动画入口 " + "、".join(wrong) if wrong else "武器蓝图与动画入口一致")
-            reg = wc.registration(head)
+            if reg["format"] == "7":
+                return summary, owner, found
             if reg.get("exempt"):
                 add("A3", "look", "exempt=" + reg["exempt"] + " 需 0.2beta 或更新。合并后核对负条件及转换缓存")
             if any(k.startswith("ammo.") for k in reg["extensions"]):
-                add("A3", "look", "ammo. 余弹姿势需 0.3-lab3。前置较旧时套用会失败")
+                add("A3", "look", "旧格式余弹姿势至少需 0.3-lab3，下标超过 15 需 0.7.0-lab1")
             try:
                 extra, moved = reload_layout(f, data, banks[0])
             except wc.FAILURES as exc:
@@ -339,7 +350,9 @@ def package_facts(path):
                 add("D18", "look", f"新增换弹的骨架没有查成：{exc}")
             if extra:
                 add("D18", "look" if moved else "ok", "；".join(moved) or f"新增换弹 {'、'.join(sorted(extra))} 与原有换弹的零件骨头一致")
-            if fields.get("format") == "4":
+            if reg["format"] == "6":
+                add("A3", "look", "已读取 U6 元数据。用兼容版前置逐图检查原型、分层、分派和选路")
+            elif fields.get("format") == "4":
                 plain = [k for k, v in reg["actions"].items() if v["codec"] != "RAW" and k not in reg["alternates"]]
                 add("D4", "bad" if plain else "ok", "四张特殊图缺 RAW 替代：" + "、".join(plain) if plain
                     else "非 RAW 片段都有 RAW 替代")

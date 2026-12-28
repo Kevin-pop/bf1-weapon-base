@@ -15,6 +15,7 @@ import audit_ant
 import audit_fbmod
 import audit_reload
 import audit_world
+import audit_u7
 from audit_fbmod import digest, require, scan
 from audio_ebx import decode
 from bf1_payload import h32, objects, payload
@@ -29,6 +30,7 @@ PUBLIC = "3e9562d0b1f1ae780e0f50634ef2894006c599ad6cb3eaa4136a8f48a4e2d263"
 RELEASE = "1f5ecc7bb025c74d332a04d79e255fec753772f4cf878b8203de0dbc85aec9b4"  # 0.2 before exempt
 BETA = "5f7e40930ee480f4d7e9db8248e19824980a6239b9239b5f4f86fbf45add20c7"
 KNIFE_LAB = "675070ad3a04fef9bce419fca3bcb202acfafa6a14c3354af8e6e7cec5d5f588"
+U7 = "abb784660740409116c416d02a9ac05c2b0e6a070803ed36ddde93ee6faf76ef"
 LAB3 = "8ab0e1791b809b566478ca8bbd1cfa1c481bf3d0902ad6e8ea9f68bdc3db0d8b"  # ammo.N poses
 BRANCH = "2fe7ac36840b12f6febb18e17ccdb7895139b789cf06a4ec568459bfdf37180e"
 
@@ -41,12 +43,17 @@ def plugin_info(path):
         f.seek(0)
         sha = digest(f)
     return dict(file=path.name, sha256=sha,
-                build={LAB3: "0.3-lab3 public", BETA: "0.2beta public", KNIFE_LAB: "0.3-lab1 Knife",
+                build={U7: "0.7.0-lab1 public", LAB3: "0.3-lab3 public", BETA: "0.2beta public", KNIFE_LAB: "0.3-lab1 Knife",
                        PUBLIC: "0.1beta public", RELEASE: "0.2 public", BRANCH: "0.1beta local Mosin extension"}.get(sha, "unknown"))
 
 
 def extension_keys(entries):
     return sorted(k for k in entries if k in ("rounds", "exempt", "world") or k.startswith(("copy.", "pick.", "stage.", "ammo.")))
+
+
+def needs_linker(keys):
+    return bool({"format=7", "format=6"}.intersection(keys)) or any(
+        k.startswith("ammo.") and k[5:].isdigit() and int(k[5:]) > 15 for k in keys)
 
 
 def plugin_match(result, plugin):
@@ -56,7 +63,9 @@ def plugin_match(result, plugin):
     result["extensions"] = keys
     if plugin is not None:
         which = result["plugin"] = plugin_info(Path(plugin))
-        if any(k.startswith("ammo.") for k in keys) and which["sha256"] in (PUBLIC, RELEASE, BRANCH, BETA, KNIFE_LAB):
+        if needs_linker(keys) and which["sha256"] != U7 and which["build"] != "unknown":
+            result["errors"].append("Old plugin cannot parse extended format 6/7 or pose indices above 15. Use 0.7.0-lab1")
+        elif any(k.startswith("ammo.") for k in keys) and which["sha256"] in (PUBLIC, RELEASE, BRANCH, BETA, KNIFE_LAB):
             result["errors"].append("Old plugin cannot parse extended field ammo. Use 0.3-lab3")
         elif "exempt" in keys and which["sha256"] in (PUBLIC, RELEASE, BRANCH):
             result["errors"].append("Old plugin cannot parse extended field exempt. Use 0.2beta")
@@ -91,6 +100,44 @@ def raw_motion(data, record):
     return changed, held
 
 
+def normalize_u6(entries):
+    """Translate author metadata for inspection only. Bank-dependent operations still need a merge."""
+    names = dict(name="name", entry="root", base="template", menu="preview", category="class",
+                 track="clip", alternative="alt", borrow="use", clone="copy", select="pick",
+                 stages="stage", cycle="loop", timemap="warp", event="tag", excludeLike="exempt",
+                 pose="ammo", third="world", symbol="bind", graph="node", connect="route", motion="motion")
+    caps = dict.fromkeys(("borrow", "clone", "select"), "selection")
+    caps.update(dict.fromkeys(("stages", "cycle", "timemap", "event"), "timeline"))
+    caps.update(dict.fromkeys(("third", "symbol", "graph", "connect", "motion", "inherit"), "graph"))
+    caps.update(pose="poses", excludeLike="conditions", dispatch="dispatch", layer="layers")
+    required = set(entries.get("requires", "").split(","))
+    used = {"bank"}
+    result = {"format": "6"}
+    dispatch = set()
+    for key, value in entries.items():
+        if key in ("format", "requires", "library", "menuLibrary"):
+            continue
+        op, dot, tail = key.partition(".")
+        if op in caps:
+            used.add(caps[op])
+        if op in ("layer", "dispatch"):
+            parts = value.split("|")
+            require(tail and len(parts) == (3 if op == "layer" else 6) and all(parts), "Invalid U6 "+key)
+            if op == "dispatch":
+                require("track."+parts[0] in entries and parts[0] not in dispatch and
+                        (parts[5] == "preserve" or parts[5] == "allow" and "excludeLike" in entries),
+                        "Invalid U6 dispatch")
+                dispatch.add(parts[0])
+        elif op in ("prototype", "inherit"):
+            require(tail and (op != "inherit" or "connect."+tail not in entries), "Invalid U6 "+key)
+        else:
+            require(op in names and (not dot if op in {"name", "entry", "base", "menu", "category",
+                    "excludeLike", "third"} else tail), "Unsupported U6 operand "+key)
+            result[names[op]+dot+tail] = value
+    require(used <= required <= {"bank", *caps.values()}, "Invalid U6 capabilities")
+    return result
+
+
 def native_graph(entries):
     """Check format 5 symbol references without requiring a BF1 asset bank."""
     world = guid(entries["world"])
@@ -110,7 +157,9 @@ def native_graph(entries):
         if kind == "bind":
             require(re.fullmatch(r"(?:0|[1-9a-f][0-9a-f]{0,7})\|[^|]*", value), f"Invalid {key}")
         elif kind == "motion":
-            require(re.fullmatch(r"(?:[0-9a-fA-F]{1,8},){2}(?:[0-9]+,){3}[0-9a-fA-F]{1,8}", value), f"Invalid {key}")
+            pattern = (r"(?:[0-9a-fA-F]{1,8},){2}[0-9a-fA-F]{1,8}" if entries["format"] == "6"
+                       else r"(?:[0-9a-fA-F]{1,8},){2}(?:[0-9]+,){3}[0-9a-fA-F]{1,8}")
+            require(re.fullmatch(pattern, value), f"Invalid {key}")
         else:
             nodes[sym] = value
     require({"member", "first", "third"} <= nodes.keys() and routes, "Incomplete format 5 graph")
@@ -138,24 +187,35 @@ def native_graph(entries):
 
 
 def registration(blob, raw=False):
-    """Parse format 4 and native format 5. This transport can append alt records beyond the standalone count."""
+    """Parse Weapon Base formats 4 through 7. This transport can append alt records beyond the standalone count."""
     header, split, packed = blob.partition(b"\0")
-    require(split and 0 < len(header) <= 1 << 20 and packed, "Missing ANT header/data delimiter")
+    require(split and 0 < len(header) <= 4 << 20 and packed, "Missing ANT header/data delimiter")
     entries = {}
     for line in header.decode("utf-8-sig").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         key, eq, value = (q.strip() for q in line.partition("="))
         require(eq and key and key not in entries and value, "Malformed or repeated ANT declaration")
+        entries[key] = value
+    fmt = entries.get("format")
+    if fmt == "7":
+        rows = [line.strip() for line in header.decode("utf-8").split("\n") if line.strip()]
+        require(len(rows) == len(entries) and all(f"{k}={v}" in rows for k, v in entries.items()),
+                "U7 noncanonical registration header")
+        try:
+            return audit_u7.registration(entries, packed, raw)
+        except (ValueError, zlib.error, struct.error) as exc:
+            raise ValueError(f"U7 registration: {exc}") from exc
+    if fmt == "6":
+        entries = normalize_u6(entries)
+    for key in entries:
         require(key in {"name", "format", "template", "root", "preview", "class", "rounds", "exempt", "world"}
                 or key.startswith(("clip.", "alt.", "use.", "loop.", "warp.", "tag.", "mute.",
                                    "copy.", "pick.", "stage.", "ammo.", "node.", "route.", "bind.", "motion.")), f"Unsupported ANT field {key}")
-        entries[key] = value
-    fmt = entries.get("format")
-    require(entries.get("name") and fmt in ("4", "5"), "Unsupported BF1 Weapon Base registration")
+    require(entries.get("name") and fmt in ("4", "5", "6"), "Unsupported BF1 Weapon Base registration")
     native = any(k == "world" or k.startswith(("node.", "route.", "bind.", "motion.")) for k in entries)
-    require((fmt == "4" and entries.get("template") and not native)
-            or (fmt == "5" and "world" in entries and "template" not in entries),
+    require((fmt in ("4", "6") and entries.get("template") and not native)
+            or (fmt in ("5", "6") and "world" in entries and "template" not in entries),
             "Template and native fields do not match the format")
     graph = native_graph(entries) if native else {}
     root = guid(entries["root"])
@@ -227,7 +287,7 @@ def registration(blob, raw=False):
             warnings.append(f"{action}: check alternate timing on maps without its primary format")
     counts = {k[5:]: v for k, v in entries.items() if k.startswith("ammo.") and k != "ammo.bones"}
     if counts or "ammo.bones" in entries:
-        require("ammo.bones" in entries and 2 <= len(counts) <= 16 and set(counts) == {str(i) for i in range(len(counts))},
+        require("ammo.bones" in entries and 2 <= len(counts) <= 65535 and set(counts) == {str(i) for i in range(len(counts))},
                 "ammo.bones and consecutive ammo.0 through ammo.N required")
         for count, action in counts.items():
             require(action in actions and actions[action]["ticks"] == 1, f"ammo.{count} needs a one-tick clip.{action}")
@@ -237,7 +297,7 @@ def registration(blob, raw=False):
     result = dict(owner=entries["name"], template=entries.get("template"), root=root, format=fmt,
                   exempt=entries.get("exempt"), **graph,
                   actions=actions, alternates=backups, records=len(records), warnings=warnings,
-                  extensions=extension_keys(entries))
+                  extensions=extension_keys(entries) + (["format=6"] if fmt == "6" else []))
     if raw:
         return result, records, view
     return result
@@ -332,21 +392,36 @@ def read_owners(path, records, expected):
         errs.append(f"{len(raw_maps)} raw or unknown map replacements on a Weapon Base route")
     if not maps:
         errs.append("No Weapon Base level registrations, check route or missing animation entry")
-    if not tables or len({v["owner"] for v in registrations.values()} | tables) != 1:
-        errs.append("Inconsistent table and animation owners: tables=" + repr(sorted(tables)) +
-                    ", animations=" + repr(sorted({v["owner"] for v in registrations.values()})))
-    if len({v["root"] for v in registrations.values()}) > 1:
+    owners = {v["owner"] for v in registrations.values()}
+    if not tables or len(owners | tables) != 1:
+        message = ("Inconsistent table and animation owners: tables=" + repr(sorted(tables)) +
+                   ", animations=" + repr(sorted(owners)))
+        if len(tables) == len(owners) == len(registrations) == 1 and next(iter(registrations.values()))["format"] == "7":
+            warnings.append(message + ". Verify both independent sort keys, exports and merged inventory")
+        else:
+            errs.append(message)
+    for table in tables:
+        keys["inventory_owner", table.casefold()] = table
+    if any(v["format"] == "7" for v in registrations.values()):
+        if len(registrations) != 1:
+            errs.append("U7 expected one shared registration for all routes")
+        errs.extend("U7 "+message for message in map_errors(maps, {"map_names": list(audit_u7.inventory())}))
+    if len({v["root"] for v in registrations.values() if "root" in v}) > 1:
         warnings.append("More than one animation root in the same package")
     errs.extend(map_errors(maps, expected))
     if maps and not any("/frontend/" in k for k in maps):
         warnings.append("No frontend registration, check the preview path")
     for reg in registrations.values():
-        register(("ant_root", reg["root"]), reg["owner"])
-        if reg.get("world"):
-            register(("ant_root", reg["world"]), reg["owner"])
         keys["owner", reg["owner"].casefold()] = reg["owner"]
-        for v in [d["key"] for d in reg["actions"].values()] + list(reg["alternates"].values()):
-            keys["clip", v] = reg["owner"]
+        if reg["format"] == "7":
+            for key in reg["exports"]:
+                register(("ant_root", key), reg["owner"])
+        else:
+            register(("ant_root", reg["root"]), reg["owner"])
+            if reg.get("world"):
+                register(("ant_root", reg["world"]), reg["owner"])
+            for v in [d["key"] for d in reg["actions"].values()] + list(reg["alternates"].values()):
+                keys["clip", v] = reg["owner"]
         missing = set(expected.get("actions") or []) - set(reg["actions"])
         if missing:
             errs.append("Missing declared actions: "+", ".join(sorted(missing)))

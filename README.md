@@ -2,7 +2,7 @@
 
 《战地 1》离线版新增武器的 Frosty 前置插件与制作技能。插件在应用 Mod 时合并兼容武器的动画、装备清单、菜单和本地化数据。每把枪可以单独启用。
 
-**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.3-lab3/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.3-lab3/bf1-weapon-base-0.3-lab3-with-skill.zip) · [0.3-lab3 发行说明](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.3-lab3) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.3-lab3/SHA256SUMS.txt)
+**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/bf1-weapon-base-0.7.0-lab1-with-skill.zip) · [0.7.0-lab1 发行说明](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/SHA256SUMS.txt)
 
 适用于 Frosty Mod Manager 1.0.6.3，已核对 BF1Offline 数据版本 1386013。只玩游戏时下载 DLL 即可。武器包需另行取得。
 
@@ -15,13 +15,19 @@
 
 | Name | Author | Version |
 | --- | --- | --- |
-| bf1 weapon base | cainiao524 | 0.3-lab3 |
+| bf1 weapon base | cainiao524 | 0.7.0-lab1 |
 
-枪上的弹药屏幕等零件可用 [ammo.](plugin/BF1WeaponBase/REGISTRATION.md#按余弹保持姿势) 随余弹变化，用了它的武器包需要 0.3-lab3。模组全开后图标空白或音乐停止，见[多模组扩容](skills/bf1-weapon-mod/references/capacity.md)。
+枪上的弹药屏幕等零件可用 [ammo.](plugin/BF1WeaponBase/REGISTRATION.md#按余弹保持姿势) 随余弹变化，使用该旧格式字段至少需要 0.3-lab3。模组全开后图标空白或音乐停止，见[多模组扩容](skills/bf1-weapon-mod/references/capacity.md)。
 
 新增近战武器可使用 [exempt=Knife](plugin/BF1WeaponBase/REGISTRATION.md#近战武器的排除条件) 同步原版刀的排除条件。旧版遇到这个字段会提示 `unknown field exempt`。
 
-从 0.2beta 或更早的版本升级时，用新的 `BF1WeaponBase.dll` 覆盖旧文件，再重新应用 Mod。武器包不用更换。
+**U7 是武器包内的动画登记格式 7。** 新版常规 DLL 可同时读取已验证的格式 4、5、6 和 7。旧包可保留。先备份旧 DLL 与武器包，更新后重新应用。回退时先换回匹配的旧包。
+
+[制作 U7、转换旧包与合并后检查](skills/bf1-weapon-mod/references/u7.md) · [格式与兼容性](plugin/BF1WeaponBase/REGISTRATION.md) · [验证范围](plugin/BF1WeaponBase/README.md#验证范围)
+
+### 繁體中文安裝
+
+關閉遊戲與 Frosty，備份舊版。將 `BF1WeaponBase.dll` 放入管理器的 `Plugins`，保留 `FsLocalizationPlugin.dll`，移出舊的 `BF1WeaponLink.dll`。重啟管理器，確認外掛為 `0.7.0-lab1`。匯入武器包後重新套用，每把武器只啟用一個版本。新版可混用已驗證的舊包與 U7 包。
 
 `BF1WeaponLink.dll` 与新 DLL 会注册同一组处理器，不能同时启用。已有的 Weapon Link 0.4.0 格式武器包可继续使用。[冲突与回退](plugin/BF1WeaponBase/README.md#冲突与回退)
 
@@ -30,6 +36,7 @@
 | 任务 | 入口 |
 | --- | --- |
 | 了解插件、编译 DLL、核对验证范围 | [插件说明](plugin/BF1WeaponBase/README.md) |
+| 编译、转换与检查 U7，排查地图载入、自订姿势和音频 | [U7 制作与回读](skills/bf1-weapon-mod/references/u7.md) |
 | 制作新增武器包、指定动作与合并菜单 | [登记格式](plugin/BF1WeaponBase/REGISTRATION.md) · [动作模板](plugin/BF1WeaponBase/templates.json) |
 | 检查模型、贴图、声音与独立动作 | [模型与声音](skills/bf1-weapon-mod/references/assets.md) · [动画](skills/bf1-weapon-mod/references/animation.md) |
 | 排查 K 弹换匣、重复上弹、无声或影子扭曲 | [AK-50 的 K 弹与逐发装填](skills/bf1-weapon-mod/references/weapon-link.md#ak-50-的-k-弹与逐发装填) · [抛壳窗逐发装填](skills/bf1-weapon-mod/references/animation.md#抛壳窗逐发装填) |
@@ -50,7 +57,7 @@ python -B .\skills\bf1-weapon-mod\scripts\audit_ant.py --help
 
 ## 安装 Codex 技能
 
-要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。0.3-lab3 合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
+要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。0.7.0-lab1 合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
 
 ```powershell
 $base = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
@@ -71,7 +78,7 @@ Copy-Item -LiteralPath '.\skills\bf1-weapon-mod' -Destination $target -Recurse
 
 直接复制[任务卡](skills/bf1-weapon-mod/references/task-card.md)，让执行者按[完整制作步骤](skills/bf1-weapon-mod/references/complete-build.md)为每个包、瞄具和特殊功能建表。`weapon_job.py` 的 `inspect` 可以直接读现有成品。`init`、`seal` 和 `check` 用于登记和核对结果。报告按成品、合并、部署、对局区分，保留未知项。包、目标、证据变动会使相关记录失效。
 
-`audit_reload.py` 适用于已知五槽换弹图。`audit_motion.py` 对照同一版式的旧包和新包，检查刚性顶点权重与动作轨道变化。`weapon_job.py plugin` 按文件哈希识别 0.3-lab3、0.2beta、0.2、0.1beta 和旧的本机测试构建。遇到只在部分换弹中无声或枪栓漏件，先读[声音与联动](skills/bf1-weapon-mod/references/reload-and-parts.md)。
+`audit_reload.py` 适用于已知五槽换弹图。`audit_motion.py` 对照同一版式的旧包和新包，检查刚性顶点权重与动作轨道变化。`weapon_job.py plugin` 按文件哈希识别 0.7.0-lab1、0.3-lab3、0.2beta、0.2、0.1beta 和旧的本机测试构建。遇到只在部分换弹中无声或枪栓漏件，先读[声音与联动](skills/bf1-weapon-mod/references/reload-and-parts.md)。
 
 ## 查现用版本或修复旧枪
 

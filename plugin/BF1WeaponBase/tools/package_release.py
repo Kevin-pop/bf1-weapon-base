@@ -8,24 +8,30 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[3]
-VERSION = "0.3-lab3"
+VERSION = "0.7.0-lab1"
 DLL = "BF1WeaponBase.dll"
 ARCHIVE = f"bf1-weapon-base-{VERSION}-with-skill.zip"
 SKILL = "skills/bf1-weapon-mod"
+PLUGIN = "plugin/BF1WeaponBase"
+TOOLS = ("compile", "package", "package7", "profile7", "source_plan", "units", "verify_blocks",
+         "registration", "raw_standins")
+AUTHOR = (f"{PLUGIN}/templates.json", f"{PLUGIN}/tools/stock.json",
+          *(f"{PLUGIN}/tools/{name}.py" for name in TOOLS))
 FILES = (
     "README.md",
     "plugin/BF1WeaponBase/README.md",
     "plugin/BF1WeaponBase/CHANGELOG.md",
     "plugin/BF1WeaponBase/REGISTRATION.md",
+    f"{SKILL}/references/stock.json",
     f"{SKILL}/SKILL.md",
     f"{SKILL}/agents/openai.yaml",
     *(f"{SKILL}/references/{name}.md" for name in
       ("ak50-jak12", "animation", "assets", "capacity", "complete-build", "hd2-weapon", "menu", "pitfalls", "release",
        "reload-and-parts", "step-by-step", "task-card", "third-person-audio", "todo", "weapon-link",
-       "world-qa")),
+       "world-qa", "u7")),
     *(f"{SKILL}/scripts/{name}.py" for name in
       ("audio_ebx", "audit_ant", "audit_engine", "audit_fbmod", "audit_gate", "audit_motion", "audit_reload",
-       "audit_world", "bf1_payload", "locate_fbmods", "weapon_checks", "weapon_job", "weapon_plan")),
+       "audit_world", "audit_u7", "bf1_payload", "locate_fbmods", "weapon_checks", "weapon_job", "weapon_plan")),
 )
 
 
@@ -33,9 +39,9 @@ def validate_dll(data: bytes) -> None:
     if len(data) < 64 or not data.startswith(b"MZ"):
         raise ValueError("Expected a Windows DLL")
     pe = struct.unpack_from("<I", data, 60)[0]
-    if data[pe:pe+6] != b"PE\0\0\x64\x86" or not struct.unpack_from("<H", data, pe+22)[0] & 0x2000:
+    if pe + 24 > len(data) or data[pe:pe+6] != b"PE\0\0\x64\x86" or not struct.unpack_from("<H", data, pe+22)[0] & 0x2000:
         raise ValueError("Expected a 64-bit DLL")
-    for marker in (b"BSJB", b"bf1 weapon base", b"cainiao524", VERSION.encode(), DLL.encode()):
+    for marker in (b"BSJB", b"AntEntry", b"Wire", b"bf1 weapon base", b"cainiao524", VERSION.encode(), DLL.encode()):
         if marker not in data:
             raise ValueError(f"Missing assembly metadata: {marker!r}")
 
@@ -46,13 +52,22 @@ def collect(dll: Path) -> dict[str, bytes]:
     binary = dll.read_bytes()
     validate_dll(binary)
     files = {f"1-Plugin/{DLL}": binary}
-    for name in FILES:
+    tool = dll.with_name("BankTool.exe")
+    if tool.is_symlink() or not tool.is_file():
+        raise ValueError("Build the compatibility DLL and BankTool.exe in the same folder")
+    banktool = tool.read_bytes()
+    if not banktool.startswith(b"MZ") or not all(token in banktool for token in
+            (b"BSJB", b"BankTool.exe", b"Driver", b"AntEntry", b"Wire")):
+        raise ValueError("Expected the author CLI")
+    files[f"{PLUGIN}/bin/BankTool.exe"] = banktool
+    for name in (*FILES, *AUTHOR):
         path = ROOT / name
         if path.resolve() != path or not path.is_file():
             raise ValueError(f"Missing or redirected release input: {name}")
         files[name] = path.read_bytes()
-    for path in ("plugin/BF1WeaponBase/build.ps1", "plugin/BF1WeaponBase/templates.json",
-                 "plugin/BF1WeaponBase/src", "plugin/BF1WeaponBase/tools"):
+    if files[f"{SKILL}/references/stock.json"] != files[f"{PLUGIN}/tools/stock.json"]:
+        raise ValueError("Inventory copies differ")
+    for path in (f"{PLUGIN}/build.ps1", f"{PLUGIN}/src", f"{PLUGIN}/Compiler"):
         relative = path.split("/", 2)[-1]
         url = f"https://github.com/cainiao524/bf1-weapon-base/blob/{VERSION}/" + path
         for name in ("plugin/BF1WeaponBase/README.md", "plugin/BF1WeaponBase/REGISTRATION.md"):

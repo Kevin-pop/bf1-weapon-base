@@ -1,4 +1,4 @@
-# bf1 weapon base · 0.3-lab3
+# bf1 weapon base · 0.7.0-lab1
 
 [返回项目首页](../../README.md) · [下载与安装](../../README.md#玩家安装) · [武器包登记格式](REGISTRATION.md) · [更新记录](CHANGELOG.md)
 
@@ -12,9 +12,11 @@
 
 ## 升级
 
-从 0.2beta 或更早的版本升级时，关闭游戏和 Frosty，用新 DLL 覆盖 `Plugins` 里的旧文件，再重新应用。武器包不用更换。
+关闭游戏和 Frosty，备份旧 DLL 和已启用的包。用常规版 DLL 替换 `Plugins` 中的旧文件，重新应用。格式 4、5、6 的兼容包可以保留，U7 需要支持 ABI 1 的新版前置。
 
-从 Weapon Link 升级时，先关闭游戏和 Frosty，把旧的 `BF1WeaponLink.dll` 移出 `Plugins`，再放入 `BF1WeaponBase.dll`。保留 `FsLocalizationPlugin.dll`。启动后在 **Installed Plugins** 核对 `bf1 weapon base`、`cainiao524` 和 `0.3-lab3`，重新应用现有武器包。DLL 应直接放入插件目录，**Add Mod(s)** 只用于导入武器包。
+作者在本机把动作、控制器、条件及武器专属改动编译到包中。新增可用现有指令表达的行为时，只需更新受影响的武器包。新的底层指令、序列化方式或 Frosty 接口改动仍可能需要更新 DLL。见[制作与迁移](../../skills/bf1-weapon-mod/references/u7.md)。
+
+从 Weapon Link 升级时，先关闭游戏和 Frosty，把旧的 `BF1WeaponLink.dll` 移出 `Plugins`，再放入 `BF1WeaponBase.dll`。保留 `FsLocalizationPlugin.dll`。启动后在 **Installed Plugins** 核对 `bf1 weapon base`、`cainiao524` 和 `0.7.0-lab1`，重新应用现有武器包。DLL 应直接放入插件目录，**Add Mod(s)** 只用于导入武器包。
 
 ## 冲突与回退
 
@@ -22,15 +24,15 @@
 - 新旧插件会争用同一组处理器，插件目录中只能保留一份。
 - 直接覆盖整份 `*_win32_antstate`、`Persistence/Inventory/Inventory`、`UI/MetaData/UIWeaponMetaData`、兵种清单或武器网络登记表的其他 Mod 可能造成冲突。逐个停用冲突包并重新应用。
 - 用了 0.2 新字段的武器包不能搭配 0.1beta，合并会报未知字段。回退前先停用这些包。
-- 回退时关闭游戏与 Frosty，将新 DLL 移出插件目录，恢复[原版 Weapon Link 0.4.0](https://github.com/cainiao524/bf1-weapon-base/releases/tag/weapon-link-v0.4.0) 的 DLL，再重新应用。彻底移除前应停用依赖插件的所有武器包。
+- 回退时先关闭游戏与 Frosty，将不受旧版支持的包停用或换回备份，随后恢复匹配的 DLL 和启用顺序，重新应用。彻底移除时先停用依赖此前置的所有包。
 
 ## 验证范围
 
-Windows 数字文件版本为 `0.3.0.3`，DLL 的 SHA-256 为 `8ab0e1791b809b566478ca8bbd1cfa1c481bf3d0902ad6e8ea9f68bdc3db0d8b`。用仓库源码重新编译，除编译时间和模块编号外逐字节相同。自己编译的 DLL 哈希一定不同，这是正常的。
+Windows 文件版本为 `0.7.0.1`。发布 DLL 为 124,416 字节，SHA-256 为 `abb784660740409116c416d02a9ac05c2b0e6a070803ed36ddde93ee6faf76ef`。本次源码重编的 DLL 和命令行工具，剔除 PE 时间戳与模块标识后均与发行件一致。
 
-- 隔离合并 13 个模组通过，其中 9 个武器包和 1 把短刀由本插件处理。
-- `ammo.` 图层在 32 张地图逐一读回，只对登记的那把枪生效。
-- 2026-12-26 起在用户的游戏里使用，武器能正常部署和开火，克莱伯枪上的弹药屏幕随余弹变化正常。
+- BF1Offline 1386013 的 32 张地图及前端共 33 个目标。旧格式 4/5 组合回归 33 份。格式 6、格式 6 与 7 混用、纯 U7 三组共 99 份离线结果与基线一致。
+- 用十个现用 U7 包重新合并，包含 MW4 莫辛 0.2.12 的部署自订修订。33 份结果逐一匹配修订后的记录。修订位于武器包内。
+- 武器样本仍有共用刺刀实例、第三人称声音路径和登记名差异需复核。离线验证不涵盖玩家实际看到的姿势、进图稳定性、命中反馈或语音与音乐试听。发行件不含武器包与游戏资源。
 
 ## 编译与测试
 
@@ -40,16 +42,19 @@ Windows 数字文件版本为 `0.3.0.3`，DLL 的 SHA-256 为 `8ab0e1791b809b566
 .\build.ps1 -Frosty 'D:\FrostyModManager' -Tools
 ```
 
-默认输出为 `bin\BF1WeaponBase.dll`。可用 `-Out` 指定构建目录。`-Tools` 会另外生成用于单份动画库验证的 `AntTool.exe`。
+默认生成 `bin\BF1WeaponBase.dll` 和 `bin\BankTool.exe`。可用 `-Out` 指定构建目录。`-Tools` 额外保留 `AntTool.exe` 的旧参数形式，新输出为合并结果 SHA-256。`-CoreOnly` 仅验证纯 U7 路径，请输出到另一目录。它不包含旧包适配器，不适合作为常规发行件。
+
+`BankTool.exe link` 读取原版库及一个或多个登记，输出路径传 `-` 只打印结果散列。原版库所需的辅助库与主库放在一起。以下示例中的 `.reg` 是提取的登记载荷。
 
 ```powershell
+.\bin\BankTool.exe link .\main.bin map - .\gun_a.reg .\gun_b.reg
 .\bin\AntTool.exe .\stock_antstate.bin .\merged.bin 0 .\gun_a.bin .\gun_b.bin
 ```
 
-第三个参数为 `0` 时处理地图，为 `1` 时处理前端。登记生成器和检查方法见[格式文档](REGISTRATION.md)。从仓库根目录执行 `python -B -m unittest discover -s tests -v` 即可运行合成数据测试。
+`AntTool.exe` 的第三个参数为 `0` 时处理地图，为 `1` 时处理前端。登记生成器和检查方法见[格式文档](REGISTRATION.md)。从仓库根目录执行 `python -B -m unittest discover -s tests -v` 即可运行合成数据测试。
 
 在仓库根目录执行以下命令，可将已编译的 DLL 与技能整理到一个新目录。脚本只生成本地文件，不上传。
 
 ```powershell
-python -B .\plugin\BF1WeaponBase\tools\package_release.py .\plugin\BF1WeaponBase\bin\BF1WeaponBase.dll .\dist\0.3-lab3
+python -B .\plugin\BF1WeaponBase\tools\package_release.py .\plugin\BF1WeaponBase\bin\BF1WeaponBase.dll .\dist\0.7.0-lab1
 ```

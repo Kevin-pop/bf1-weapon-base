@@ -28,3 +28,7 @@
 !/plugin/BF1WeaponBase/REGISTRATION.md
 !/tests/test_public_release.py
 /plugin/BF1WeaponBase/bin/
+
+!/plugin/BF1WeaponBase/Compiler/*.cs
+!/plugin/BF1WeaponBase/tools/stock.json
+!/skills/bf1-weapon-mod/references/stock.json
