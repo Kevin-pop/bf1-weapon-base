@@ -355,12 +355,30 @@ def check_variations(meshes, roots, ebx, read, errors, warnings):
     return dict(default_meshes=len(covered), entries=total, slots=slots, other_meshes=other)
 
 
+def check_firing_audio(item, configurations, types_by_file, melee):
+    """Resolve exported pairs. A filename is not an audio type or a routing rule."""
+    local, remote = item.get("Sound"), item.get("SoundRemotePlayer")
+    require(local in configurations and local, "Missing private firing sound configuration")
+    require("SoundRemotePlayer" in item, "Missing SoundRemotePlayer field")
+    source, patch = configurations[local]
+    require(isinstance(patch, bytes) and len(patch) == 32 and any(patch[:16]) and any(patch[16:]),
+            "Missing firing sound graph")
+    external = patch[:16] not in types_by_file
+    if not external:
+        require(types_by_file[patch[:16]] == (patch, "SoundPatchAsset"), "Invalid private sound graph target")
+    require(melee or not external, "Expected a private firing sound graph")
+    require(remote == local or (melee and remote is None), "Sound / SoundRemotePlayer mismatch")
+    return dict(configuration=source, patch=patch.hex(), external=external,
+                remote="melee-default" if remote is None else "same-private-configuration")
+
+
 def audit(path, opts):
     summary, records = scan(path, verify=True, layout=True)
     errors = []
     resources, chunks, rids, fields, roots, ebx = {}, {}, {}, {}, {}, {}
     meshes, textures, icons, warnings = {}, {}, {}, []
     unlock_roots = {}
+    configurations, types_by_file = {}, {}
     owned = [r for r in records if r["index"] >= 0 and not r["handler"]]
     orientation = getattr(opts, "face_orientation", False)
     report = dict(file=path.name, title=summary["title"], version=summary["version"],
@@ -382,6 +400,11 @@ def audit(path, opts):
                 try:
                     data = read(row)
                     root_type, roots[name], fields[name] = next(objects(data, unlock_fields=opts.unlock_registry))
+                    if opts.remote_audio and roots[name]:
+                        uid = roots[name]
+                        types_by_file[uid[:16]] = (uid, root_type)
+                        if root_type == "SoundPatchConfigurationAsset":
+                            configurations[uid] = (name, fields[name].get("Sound"))
                     if opts.unlock_registry and (root_type in UNLOCK_TYPES or "DebugUnlockId" in fields[name]):
                         unlock_roots[name] = (roots[name], fields[name])
                     ebx[name] = row
@@ -461,6 +484,7 @@ def audit(path, opts):
                 errors.append(f"Unlock registration: {exc}")
         if opts.remote_audio or opts.magazine is not None or opts.open_bolt:
             slots, capacities, unlocks, bolt_flags = 0, [], [], []
+            routes = []
             for name, row in ebx.items():
                 if not (name.endswith("/weapon") or "/u_sp4_" in name):
                     if not name.startswith("gameplay/gadgets/melee/"):
@@ -468,8 +492,11 @@ def audit(path, opts):
                     data = read(row)
                     if b"MeleeWeaponData\0" not in data or b"SoldierWeaponBlueprint\0" not in data:
                         continue
-                fire = roots.get(name.rsplit("/", 1)[0] + "/audio/fire_spc")
-                for index, (kind, _, item) in enumerate(objects(read(row))):
+                contents = list(objects(read(row)))
+                melee = (name.startswith("gameplay/gadgets/melee/") and contents
+                         and contents[0][0] == "SoldierWeaponBlueprint"
+                         and any(t == "MeleeWeaponData" for t, _, _ in contents))
+                for index, (kind, _, item) in enumerate(contents):
                     if kind == "SoldierWeaponUnlockAsset":
                         unlocks.append(item.get("WeaponData.MagCapacity"))
                     if kind == "FiringFunctionData":
@@ -477,9 +504,16 @@ def audit(path, opts):
                         bolt_flags.append(item.get("FireLogic.ClosedBolt"))
                     if kind in ("FiringFunctionData", "WeaponSoundModifier"):
                         slots += 1
-                        if opts.remote_audio and (not fire or item.get("Sound") != fire
-                                                  or item.get("SoundRemotePlayer") != fire):
-                            errors.append(f"{name}[{index}] Sound / SoundRemotePlayer mismatch")
+                        if opts.remote_audio:
+                            try:
+                                route = check_firing_audio(item, configurations, types_by_file,
+                                                           melee and kind == "FiringFunctionData")
+                                routes.append(dict(weapon=name, slot=index, **route))
+                                if route["remote"] == "melee-default" or route["external"]:
+                                    warnings.append(f"{name}[{index}] melee SoundRemotePlayer default or external graph, "
+                                                    "verify stock routing and third-person playback")
+                            except ValueError as exc:
+                                errors.append(f"{name}[{index}] Sound / SoundRemotePlayer: {exc}")
             if opts.remote_audio and not slots:
                 errors.append("No supported firing entries")
             if opts.magazine is not None and (not capacities or not unlocks
@@ -487,7 +521,7 @@ def audit(path, opts):
                 errors.append(f"Expected a uniform {opts.magazine}-round magazine, check all firing and unlock entries")
             if opts.open_bolt and (not bolt_flags or any(flag != 0 for flag in bolt_flags)):
                 errors.append("Expected ClosedBolt=0 on every firing entry")
-            report.update(sound_slots=slots, firing_capacities=capacities,
+            report.update(sound_routes=routes, sound_slots=slots, firing_capacities=capacities,
                           unlock_capacities=unlocks, closed_bolt=bolt_flags)
         for name in meshes:
             if not name.endswith("/mesh3p"):
@@ -526,7 +560,7 @@ def main():
     parser.add_argument("--expect-muzzle", choices=["left", "right"], help="Require clear BC3 end-thickness estimate")
     parser.add_argument("--lods", type=int, choices=range(1, 8), help="Expected number of main mesh3p LODs")
     parser.add_argument("--world-textures", action="store_true", help="Require the wcol/wnrm split-atlas convention")
-    parser.add_argument("--remote-audio", action="store_true", help="Require local and remote Sound to point to private audio/fire_spc")
+    parser.add_argument("--remote-audio", action="store_true", help="Resolve private firing configurations and sound graphs, report melee fallback")
     parser.add_argument("--magazine", type=int, help="Single-capacity only: check all firing entries and u_sp4_ unlocks")
     parser.add_argument("--open-bolt", action="store_true", help="Require ClosedBolt=0 on every firing entry")
     args = parser.parse_args()

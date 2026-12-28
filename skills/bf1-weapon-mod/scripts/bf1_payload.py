@@ -92,7 +92,9 @@ def objects(data, *, material_arrays=False, unlock_fields=False):
     want = {h32(k): k for k in ("Name", "MeshSetResource", "Resource", "NameHash", "Sound",
                                 "SoundRemotePlayer", "WeaponData", "Ammo", "MagCapacity",
                                 "MagazineCapacity", "ClosedBolt", "FireLogic", "$")}
-    types = {h32(k): k for k in ("FiringFunctionData", "WeaponSoundModifier", "SoldierWeaponUnlockAsset")}
+    types = {h32(k): k for k in ("FiringFunctionData", "WeaponSoundModifier", "SoldierWeaponUnlockAsset",
+                                  "SoundPatchConfigurationAsset", "SoundPatchAsset", "SoundWaveAsset",
+                                  "SoldierWeaponBlueprint", "MeleeWeaponData")}
     body_end = start + pool + body
     if unlock_fields:
         want.update({h32(k): k for k in ("DebugUnlockId", "Identifier")})
@@ -186,7 +188,8 @@ def objects(data, *, material_arrays=False, unlock_fields=False):
                     require(idx < imports, "Invalid sound import")
                     result[prefix+name] = data[64+32*idx:96+32*idx]
                 else:
-                    result[prefix+name] = None
+                    # An internal object pointer is not a null remote sound slot.
+                    result[prefix+name] = ("internal", ptr-1) if ptr else None
 
     cursor = 0
     for n in range(groups):

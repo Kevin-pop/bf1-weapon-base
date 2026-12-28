@@ -90,6 +90,8 @@ def scan(path, verify=False, *, layout=False):
             resource = dict(kind=kind, name=name, index=index)
             if index >= 0:
                 referenced.add(index)
+                if layout:
+                    resource["sha1_offset"] = 24 + cur.at
                 sha = cur.take(20).hex()
                 resource.update(sha1=sha, size=cur.number("Q"), flags=cur.number("B"),
                                 handler=cur.number(), stored_bytes=table[index][1])

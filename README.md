@@ -2,9 +2,11 @@
 
 《战地 1》离线版新增武器的 Frosty 前置插件与制作技能。插件在应用 Mod 时合并兼容武器的动画、装备清单、菜单和本地化数据。每把枪可以单独启用。
 
-**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/bf1-weapon-base-0.7.0-lab1-with-skill.zip) · [0.7.0-lab1 发行说明](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1/SHA256SUMS.txt)
+**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/bf1-weapon-base-0.7.0-lab1-skill2-with-skill.zip) · [制作工具修订 2](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1-skill2) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/SHA256SUMS.txt)
 
 适用于 Frosty Mod Manager 1.0.6.3，已核对 BF1Offline 数据版本 1386013。只玩游戏时下载 DLL 即可。武器包需另行取得。
+
+**制作工具修订 2**　新增 [I8 声音图排序与回读](skills/bf1-weapon-mod/references/third-person-audio.md#修复声音图的导出顺序)。玩家端仍是 `0.7.0-lab1`，已装同版 DLL 可直接更新武器包。旧的发行件仍可从 [原始发布页](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1) 取得。
 
 ## 玩家安装
 
@@ -26,6 +28,8 @@
 [制作 U7、转换旧包与合并后检查](skills/bf1-weapon-mod/references/u7.md) · [格式与兼容性](plugin/BF1WeaponBase/REGISTRATION.md) · [验证范围](plugin/BF1WeaponBase/README.md#验证范围)
 
 ### 繁體中文安裝
+
+製作工具修訂 2 加入音效圖排序及引用檢查。已安裝 `0.7.0-lab1` 的玩家只需更新受影響的武器包，DLL 維持原版。
 
 關閉遊戲與 Frosty，備份舊版。將 `BF1WeaponBase.dll` 放入管理器的 `Plugins`，保留 `FsLocalizationPlugin.dll`，移出舊的 `BF1WeaponLink.dll`。重啟管理器，確認外掛為 `0.7.0-lab1`。匯入武器包後重新套用，每把武器只啟用一個版本。新版可混用已驗證的舊包與 U7 包。
 
@@ -57,7 +61,7 @@ python -B .\skills\bf1-weapon-mod\scripts\audit_ant.py --help
 
 ## 安装 Codex 技能
 
-要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。0.7.0-lab1 合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
+要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。修订 2 合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
 
 ```powershell
 $base = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }

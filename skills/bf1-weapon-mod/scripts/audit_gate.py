@@ -35,7 +35,7 @@ UNREADABLE = re.compile(r"\b(?:unsupported|unrecognized|unknown|unverified|no su
 # Existing audit messages mapped to pitfall IDs. First match wins, anything else is Z1.
 RULES = [
     ("U7 ", "A8"), ("cannot parse extended format 6/7", "A8"),
-    ("wcol", "B6"), ("non-private meshes", "B3"), ("sound chunks not listed", "F1"), ("Sound / SoundRemotePlayer", "F6"),
+    ("wcol", "B6"), ("non-private meshes", "B3"), ("sound chunks not listed", "F1"), ("Sound / SoundRemotePlayer", "F6"), ("melee SoundRemotePlayer", "F6"),
     ("early start", "F9"), ("reload", "F9"), ("inverted", "B2"), ("winding", "B2"), ("triangle coverage", "B2"),
     ("untagged private RID", "I2"), ("duplicates RID", "I2"), ("Shared private RID", "I2"),
     ("mesh variation", "B3"), ("material", "B3"), ("registry", "G2"), ("inventory", "G2"),

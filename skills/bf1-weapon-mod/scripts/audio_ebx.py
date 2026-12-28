@@ -13,7 +13,7 @@ WIDTH = {kind: struct.calcsize("<" + code) for kind, code in SCALARS.items()}
 WIDTH.update({3: 4, 7: 4, 21: 16})
 
 
-def decode(raw, only=None):
+def decode(raw, only=None, *, layout=None):
     """Return (type, file+instance ref, fields) per object. Do not follow external refs."""
     require(64 <= len(raw) <= MAX_BYTES, "EBX length outside limits")
     (magic, start, size, ni, ng, ne, _, nc, nf, ns, pool, na, nb) = struct.unpack_from("<4I6H3I", raw)
@@ -58,6 +58,8 @@ def decode(raw, only=None):
             term = raw.find(b"\0", start+value, min(body, start+value+4096))
             require(term >= 0, "Missing or oversized EBX string")
             return raw[start+value:term].decode("utf-8")
+        if layout is not None and kind == 3:
+            layout["pointers"].add(offset)
         if value >> 31:
             idx = value & 0x7fffffff
             require(idx < ni, "Invalid external EBX pointer")
@@ -104,8 +106,14 @@ def decode(raw, only=None):
                 out[name] = array(struct.unpack_from("<I", raw, at)[0], depth)
             elif kind in WIDTH:
                 out[name] = scalar(kind, at, end_at)
+            elif layout is not None:
+                raise ValueError(f"Cannot relocate unsupported EBX kind {kind} in {name}")
         return out
 
+    if layout is not None:
+        require(only is None, "Layout collection requires all EBX types")
+        layout.update(groups=groups, arrays=arrays, body=body, end=end, objects=[], pointers=set(),
+                      group_count=ng, export_groups=ne, array_count=na, start=start)
     result = []
     cursor = 0
     for gi in range(ng):
@@ -117,6 +125,8 @@ def decode(raw, only=None):
             start_at = body + cursor + (-cursor % align)
             base = start_at + (16 if gi < ne else 0) - (8 if align == 4 else 0)
             require(start_at < base+step <= end, "Object outside EBX")
+            if layout is not None:
+                layout["objects"].append((ci, align, start_at, base+step))
             ref = raw[40:56] + raw[start_at:start_at+16] if gi < ne else None
             result.append((title, ref, walk(ci, base, base+step, 0)
                            if only is None or title in only else {}))

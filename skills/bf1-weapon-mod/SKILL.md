@@ -64,6 +64,8 @@ python -B -X utf8 .\scripts\audit_gate.py $pack --manager $manager
 | K 弹、逐发、末发动作、分段恢复 | [K 弹切换](references/weapon-link.md#ak-50-的-k-弹与逐发装填)、[抛壳窗装填](references/animation.md#抛壳窗逐发装填)及[前置版本的功能差异](references/weapon-link.md#核对前置版本) |
 | 改造页、兵种、人物兼容、双枪限定、刺刀或弹鼓 | [菜单合并](references/menu.md)和[AK-50 与 JAK-12 案例](references/ak50-jak12.md)。区分 kit 静态可选和 AI 实际选枪 |
 
+遇到 I8 声音图排序警告时先按[声音图导出顺序](references/third-person-audio.md#修复声音图的导出顺序)核对真实的跨文件引用。`fix_audio_exports.py` 默认只检查。按需生成新包，再用实际启用组合合并和回读。刺刀实例重复时按[独立刺刀登记](references/u7.md#独立刺刀登记)查配件、库表与冲锋判定。
+
 ## 直接运行只读检查
 
 从技能目录运行，使用 Python 3.11+ 标准库。变量替换为已核实的路径。以下命令仅向终端输出。

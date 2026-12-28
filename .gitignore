@@ -11,6 +11,7 @@
 !/skills/bf1-weapon-mod/scripts/bf1_payload.py
 !/skills/bf1-weapon-mod/scripts/locate_fbmods.py
 !/skills/bf1-weapon-mod/scripts/audio_ebx.py
+!/skills/bf1-weapon-mod/scripts/fix_audio_exports.py
 !/skills/bf1-weapon-mod/scripts/weapon_checks.py
 !/skills/bf1-weapon-mod/scripts/weapon_job.py
 !/skills/bf1-weapon-mod/scripts/weapon_plan.py

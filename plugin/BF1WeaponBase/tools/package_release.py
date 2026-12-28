@@ -10,7 +10,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "0.7.0-lab1"
 DLL = "BF1WeaponBase.dll"
-ARCHIVE = f"bf1-weapon-base-{VERSION}-with-skill.zip"
+# Tooling can be revised without changing the installed DLL or overwriting older releases.
+TAG = VERSION + "-skill2"
+ARCHIVE = f"bf1-weapon-base-{TAG}-with-skill.zip"
 SKILL = "skills/bf1-weapon-mod"
 PLUGIN = "plugin/BF1WeaponBase"
 TOOLS = ("compile", "package", "package7", "profile7", "source_plan", "units", "verify_blocks",
@@ -30,7 +32,7 @@ FILES = (
        "reload-and-parts", "step-by-step", "task-card", "third-person-audio", "todo", "weapon-link",
        "world-qa", "u7")),
     *(f"{SKILL}/scripts/{name}.py" for name in
-      ("audio_ebx", "audit_ant", "audit_engine", "audit_fbmod", "audit_gate", "audit_motion", "audit_reload",
+      ("audio_ebx", "fix_audio_exports", "audit_ant", "audit_engine", "audit_fbmod", "audit_gate", "audit_motion", "audit_reload",
        "audit_world", "audit_u7", "bf1_payload", "locate_fbmods", "weapon_checks", "weapon_job", "weapon_plan")),
 )
 
@@ -69,7 +71,7 @@ def collect(dll: Path) -> dict[str, bytes]:
         raise ValueError("Inventory copies differ")
     for path in (f"{PLUGIN}/build.ps1", f"{PLUGIN}/src", f"{PLUGIN}/Compiler"):
         relative = path.split("/", 2)[-1]
-        url = f"https://github.com/cainiao524/bf1-weapon-base/blob/{VERSION}/" + path
+        url = f"https://github.com/cainiao524/bf1-weapon-base/blob/{TAG}/" + path
         for name in ("plugin/BF1WeaponBase/README.md", "plugin/BF1WeaponBase/REGISTRATION.md"):
             files[name] = files[name].replace(("](" + relative).encode(), ("](" + url).encode())
         files["README.md"] = files["README.md"].replace(("](" + path).encode(), ("](" + url).encode())

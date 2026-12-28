@@ -24,7 +24,7 @@ class PublicReleaseTest(unittest.TestCase):
     def test_release_names(self):
         root = (ROOT / "README.md").read_text("utf-8")
         for name in (release.DLL, release.ARCHIVE, "SHA256SUMS.txt"):
-            self.assertIn(f"/releases/download/{release.VERSION}/{name}", root)
+            self.assertIn(f"/releases/download/{release.TAG}/{name}", root)
 
     def test_local_links(self):
         for name in release.FILES:
