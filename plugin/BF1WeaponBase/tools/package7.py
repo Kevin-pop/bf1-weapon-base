@@ -11,18 +11,26 @@ def registrations(p):
  rr=[r for r in p.records if r.get('handler')==ANT]
  need(rr and len(set(x['sha1']for x in rr))==1,'expected one shared registration')
  return rr,p.payload_bytes(rr[0])
-def blockset(folder,name,expected):
- units={p.stem:p for p in folder.glob('*.unit')}
- need(set(units)==set(expected),'compiled bank inventory differs from target')
- files=sorted([*units.values(),*folder.glob('*.blob')])
- out=bytearray(('format=7\nabi=1\nname='+name+'\n\0').encode()+struct.pack('<4sI',b'BWL7',len(files)))
- keys=set()
- for p in files:
-  b=p.read_bytes();key=bytes.fromhex(p.stem)
-  need(len(key)==32 and key not in keys,'duplicate unit key');keys.add(key)
-  if p.suffix=='.blob':need(hashlib.sha256(b).digest()==key,'bad animation blob')
-  else:
-   n=struct.unpack_from('<I',b,4)[0];need(b[:4]==b'PRO7'and b[8:8+n].decode()==name,'owner does not match')
+def blockset(folder,name,expected,extra=()):
+ sets=[(folder,expected),*extra]
+ files_by_key={}
+ for f,exp in sets:
+  units={p.stem:p for p in f.glob('*.unit')}
+  need(set(units)==set(exp),'compiled bank inventory differs from target')
+  for p in sorted([*units.values(),*f.glob('*.blob')]):
+   key=bytes.fromhex(p.stem)
+   need(len(key)==32,'duplicate unit key')
+   b=p.read_bytes()
+   if p.suffix=='.blob':need(hashlib.sha256(b).digest()==key,'bad animation blob')
+   else:
+    n=struct.unpack_from('<I',b,4)[0];need(b[:4]==b'PRO7'and b[8:8+n].decode()==name,'owner does not match')
+   if key in files_by_key:
+    need(files_by_key[key]==b,'conflicting block for key '+p.stem)
+   else:
+    files_by_key[key]=b
+ out=bytearray(('format=7\nabi=1\nname='+name+'\n\0').encode()+struct.pack('<4sI',b'BWL7',len(files_by_key)))
+ for key in sorted(files_by_key):
+  b=files_by_key[key]
   z=zlib.compress(b,6,wbits=-15)
   out+=key+struct.pack('<II',len(z),len(b))+z
  return bytes(out)
@@ -39,12 +47,14 @@ def audio_check(pkg):
  for k in found:
   need(0x5c4c462d in chunks[k]['bundles'],'audio chunk missing global registration: '+chunks[k]['name'])
  return len(found)
-def pack(src,dest,folder,expected,version=None):
+def pack(src,dest,folder,expected,version=None,extra=()):
  need(src.resolve()!=dest.resolve(),'use a separate destination')
  p=Package(src);rows,old=registrations(p)
  name=next(s[5:]for s in old.partition(b'\0')[0].decode().splitlines()if s.startswith('name='))
  need(len(rows)==len(expected) and {r['name']for r in rows}==expected.keys(),'source bank routes do not match')
- data=blockset(folder,name,expected.values())
+ for _,einv in extra:
+  need(len(rows)==len(einv) and {r['name']for r in rows}==einv.keys(),'extra target bank routes do not match')
+ data=blockset(folder,name,expected.values(),extra=extra)
  header=bytearray(p.meta);indexes={r['index']for r in rows}
  need(all(r.get('handler')==ANT or r['index']not in indexes for r in p.records),'shared payload index')
  for r in rows:
@@ -82,5 +92,10 @@ def pack(src,dest,folder,expected,version=None):
 if __name__=='__main__':
  ap=argparse.ArgumentParser(description=__doc__)
  for arg in ['src','dest','units','inventory']:ap.add_argument(arg,type=Path)
- ap.add_argument('--version');a=ap.parse_args()
- print(pack(a.src,a.dest,a.units,json.loads(a.inventory.read_text(encoding='utf-8')),a.version))
+ ap.add_argument('--version')
+ ap.add_argument('--extra-units',action='append',default=[],type=Path)
+ ap.add_argument('--extra-inventory',action='append',default=[],type=Path)
+ a=ap.parse_args()
+ need(len(a.extra_units)==len(a.extra_inventory),'pair each --extra-units with --extra-inventory')
+ extra=[(u,json.loads(i.read_text(encoding='utf-8'))) for u,i in zip(a.extra_units,a.extra_inventory)]
+ print(pack(a.src,a.dest,a.units,json.loads(a.inventory.read_text(encoding='utf-8')),a.version,extra=extra))

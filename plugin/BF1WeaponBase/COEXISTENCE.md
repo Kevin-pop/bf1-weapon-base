@@ -1,0 +1,38 @@
+# 与整包替换型 Mod 自动共存（如 `BF1_Weapon_Ports`）
+
+部分大型新增武器或整合包（例如 `BF1_Weapon_Ports_vanilla-v0.1.1.fbmod`）**不使用** `BF1WeaponBase` 自定义处理器（`handler == 0`），而是整份替换兵种表、`Inventory`、`UIWeaponMetaData`、网络注册表、本地化块以及 33 个 `*_win32_antstate` 动画库。
+
+新版 `BF1WeaponBase.dll` 通过内置的 `FbmodOverlay`（仅读 Frosty v5 头部元数据与偏移表，不把数 GB 的 `.fbmod` 读入内存）自动检测当前启用包中的非 handler Mod，并把它们的修改作为底文件进行合并，保留对方的武器、涂装、配备、UI、着色器与词条。
+
+## 必须遵守的加载顺序
+
+由于 Frosty Mod Manager `1.0.6.3` 的 `FrostyModExecutor.<ProcessModResources>b__0` 机制：
+
+- 若整包替换 Mod 排在**前面**，后续同路径的 `BF1WeaponBase` 处理器项会因 `existing.ExtraData == null` 被 Frosty 直接跳过。
+- 若 **`BF1WeaponBase` 武器包排在前面**、**整包替换 Mod 排在后面**，Frosty 会保留 `HandlerExtraData` 并正常应用对方所有非重叠资源，最后调用 `BF1WeaponBase` 的 `Modify()`。此时插件会自动读取整包替换 Mod 的对应资源作为底文件完成合并。
+
+因此请按以下顺序启用：
+
+1. 先放所有使用 `BF1WeaponBase` 的武器包（格式 4–6 自动支持，格式 7 见下文）
+2. 再放整包替换 Mod（例如 `BF1_Weapon_Ports_vanilla-v0.1.1.fbmod`）
+
+## 技术说明
+
+- **EBX 表（`TableHandler`）**：自动读取最后一个启用的非 handler Mod 中的 `ebx`（含 `gameplay/kits/*`、`persistence/inventory/inventory`、`ui/metadata/uiweaponmetadata`、两张网络注册表）作为底表。同时修复了 `EbxTable.NewArray` 在遇到非原版末尾数组类型（如 `BF1_Weapon_Ports` 版 `uiweaponmetadata` 末尾类型为 `7` 的 8 字节数组）时报 `unknown element size` 的问题。
+- **本地化（`TextHandler`）**：检测到目标语言的 `BinaryChunk` 或 `HistogramChunk` 被整包替换 Mod 修改时，直接在该 chunk 上调用 `FsLocalizationPlugin` 的 `ModifyHistogram` / `ModifyChunk` 追加词条并写回 `RuntimeChunkResource`。未命中覆盖时完全沿用原有路径。
+- **动画库（`AntHandler`）**：自动读取最后一个启用的非 handler Mod 中的 `*_win32_antstate`（以及同目录依赖子库）作为底库。
+  - **格式 4–6（兼容版 `COMPAT`）**：插件直接对着新底库实时编译合并，开箱即用。
+  - **格式 7（U7）**：U7 按目标动画库 SHA-256 寻址。如需单个 U7 包同时支持原版和某个整包替换 Mod，可在打包时使用 `package7.py` 的 `--extra-units` 与 `--extra-inventory` 额外嵌入对应目标指纹的 `.unit` 块（相同的 `.blob` 会自动去重）：
+
+```powershell
+python -B .\plugin\BF1WeaponBase\tools\package7.py `
+  .\source.fbmod .\output-u7.fbmod `
+  .\compiled_vanilla\weapon .\stock_targets.json `
+  --extra-units .\compiled_ports\weapon --extra-inventory .\ports_targets.json
+```
+
+## 限制
+
+- 仅索引 `Mods/<profile>/` 下的标准 Frosty v5 `.fbmod` 文件（且 `handler == 0`）。
+- 同一资源的多个非 handler Mod 覆盖时，按启用列表顺序以最后一个为准。
+- 本机 `Overlay.cs` 不引用 Frosty SDK，可单独随 `BankTool.exe` 编译和复用。

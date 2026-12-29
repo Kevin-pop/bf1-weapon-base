@@ -50,12 +50,23 @@ public sealed class EbxTable {
         for(int i=0;i<arr.Count;i++){var z=arr[i];if(i==index)z.Count=a.Count;else if(z.Off>a.Off)z.Off+=(uint)grow;arr[i]=z;} body=o;
     }
     uint NewArray(uint type,byte[] data,int size){ // behind everything else
-        int end=0; foreach(var z in arr)end=Math.Max(end,(int)z.Off+(int)z.Count*(z.Type==type?size:KnownSize(z)));
-        int at=end; var o=new List<byte>(body.Take(at)); o.AddRange(L((uint)(data.Length/size))); o.AddRange(data); while(o.Count%16!=0)o.Add(0);
-        arr.Add(new Arr{Off=(uint)at+4,Count=(uint)(data.Length/size),Type=type}); body=o.ToArray(); return (uint)arr.Count-1;
+        int end=0;
+        foreach(var z in arr){
+            if(z.Count==0)continue;
+            int s;
+            if(sizes.TryGetValue(z.Type,out s))end=Math.Max(end,(int)z.Off+(int)z.Count*s);
+            else if(z.Off<LastOff())end=Math.Max(end,(int)z.Off);
+            else end=Math.Max(end,body.Length);
+        }
+        // When a base mod ends with an unknown array element type, safely append at aligned body end.
+        int at=end<body.Length?((end+15)&~15):body.Length;
+        while(at<body.Length&&body[at]!=0)at++;
+        if(at<end)at=body.Length;
+        var o=new List<byte>(body.Take(at));while(o.Count%16!=0)o.Add(0);
+        int writeAt=o.Count;o.AddRange(L((uint)(data.Length/size)));o.AddRange(data);while(o.Count%16!=0)o.Add(0);
+        arr.Add(new Arr{Off=(uint)writeAt+4,Count=(uint)(data.Length/size),Type=type});body=o.ToArray();return (uint)arr.Count-1;
     }
     readonly Dictionary<uint,int> sizes=new Dictionary<uint,int>();
-    int KnownSize(Arr z){int s;if(z.Count==0)return 0;Bin.Need(sizes.TryGetValue(z.Type,out s)||z.Off<LastOff(),"unknown element size for array type "+z.Type);return sizes.TryGetValue(z.Type,out s)?s:0;}
     uint LastOff(){uint m=0;foreach(var z in arr)m=Math.Max(m,z.Off);return m;}
     public void Apply(EbxEntry e){foreach(var op in e.Ops){var v=op[1];
         if(op[0]=="refs"){var p=v.Split(',');int ix=int.Parse(p[0]);var rows=new List<byte>();

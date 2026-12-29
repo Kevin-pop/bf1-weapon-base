@@ -27,7 +27,9 @@
 !/plugin/BF1WeaponBase/tools/*.py
 !/tests/test_registration.py
 !/plugin/BF1WeaponBase/REGISTRATION.md
+!/plugin/BF1WeaponBase/COEXISTENCE.md
 !/tests/test_public_release.py
+!/tests/test_base_overlay.py
 /plugin/BF1WeaponBase/bin/
 
 !/plugin/BF1WeaponBase/Compiler/*.cs

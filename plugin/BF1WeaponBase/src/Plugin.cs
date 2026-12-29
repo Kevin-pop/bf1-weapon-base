@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Frosty.Core;
 using Frosty.Core.Attributes;
@@ -41,6 +43,43 @@ static class Out {
     public static void Finish(AssetEntry e,byte[] raw,out byte[] packed){packed=Pack(raw);e.Sha1=Utils.GenerateSha1(packed);e.Size=packed.Length;e.OriginalSize=raw.Length;}
     public static void Log(string s){if(App.Logger!=null)App.Logger.Log("{0}","[bf1 weapon base] "+s);}
 }
+static class OverlayContext {
+    static readonly object Sync = new object();
+    static readonly ConditionalWeakTable<AssetManager, FbmodOverlay> Cache = new ConditionalWeakTable<AssetManager, FbmodOverlay>();
+
+    static IEnumerable<string> EnabledModPaths() {
+        var pack = App.SelectedPack;
+        if (string.IsNullOrEmpty(pack)) return Enumerable.Empty<string>();
+        string raw = Config.Get<string>(pack, "", ConfigScope.Pack);
+        if (string.IsNullOrEmpty(raw)) return Enumerable.Empty<string>();
+        string baseMods = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Mods", ProfilesLibrary.ProfileName);
+        var list = new List<string>();
+        foreach (var item in raw.Split('|')) {
+            int sep = item.LastIndexOf(':');
+            if (sep <= 0) continue;
+            string name = item.Substring(0, sep);
+            bool enabled;
+            if (!bool.TryParse(item.Substring(sep + 1), out enabled) || !enabled) continue;
+            string path = Path.Combine(baseMods, name);
+            if (File.Exists(path)) list.Add(path);
+        }
+        return list;
+    }
+
+    public static FbmodOverlay For(AssetManager am) {
+        if (am == null) return FbmodOverlay.Scan(null);
+        lock (Sync) {
+            FbmodOverlay existing;
+            if (Cache.TryGetValue(am, out existing)) return existing;
+            var paths = EnabledModPaths().ToList();
+            var overlay = FbmodOverlay.Scan(paths);
+            if (overlay.IndexedMods > 0)
+                Out.Log("indexed " + overlay.IndexedMods + " enabled mod(s) for base-mod coexistence");
+            Cache.Add(am, overlay);
+            return overlay;
+        }
+    }
+}
 public sealed class AntHandler:ICustomActionHandler {
     static readonly object Gate=new object(); // Frosty calls this for many levels at once; each needs several copies of a ~150 MB bank
     public HandlerUsage Usage{get{return HandlerUsage.Merge;}}
@@ -50,14 +89,21 @@ public sealed class AntHandler:ICustomActionHandler {
     public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
         lock(Gate){
         var w=((List<Input>)data).OrderBy(x=>x.Name,StringComparer.Ordinal).ToList(); var stock=am.GetResEntry(e.Name); Bin.Need(stock!=null,"level animation bank not found: "+e.Name);
+        var overlay=OverlayContext.For(am);
+        var baseBank=overlay.ReadRes(e.Name);
+        if(baseBank!=null)Out.Log("overlay ant "+e.Name+" from "+overlay.SourceFor("res",e.Name));
+        else baseBank=Out.Read(am.GetRes(stock));
 
         string folder=e.Name.Substring(0,e.Name.LastIndexOf('/')+1);
         Func<string,byte[]> library=key=>{
-            var sub=am.GetResEntry(folder+key+"_win32_antstate");
+            string libName=folder+key+"_win32_antstate";
+            var libOverlay=overlay.ReadRes(libName);
+            if(libOverlay!=null)return libOverlay;
+            var sub=am.GetResEntry(libName);
             Bin.Need(sub!=null,"missing animation library "+folder+key);
             return Out.Read(am.GetRes(sub));
         };
-        var raw=Input.Merge(Out.Read(am.GetRes(stock)),w,e.Name.EndsWith("/frontend_win32_antstate",StringComparison.OrdinalIgnoreCase),library);
+        var raw=Input.Merge(baseBank,w,e.Name.EndsWith("/frontend_win32_antstate",StringComparison.OrdinalIgnoreCase),library);
         Out.Finish(e,raw,out outData);
         Out.Log(e.Name.Split('/').Last()+": "+w.Count+" weapon(s)"); raw=null;
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect();}
@@ -70,18 +116,82 @@ public sealed class TableHandler:ICustomActionHandler {
     public object Load(object existing,byte[] d){var l=(List<EbxEntry>)existing??new List<EbxEntry>();l.Add(EbxEntry.Parse(d));return l;}
     public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
         var stock=am.GetEbxEntry(e.Name); Bin.Need(stock!=null,"table not found: "+e.Name);
-        Out.Finish(e,EbxTable.Merge(Out.Read(am.GetEbxStream(stock)),((List<EbxEntry>)data).OrderBy(x=>x.Name,StringComparer.Ordinal)),out outData);
+        var overlay=OverlayContext.For(am);
+        var baseTable=overlay.ReadEbx(e.Name);
+        if(baseTable!=null)Out.Log("overlay ebx "+e.Name+" from "+overlay.SourceFor("ebx",e.Name));
+        else baseTable=Out.Read(am.GetEbxStream(stock));
+        Out.Finish(e,EbxTable.Merge(baseTable,((List<EbxEntry>)data).OrderBy(x=>x.Name,StringComparer.Ordinal)),out outData);
     }
 }
 /// Same data as Frosty's own localization handler, one language at a time. Frosty runs handlers in parallel, but the list
 /// that handler adds its new text chunks to is not thread safe, so 13 languages at once can fail at random.
 public sealed class TextHandler:ICustomActionHandler {
     const uint Localization=3738170132; static readonly object Gate=new object(); readonly ICustomActionHandler inner;
-    public TextHandler(){inner=App.PluginManager.GetCustomHandler(Localization);Bin.Need(inner!=null,"FsLocalizationPlugin.dll is missing from Frosty's Plugins folder");}
+    readonly MethodInfo modHist; readonly MethodInfo modChunk;
+    public TextHandler(){
+        inner=App.PluginManager.GetCustomHandler(Localization);Bin.Need(inner!=null,"FsLocalizationPlugin.dll is missing from Frosty's Plugins folder");
+        var t=inner.GetType();
+        modHist=t.GetMethod("ModifyHistogram",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+        modChunk=t.GetMethod("ModifyChunk",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+    }
     public HandlerUsage Usage{get{return HandlerUsage.Merge;}}
     public void SaveToMod(FrostyModWriter w,AssetEntry e){throw new NotSupportedException("Use the bf1 weapon base registration tool to build packages");}
     public IEnumerable<string> GetResourceActions(string name,byte[] data){return inner.GetResourceActions(name,data);}
     public object Load(object existing,byte[] d){return inner.Load(existing,d);}
-    public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){lock(Gate)inner.Modify(e,am,rt,data,out outData);}
+    public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
+        lock(Gate){
+            var stock=am.GetEbxEntry(e.Name);
+            if(stock!=null&&modHist!=null&&modChunk!=null){
+                var overlay=OverlayContext.For(am);
+                dynamic root=am.GetEbx(stock).RootObject;
+                Guid strGuid=(Guid)root.BinaryChunk;
+                Guid histGuid=(Guid)root.HistogramChunk;
+                var baseStr=overlay.ReadChunk(strGuid);
+                var baseHist=overlay.ReadChunk(histGuid);
+                if(baseStr!=null||baseHist!=null){
+                    Out.Log("overlay loc "+e.Name+" from "+(baseStr!=null?overlay.SourceFor("chunk",strGuid.ToString()):overlay.SourceFor("chunk",histGuid.ToString())));
+                    if(baseStr==null)baseStr=Out.Read(am.GetChunk(am.GetChunkEntry(strGuid)));
+                    if(baseHist==null)baseHist=Out.Read(am.GetChunk(am.GetChunkEntry(histGuid)));
+                    var chars=(List<char>)modHist.Invoke(inner,new object[]{baseHist,data});
+                    var mergedChunk=(byte[])modChunk.Invoke(inner,new object[]{baseStr,data,chars});
+                    var packedChunk=Out.Pack(mergedChunk);
+                    var ce=new ChunkAssetEntry{
+                        Id=strGuid,
+                        Sha1=Utils.GenerateSha1(packedChunk),
+                        Size=packedChunk.Length,
+                        OriginalSize=mergedChunk.Length,
+                        LogicalSize=(uint)mergedChunk.Length,
+                        H32=0,
+                        FirstMip=-1,
+                        IsTocChunk=true
+                    };
+                    rt.AddResource(new RuntimeChunkResource(ce),packedChunk);
+                    int origChars=(baseHist.Length-8)/2;
+                    if(chars.Count!=origChars){
+                        var newHist=new byte[8+chars.Count*2];
+                        Buffer.BlockCopy(baseHist,0,newHist,0,8);
+                        Buffer.BlockCopy(BitConverter.GetBytes(chars.Count*2),0,newHist,4,4);
+                        for(int i=0;i<chars.Count;i++)Buffer.BlockCopy(BitConverter.GetBytes(chars[i]),0,newHist,8+i*2,2);
+                        var packedHist=Out.Pack(newHist);
+                        var he=new ChunkAssetEntry{
+                            Id=histGuid,
+                            Sha1=Utils.GenerateSha1(packedHist),
+                            Size=packedHist.Length,
+                            OriginalSize=newHist.Length,
+                            LogicalSize=(uint)newHist.Length,
+                            H32=0,
+                            FirstMip=-1,
+                            IsTocChunk=true
+                        };
+                        rt.AddResource(new RuntimeChunkResource(he),packedHist);
+                    }
+                    var baseEbx=overlay.ReadEbx(e.Name)??Out.Read(am.GetEbxStream(stock));
+                    Out.Finish(e,baseEbx,out outData);
+                    return;
+                }
+            }
+            inner.Modify(e,am,rt,data,out outData);
+        }
+    }
 }
 }
