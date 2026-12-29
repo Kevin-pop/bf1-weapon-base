@@ -23,7 +23,7 @@ public sealed class EbxEntry {
 public sealed class EbxTable {
     struct Arr{public uint Off,Count,Type;}
     readonly byte[] head; List<byte[]> imports=new List<byte[]>(); byte[] des; List<Arr> arr=new List<Arr>(); List<byte> str,obj; byte[] body;
-    readonly int classAt,instAt,instCount; readonly HashSet<string> have=new HashSet<string>();
+    readonly int classAt,instAt,instCount; readonly Dictionary<string,int> importIndex=new Dictionary<string,int>();
     static uint R(byte[] b,int p){return BitConverter.ToUInt32(b,p);} static ushort R2(byte[] b,int p){return BitConverter.ToUInt16(b,p);}
     static byte[] L(uint v){return BitConverter.GetBytes(v);}
     static void W(byte[] b,int p,uint v){Buffer.BlockCopy(L(v),0,b,p,4);}
@@ -31,7 +31,7 @@ public sealed class EbxTable {
     static int Pad(int n){return (n+15)&~15;}
     public EbxTable(byte[] x){
         Bin.Need(R(x,0)==0x0fb2d1ce,"EBX version"); int start=(int)R(x,4),n=(int)R(x,12),rep=R2(x,16),nc=R2(x,22),nf=R2(x,24),ns=R2(x,26),nst=(int)R(x,28),na=(int)R(x,32),nb=(int)R(x,36);
-        Bin.Need(start+R(x,8)==x.Length,"EBX size"); head=Sub(x,0,64); for(int i=0;i<n;i++){imports.Add(Sub(x,64+32*i,32));have.Add(Convert.ToBase64String(imports[i]));}
+        Bin.Need(start+R(x,8)==x.Length,"EBX size"); head=Sub(x,0,64); for(int i=0;i<n;i++){imports.Add(Sub(x,64+32*i,32));importIndex[Convert.ToBase64String(imports[i])]=i;}
         int d0=64+32*n; classAt=ns+16*nf; instAt=classAt+16*nc; instCount=rep; int at=(d0+instAt+4*rep+15)&~15; des=Sub(x,d0,at-d0);
         for(int i=0;i<na;i++)arr.Add(new Arr{Off=R(x,at+12*i),Count=R(x,at+12*i+4),Type=R(x,at+12*i+8)});
         str=Sub(x,start,nst).ToList(); obj=Sub(x,start+nst,nb).ToList(); body=Sub(x,start+nst+nb,x.Length-start-nst-nb);
@@ -52,9 +52,10 @@ public sealed class EbxTable {
     uint NewArray(uint type,byte[] data,int size){ // behind everything else
         int end=0;
         foreach(var z in arr){
-            if(z.Count==0)continue;
+            if(z.Off==0)continue;
             int s;
-            if(sizes.TryGetValue(z.Type,out s))end=Math.Max(end,(int)z.Off+(int)z.Count*s);
+            if(z.Count==0)end=Math.Max(end,(int)z.Off);
+            else if(sizes.TryGetValue(z.Type,out s))end=Math.Max(end,(int)z.Off+(int)z.Count*s);
             else if(z.Off<LastOff())end=Math.Max(end,(int)z.Off);
             else end=Math.Max(end,body.Length);
         }
@@ -69,12 +70,24 @@ public sealed class EbxTable {
     readonly Dictionary<uint,int> sizes=new Dictionary<uint,int>();
     uint LastOff(){uint m=0;foreach(var z in arr)m=Math.Max(m,z.Off);return m;}
     public void Apply(EbxEntry e){foreach(var op in e.Ops){var v=op[1];
-        if(op[0]=="refs"){var p=v.Split(',');int ix=int.Parse(p[0]);var rows=new List<byte>();
-            for(int i=2;i<p.Length;i++){var im=Bin.Hex(p[i]);Bin.Need(im.Length==32&&have.Add(Convert.ToBase64String(im)),"weapon listed twice: "+e.Name);rows.AddRange(L(0x80000000u+(uint)imports.Count));imports.Add(im);}
-            Bin.Need(arr[ix].Count>=uint.Parse(p[1]),"table differs from the stock game: "+e.Name);Insert(ix,rows.ToArray(),4);}
+        if(op[0]=="refs"){var p=v.Split(',');int ix=int.Parse(p[0]);
+            Bin.Need(arr[ix].Count>=uint.Parse(p[1]),"table differs from the stock game: "+e.Name);
+            var inArr=new HashSet<uint>();
+            if(arr[ix].Off!=0&&arr[ix].Count>0){for(uint k=0;k<arr[ix].Count;k++)inArr.Add(R(body,(int)arr[ix].Off+(int)k*4));}
+            var rows=new List<byte>();
+            for(int i=2;i<p.Length;i++){var im=Bin.Hex(p[i]);Bin.Need(im.Length==32,"bad import ref: "+e.Name);
+                string key=Convert.ToBase64String(im);int idx;
+                if(!importIndex.TryGetValue(key,out idx)){idx=imports.Count;imports.Add(im);importIndex[key]=idx;}
+                uint ptr=0x80000000u+(uint)idx;
+                if(inArr.Add(ptr))rows.AddRange(L(ptr));}
+            if(rows.Count==0)continue;
+            if(arr[ix].Off==0){var o=new List<byte>(body);while(o.Count%16!=0)o.Add(0);
+                int writeAt=o.Count;uint cnt=(uint)(rows.Count/4);o.AddRange(L(cnt));o.AddRange(rows);while(o.Count%16!=0)o.Add(0);
+                body=o.ToArray();var z=arr[ix];z.Off=(uint)writeAt+4;z.Count=cnt;arr[ix]=z;}
+            else Insert(ix,rows.ToArray(),4);}
         else if(op[0]=="row"){var p=v.Split(',');int ix=int.Parse(p[0]),size=int.Parse(p[1]);var row=Bin.Hex(p[2]);Bin.Need(row.Length==size,"row size");Texts(row,p.Skip(3));Insert(ix,row,size);}
         else{ var half=v.Split(';');var p=half[0].Split(',');int ix=int.Parse(p[0]),cls=int.Parse(p[1]),bas=int.Parse(p[2]),size=int.Parse(p[3]);var row=Bin.Hex(p[4]);Bin.Need(row.Length==size,"item size");Texts(row,p.Skip(5));
-            foreach(var s in half.Skip(1)){var q=s.Split('/');sizes[uint.Parse(q[1])]=int.Parse(q[2]);}
+            foreach(var s in half.Skip(1)){var q=s.Split('/');if(q[3].Length>0)sizes[uint.Parse(q[1])]=int.Parse(q[2]);}
             foreach(var s in half.Skip(1)){var q=s.Split('/');W(row,int.Parse(q[0]),NewArray(uint.Parse(q[1]),Bin.Hex(q[3]),int.Parse(q[2])));}
             int cnt=R2(des,instAt+4*cls+2),id=1;for(int i=0;i<instCount;i++)id+=i<instCount?R2(des,instAt+4*i+2):0; Bin.Need(cls==instCount-1,"object class must be last");
             int used=bas+cnt*size; Bin.Need(obj.Count>=used&&obj.Skip(used).All(b=>b==0),"object padding"); obj.RemoveRange(used,obj.Count-used); obj.AddRange(row); while(obj.Count%16!=0)obj.Add(0);

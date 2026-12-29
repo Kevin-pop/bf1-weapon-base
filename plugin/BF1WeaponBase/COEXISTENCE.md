@@ -32,8 +32,30 @@ python -B .\plugin\BF1WeaponBase\tools\package7.py `
   --extra-units .\compiled_ports\weapon --extra-inventory .\ports_targets.json
 ```
 
+## 拆分整包替换 Mod（`split_mod.py`）
+
+当用户同时启用**两个**整包替换 Mod 时，两个包都会整份替换兵种表、`UIWeaponMetaData`、网络注册表、`meshvariationdb_win32` 与本地化文本，无法靠加载顺序直接合并。
+
+可以使用 `plugin/BF1WeaponBase/tools/split_mod.py` 将整包 `.fbmod` 流式拆分为两份（4 MB 缓冲区，适用于 10 GB+ 大包）：
+
+- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`UIWeaponMetaData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk），保留所有新增武器资源、`*_win32_antstate` 与 bundle。
+- **`<原名>-Features.fbmod`**：保留其余非武器原版覆盖（载具、士兵、装备、原版武器平衡、UI 逻辑/组件、着色器、字体等）。若原 Mod 没有非武器改动（纯单枪 Mod），则不会生成此文件。
+
+```powershell
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
+  --input .\YourMod.fbmod `
+  --vanilla-dir .\vanilla_1386013 `
+  --out-dir .\split_out `
+  --report .\split_out\report.json
+```
+
+`vanilla_1386013` 目录需提供对应的原版共享 EBX（`ebx/<path_with___>.ebx` 或 `ebx/<path>.ebx`）与原版 `fs_*_loc` 对应的 `loc/<guid>.chunk`。
+
+同时，新版 `EbxTable` 支持跨数组复用已有 import 索引、对已存在引用幂等去重，以及向原版空数组（`Off == 0`）追加引用，使多份拆分后的 `-Weapons.fbmod` 与 U7 武器包可以自由叠加。
+
 ## 限制
 
+- `split_mod.py` 目前不拆解 `*_win32_antstate` 动作银行本身；若**两个** Mod 都替换了 `*_win32_antstate`，最多只能保留其中一份整包动作银行，另一份武器需迁移为 `BF1WeaponBase` 注册格式（如 U7）。
 - 仅索引 `Mods/<profile>/` 下的标准 Frosty v5 `.fbmod` 文件（且 `handler == 0`）。
 - 同一资源的多个非 handler Mod 覆盖时，按启用列表顺序以最后一个为准。
 - 本机 `Overlay.cs` 不引用 Frosty SDK，可单独随 `BankTool.exe` 编译和复用。

@@ -30,6 +30,7 @@
 !/plugin/BF1WeaponBase/COEXISTENCE.md
 !/tests/test_public_release.py
 !/tests/test_base_overlay.py
+!/tests/test_split_mod.py
 /plugin/BF1WeaponBase/bin/
 
 !/plugin/BF1WeaponBase/Compiler/*.cs

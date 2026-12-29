@@ -131,7 +131,10 @@ public static class MvdbTable {
         int entriesFieldOff = FindFieldOffset(x, classAt, fieldAt, nc, nf, rootClassIdx, hEntries, hDollar, 0);
         Bin.Need(entriesFieldOff >= 0, "MeshVariationDatabase.Entries field not found");
 
-        int rootBase = (exported > 0 ? 16 : 0);
+        // BF1 EBX field offsets include an 8-byte DataContainer header bias:
+        // exported root objects store a 16-byte instance GUID at objs[0..15] followed by
+        // fields at objs[8 + fieldOffset] (so doff=8 maps to objs[16], doff=12 to objs[20]).
+        int rootBase = (exported > 0 ? 8 : 0);
         int entriesArrIdx = (int)R(obj, rootBase + entriesFieldOff);
         Bin.Need(entriesArrIdx > 0 && entriesArrIdx < arr.Count, "invalid Entries array index");
         var entriesArr = arr[entriesArrIdx];
