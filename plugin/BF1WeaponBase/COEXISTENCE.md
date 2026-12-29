@@ -38,7 +38,7 @@ python -B .\plugin\BF1WeaponBase\tools\package7.py `
 
 可以使用 `plugin/BF1WeaponBase/tools/split_mod.py` 将整包 `.fbmod` 流式拆分为两份（4 MB 缓冲区，适用于 10 GB+ 大包）：
 
-- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`BFTeamData`/`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk），保留所有新增武器/载具资源、物理/特效、`*_win32_antstate`（支持转 `format=8` 差量）与 bundle。
+- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`BFTeamData`/`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk）、共享 `TextureAsset` 贴图图集 chunk（若在 `vanilla_dir/tex/` 中提供了原版 chunk 与 `.json` 元数据）转为 `TexPatchHandler`（`0x6bde20ba`、`BWT1` 块级补丁），保留所有新增武器/载具资源、物理/特效、`*_win32_antstate`（支持转 `format=8` 差量）与 bundle。
 - **`<原名>-Features.fbmod`**：保留抽离共享表与关卡后的其余非武器原版覆盖——通常包括**自定义菜单/库存 UI 逻辑**（如 `inventory`、`uiweaponaccessorymetadata`、`weaponsocketsconfiguration`）、**载具部署点与元数据/图标**（如 `vehicles_spawnable_all`、`spawnerprefab_*`、`uivehiclemetadata`、行动模式语音）、**英雄输入/视角/HUD 与受击材质表**（`gameplay/input/*`、`cameratransition_*`、`materialgrid_win32`）、**士兵蓝图**（`mpsoldier*`）以及**原版武器/载具数值微调**。它并非“可有可无的残余”，配合 `-Weapons.fbmod` 启用才能获得完整的菜单、部署、图标与机制（纯单枪 Mod 无此类改动时不会生成）。
 
 ### 推荐加载顺序（Frosty Mod Manager 从上到下）
@@ -91,6 +91,12 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 ```
 
 - **运行时预算提醒**：同时叠加大量武器、英雄与载具 Mod 后，即使文件 0 冲突，也建议留意关卡 `Description` 的 `MeshStreamingPoolSize`（模型卡低精度 LOD）以及声音内存上限（丢图标/丢音效，可配合 `SteelFront` 的无侵入 `dsound.dll` 扩容）。
+
+## 共享贴图图集块级合并（`TexPatchHandler`、`0x6bde20ba`、`BWT1`）
+
+当两个大型 Mod 同时修改同一张共享 UI 图集（例如 `ui/static/lineartstatictextureswin32`，其 8 MB chunk `e19eafe8-9625-accd-40e9-bc5026c243ff` 包含 `524,288` 个 16 字节 BC 块，Steel Front 1.1.0 改 `1,024` 块，Eight Heroes 0.3.10 改 `13,097` 块，二者零重叠）时，`split_mod.py` 可基于 `vanilla_dir/tex/<guid>.chunk` 与 `<guid>.json`（含 `res_name`、`res_type`、`res_rid`、`res_meta_hex`）将其转换为紧凑的 `BWT1` 块级差量补丁（通常仅几 KB）。
+
+插件端 `TexPatchHandler` 会在运行时按包名顺序把各包的互不冲突块合并写回 `RuntimeChunkResource`；若两个补丁在同一字节处写入了不同值，则明确抛出 `conflicting texture patch` 报错，避免静默花图。
 
 ## 限制
 

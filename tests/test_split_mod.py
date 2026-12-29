@@ -695,6 +695,98 @@ class Program {
                 self.assertEqual(ac, 5)  # 0x11, 0x22, 0x33, 0x44 (deduped), 0x55
                 self.assertEqual(set(struct.unpack_from(f"<{ac}I", ml["body"], ao)), {0x11, 0x22, 0x33, 0x44, 0x55})
 
+    def test_tex_patch_split_merge_and_conflict_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            vdir = td / "vanilla"
+            (vdir / "tex").mkdir(parents=True)
+            chunk_guid = "e19eafe8-9625-accd-40e9-bc5026c243ff"
+            size = 64 * 1024
+            vanilla = bytes([0xAA]) * size
+            mod_a = bytearray(vanilla)
+            mod_b = bytearray(vanilla)
+            mod_c = bytearray(vanilla)
+            # Disjoint edits on 16B blocks
+            mod_a[16:48] = bytes([0x11]) * 32
+            mod_b[1024:1056] = bytes([0x22]) * 32
+            # Mod C conflicts with Mod A on byte 16
+            mod_c[16:32] = bytes([0x33]) * 16
+            # Identical overlap helper
+            mod_b_same = bytearray(mod_b)
+            mod_b_same[16:32] = bytes([0x11]) * 16
+
+            (vdir / "tex" / f"{chunk_guid}.chunk").write_bytes(vanilla)
+            import json
+            (vdir / "tex" / f"{chunk_guid}.json").write_text(json.dumps({
+                "res_name": "ui/static/lineartstatictextureswin32",
+                "res_type": split_mod.H_TEX,
+                "res_rid": 0x123456789ABCDEF0,
+                "res_meta_hex": "00" * 16,
+            }), encoding="utf-8")
+
+            p_a = td / "a.fbmod"
+            p_b = td / "b.fbmod"
+            _write_fbmod(p_a, [{"kind": "chunk", "name": chunk_guid, "payload": _make_cas_raw(bytes(mod_a)), "size": size, "extra_bytes": b"\0" * 24}], title="ModA")
+            _write_fbmod(p_b, [{"kind": "chunk", "name": chunk_guid, "payload": _make_cas_raw(bytes(mod_b)), "size": size, "extra_bytes": b"\0" * 24}], title="ModB")
+
+            out_dir = td / "out"
+            ra = split_mod.split_mod(p_a, vdir, out_dir, owner="ModA")
+            rb = split_mod.split_mod(p_b, vdir, out_dir, owner="ModB")
+            self.assertEqual(ra["converted"]["tex"], 1)
+            self.assertEqual(rb["converted"]["tex"], 1)
+
+            ov = split_mod.audit_overlaps([Path(ra["weapons_output"]), Path(rb["weapons_output"])])
+            self.assertEqual(ov["handler_overlap_count"], 1)
+            self.assertEqual(ov["non_handler_overlap_count"], 0)
+
+            reader_a = split_mod.FbmodReader(Path(ra["weapons_output"]))
+            reader_b = split_mod.FbmodReader(Path(rb["weapons_output"]))
+            patch_a = reader_a.read_stored(next(x for x in reader_a.records if x["handler"] == split_mod.H_TEX))
+            patch_b = reader_b.read_stored(next(x for x in reader_b.records if x["handler"] == split_mod.H_TEX))
+            patch_b_same, _ = split_mod.diff_tex_chunk(vanilla, bytes(mod_b_same), chunk_guid, "ModB")
+            patch_c, _ = split_mod.diff_tex_chunk(vanilla, bytes(mod_c), chunk_guid, "ModC")
+
+            csc = _find_csc()
+            if csc:
+                (td / "v.bin").write_bytes(vanilla)
+                (td / "pa.bin").write_bytes(patch_a)
+                (td / "pb.bin").write_bytes(patch_b)
+                (td / "pbs.bin").write_bytes(patch_b_same)
+                (td / "pc.bin").write_bytes(patch_c)
+                drv = td / "TexMerge.cs"
+                exe = td / "TexMerge.exe"
+                drv.write_text(r'''
+using System;
+using System.IO;
+using WeaponLink;
+class Program {
+    static int Main(string[] a) {
+        var v = File.ReadAllBytes(a[0]);
+        var m1 = TexPatch.Merge(v, new[] { TexPatch.Load(File.ReadAllBytes(a[1])), TexPatch.Load(File.ReadAllBytes(a[2])) });
+        File.WriteAllBytes(a[5], m1);
+        // Identical overlap succeeds
+        TexPatch.Merge(v, new[] { TexPatch.Load(File.ReadAllBytes(a[1])), TexPatch.Load(File.ReadAllBytes(a[3])) });
+        // Conflicting overlap must throw
+        try {
+            TexPatch.Merge(v, new[] { TexPatch.Load(File.ReadAllBytes(a[1])), TexPatch.Load(File.ReadAllBytes(a[4])) });
+            return 2;
+        } catch (InvalidDataException ex) {
+            if (!ex.Message.Contains("conflicting texture patch")) return 3;
+        }
+        return 0;
+    }
+}
+''', encoding="utf-8")
+                subprocess.run([csc, "-nologo", "-platform:x64", f"-out:{exe}", str(drv), str(SRC / "Binary.cs"), str(SRC / "TexPatch.cs")], check=True, capture_output=True)
+                out_m = td / "merged.bin"
+                res = subprocess.run([str(exe), str(td / "v.bin"), str(td / "pa.bin"), str(td / "pb.bin"), str(td / "pbs.bin"), str(td / "pc.bin"), str(out_m)], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                merged = out_m.read_bytes()
+                self.assertEqual(merged[16:48], bytes([0x11]) * 32)
+                self.assertEqual(merged[1024:1056], bytes([0x22]) * 32)
+                self.assertEqual(merged[0:16], bytes([0xAA]) * 16)
+                self.assertEqual(merged[48:1024], bytes([0xAA]) * (1024 - 48))
+
 
 if __name__ == "__main__":
     unittest.main()

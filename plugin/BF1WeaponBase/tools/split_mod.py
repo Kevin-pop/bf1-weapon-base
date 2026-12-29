@@ -42,10 +42,12 @@ H_TEXT = 0x9478D67A       # UIItemDescriptionAsset -> TextHandler
 H_FROSTY_LOC = 0xDECFF314 # Stock FsLocalizationPlugin handler -> retag to H_TEXT
 H_MVDB = 0x96DCF822       # MeshVariationDatabase -> MvdbHandler
 H_ANT = 0x51A3C853        # AntState -> AntHandler (format=8 binary diff)
+H_TEX = 0x6BDE20BA        # TextureAsset -> TexPatchHandler (format=1 BWT1 block patch)
 
 ANT_BASE_ID = 0x80002
 ANT_LOCAL = 0xED000000
 ANT_DIFF_MAGIC = 0x384C5742  # "BWL8"
+TEX_PATCH_MAGIC = 0x31545742 # "BWT1"
 
 WEAPON_RES_TYPES = {
     0x6BDE20BA,  # TextureAsset
@@ -721,6 +723,65 @@ def find_vanilla_chunk(vanilla_dir: Path, guid_str: str) -> Path | None:
         if p.exists():
             return p
     return None
+
+
+def find_vanilla_tex_chunk(vanilla_dir: Path, guid_str: str) -> tuple[Path, Path] | None:
+    gc = guid_str.casefold()
+    cp = vanilla_dir / "tex" / f"{gc}.chunk"
+    mp = vanilla_dir / "tex" / f"{gc}.json"
+    if cp.exists() and mp.exists():
+        return cp, mp
+    return None
+
+
+def diff_tex_chunk(
+    v_bytes: bytes,
+    m_bytes: bytes,
+    guid_str: str,
+    owner: str,
+    block_size: int = 16,
+) -> tuple[bytes | None, dict]:
+    """Build a format=1 (BWT1) lossless block/span delta for a shared TextureAsset chunk."""
+    if len(v_bytes) != len(m_bytes):
+        return None, {"status": "fallback_size_mismatch", "vanilla": len(v_bytes), "mod": len(m_bytes)}
+    if v_bytes == m_bytes:
+        return None, {"status": "unchanged"}
+
+    n = len(v_bytes)
+    spans: list[tuple[int, bytes]] = []
+    changed_blocks = 0
+    span_start: int | None = None
+    off = 0
+    while off < n:
+        end = min(off + block_size, n)
+        if v_bytes[off:end] != m_bytes[off:end]:
+            changed_blocks += 1
+            if span_start is None:
+                span_start = off
+        elif span_start is not None:
+            spans.append((span_start, m_bytes[span_start:off]))
+            span_start = None
+        off = end
+    if span_start is not None:
+        spans.append((span_start, m_bytes[span_start:n]))
+
+    body = bytearray()
+    body += uuid.UUID(guid_str).bytes_le
+    body += struct.pack("<II", n, len(spans))
+    for so, sd in spans:
+        body += struct.pack("<II", so, len(sd)) + sd
+
+    comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+    zbody = comp.compress(bytes(body)) + comp.flush()
+    header = f"format=1\nname={owner}\n\0".encode("utf-8")
+    payload = header + struct.pack("<I", TEX_PATCH_MAGIC) + zbody
+    return payload, {
+        "status": "converted",
+        "chunk_bytes": n,
+        "changed_blocks": changed_blocks,
+        "spans": len(spans),
+        "patch_bytes": len(payload),
+    }
 
 
 def find_vanilla_ant(vanilla_dir: Path, name: str) -> Path | None:
@@ -1458,11 +1519,12 @@ def split_mod(
     weapons_specs: list[dict] = []
     features_specs: list[dict] = []
     non_additive_arrays: list[dict] = []
-    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "level": 0, "level_dropped": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0, "ant": 0, "ant_dropped": 0}
+    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "level": 0, "level_dropped": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0, "ant": 0, "ant_dropped": 0, "tex": 0, "tex_dropped": 0}
     ui_report = None
     mvdb_reports: dict[str, dict] = {}
     level_reports: dict[str, dict] = {}
     ant_reports: dict[str, dict] = {}
+    tex_reports: dict[str, dict] = {}
     has_antstate = False
 
     def slice_spec(rec: dict) -> dict:
@@ -1509,6 +1571,31 @@ def split_mod(
             if nc in dropped_chunks:
                 converted["dropped_chunks"] += 1
                 continue
+            vt = find_vanilla_tex_chunk(vanilla_dir, nc)
+            if vt is not None and r["index"] >= 0 and r["handler"] == 0:
+                v_chunk_p, v_meta_p = vt
+                meta = json.loads(v_meta_p.read_text(encoding="utf-8"))
+                patch, t_info = diff_tex_chunk(v_chunk_p.read_bytes(), reader.read_unpacked(r), nc, owner)
+                tex_reports[r["name"]] = t_info
+                if patch is not None:
+                    res_meta = bytes.fromhex(meta.get("res_meta_hex", ""))
+                    extra = struct.pack("<IQI", int(meta["res_type"]), int(meta["res_rid"]), len(res_meta)) + res_meta
+                    weapons_specs.append({
+                        "kind": "res",
+                        "name": meta["res_name"].lower(),
+                        "size": len(patch),
+                        "flags": 0,
+                        "handler": H_TEX,
+                        "user_data": "",
+                        "bundles": (),
+                        "extra_bytes": extra,
+                        "payload_bytes": patch,
+                    })
+                    converted["tex"] += 1
+                    continue
+                if t_info.get("status") == "unchanged":
+                    converted["tex_dropped"] += 1
+                    continue
             weapons_specs.append(slice_spec(r))
             continue
 
@@ -1678,6 +1765,7 @@ def split_mod(
         "mvdb": mvdb_reports,
         "levels": level_reports,
         "ant": ant_reports,
+        "tex_patches": tex_reports,
         "localization": loc_report,
         "non_additive_arrays": non_additive_arrays,
         "missing_vanilla": missing_vanilla,

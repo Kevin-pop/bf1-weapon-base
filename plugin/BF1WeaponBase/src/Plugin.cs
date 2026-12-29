@@ -23,6 +23,7 @@ using FrostySdk.Managers;
 [assembly: PluginAuthor("cainiao524")]
 [assembly: PluginVersion("0.7.0-lab1")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Res, typeof(WeaponLink.AntHandler), (ResourceType)0x51A3C853, "")]
+[assembly: RegisterCustomHandler(CustomHandlerType.Res, typeof(WeaponLink.TexPatchHandler), (ResourceType)0x6BDE20BA, "")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TableHandler), ResourceType.Invalid, "InventoryData")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TextHandler), ResourceType.Invalid, "UIItemDescriptionAsset")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.MvdbHandler), ResourceType.Invalid, "MeshVariationDatabase")]
@@ -78,6 +79,42 @@ static class OverlayContext {
                 Out.Log("indexed " + overlay.IndexedMods + " enabled mod(s) for base-mod coexistence");
             Cache.Add(am, overlay);
             return overlay;
+        }
+    }
+}
+public sealed class TexPatchHandler:ICustomActionHandler {
+    static readonly object Gate=new object();
+    public HandlerUsage Usage{get{return HandlerUsage.Merge;}}
+    public void SaveToMod(FrostyModWriter w,AssetEntry e){throw new NotSupportedException("Use the bf1 weapon base registration tool to build packages");}
+    public IEnumerable<string> GetResourceActions(string name,byte[] data){return new[]{name+";Texture;Merge"};}
+    public object Load(object existing,byte[] d){var l=(List<TexPatch>)existing??new List<TexPatch>();l.Add(TexPatch.Load(d));return l;}
+    public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
+        lock(Gate){
+            var patches=((List<TexPatch>)data).OrderBy(x=>x.Name,StringComparer.Ordinal).ToList();
+            var stock=am.GetResEntry(e.Name); Bin.Need(stock!=null,"texture not found: "+e.Name);
+            var overlay=OverlayContext.For(am);
+            var baseRes=overlay.ReadRes(e.Name)??Out.Read(am.GetRes(stock));
+            Guid chunkId=patches[0].ChunkId;
+            var origCe=am.GetChunkEntry(chunkId); Bin.Need(origCe!=null,"texture chunk not found: "+chunkId);
+            var baseChunk=overlay.ReadChunk(chunkId);
+            if(baseChunk!=null)Out.Log("overlay tex "+chunkId+" from "+overlay.SourceFor("chunk",chunkId.ToString()));
+            else baseChunk=Out.Read(am.GetChunk(origCe));
+            var merged=TexPatch.Merge(baseChunk,patches);
+            var packed=Out.Pack(merged);
+            var ce=new ChunkAssetEntry{
+                Id=chunkId,
+                Sha1=Utils.GenerateSha1(packed),
+                Size=packed.Length,
+                OriginalSize=merged.Length,
+                LogicalSize=(uint)merged.Length,
+                LogicalOffset=origCe.LogicalOffset,
+                H32=origCe.H32,
+                FirstMip=origCe.FirstMip,
+                IsTocChunk=origCe.IsTocChunk
+            };
+            rt.AddResource(new RuntimeChunkResource(ce),packed);
+            Out.Finish(e,baseRes,out outData);
+            Out.Log("tex "+e.Name+": "+patches.Count+" patch(es)");
         }
     }
 }
