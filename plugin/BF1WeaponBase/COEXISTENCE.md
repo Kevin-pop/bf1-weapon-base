@@ -61,6 +61,25 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 - **体积骤降 & 自由叠加**：单张地图 `antstate` 体积通常可缩小 **88%–97%**（例如 `BF1_Weapon_Ports` 的 `mp_amiens` 从 `167.6 MB` 压到 `5.6 MB`，`EightHeroes` 从 `179.2 MB` 压到 `20.6 MB`）。
 - **兼容 U7**：`Input.Merge` 会先执行 `format=4..7`（确保 U7 指纹校验直接命中原版），再在其上按包名顺序叠加所有 `format=8` 差量，并自动三方合并同一个 `Guid` 向量的原位修改与追加元素。
 
+## 兼容载具 / 综合 Mod（如 `SteelFront`）与安全检查
+
+`split_mod.py` 同时吸收了 [SteelFront](https://github.com/maomaojiexiang/SteelFront)（GPL-3.0）的多包工程检查与兼容规则：
+
+- **`BFTeamData` 增量合并**：自动将 `gameplay/teams/bfteamdata_*` 转为 `TableHandler`（`0x6cb624bf`）`refs=` 增量，使载具 Mod（如 `SteelFront` 追加载具数组）与精英兵/英雄 Mod（如 `EightHeroes` 追加兵种数组）互不覆盖。
+- **复用已有本地化处理器**：遇到已使用原版 `FsLocalizationPlugin`（`0xdecff314`）的 `fs_*_loc`（如 `SteelFront` 的 `fs_zh_loc` / `fs_wc_loc`）时，直接保留原始 `ModifiedFsLocalizationAsset` 载荷并重标记为 `TextHandler`（`0x9478d67a`）。
+- **物理与特效资源随武器/载具包保留**：`0x91043f65`（Havok `hknp` 物理）、`0xc611f34a`（MeshEmitter）、`0x957c32b1`（AtlasTexture）随模型/贴图保留在 `-Weapons.fbmod`。
+- **Frosty 安全检查**：
+  - 无 bundle 列表的 handler 条目强制输出为**全小写**（避免 Frosty 静默跳过），并在报告中列出输入包里的大写无 bundle 条目。
+  - 内置 `check_ebx_layout`（移植自 `SteelFront` `Layout.cs`，GPL-3.0），检测非 enum 类型字段表乱序并在报告 `shuffled_ebx` 中预警。
+  - 支持多包流式重叠审计：
+
+```powershell
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
+  --audit-overlap .\ModA-Weapons.fbmod .\ModB-Weapons.fbmod .\U7Gun.fbmod
+```
+
+- **运行时预算提醒**：同时叠加大量武器、英雄与载具 Mod 后，即使文件 0 冲突，也建议留意关卡 `Description` 的 `MeshStreamingPoolSize`（模型卡低精度 LOD）以及声音内存上限（丢图标/丢音效，可配合 `SteelFront` 的无侵入 `dsound.dll` 扩容）。
+
 ## 限制
 
 - 若两个 `format=8` Mod 以 `mode=0`（整条记录覆盖）同时修改了同一条原版 ANT 记录，插件会明确报错并列出冲突记录 ID 与双方包名。

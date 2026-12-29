@@ -441,6 +441,98 @@ class Program {
                 mm = split_mod._mvdb_entries(split_mod.parse_ebx(om.read_bytes()))
                 self.assertEqual(len(mm), 3)  # 0x100 + 0x200 + 0x300
 
+    def test_retag_frosty_loc_bfteamdata_merge_layout_and_overlap_audit(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            vdir = td / "vanilla"
+            (vdir / "ebx").mkdir(parents=True)
+            (vdir / "loc").mkdir(parents=True)
+
+            # Build vanilla BFTeamData with two arrays: arr[0] (kits), arr[1] (vehicles)
+            g_s0 = bytes([0x01]) * 32
+            g_kit = bytes([0x11]) * 32
+            g_veh = bytes([0x22]) * 32
+            v_team = _make_kit([g_s0], [0], [])
+            m1_team = _make_kit([g_s0, g_kit], [0, 1], [])
+            m2_team = _make_kit([g_s0, g_veh], [0], [1])
+            (vdir / "ebx" / "gameplay__teams__bfteamdata_ahu.ebx").write_bytes(v_team)
+
+            # Mod1 also carries a pre-existing Frosty 0xDECFF314 loc handler (with mixed-case name!)
+            raw_loc_payload = split_mod.LOC_PREFIX + b"\x01\x00\xcd\xab\x00\x00\x00\x00"
+            m1_path = td / "sf.fbmod"
+            m2_path = td / "eh.fbmod"
+            _write_fbmod(m1_path, [
+                {"kind": "ebx", "name": "gameplay/teams/bfteamdata_ahu", "payload": _make_cas_raw(m1_team), "size": len(m1_team)},
+                {"kind": "ebx", "name": "Localization/FS_ZH_Loc", "payload": raw_loc_payload, "size": len(raw_loc_payload), "handler": 0xDECFF314},
+                {"kind": "res", "name": "gameplay/vehicles/tank_physics_win32", "payload": b"PHYS", "size": 4, "extra_bytes": struct.pack("<IQI", 0x91043F65, 0, 0)},
+            ], title="SF")
+            _write_fbmod(m2_path, [
+                {"kind": "ebx", "name": "gameplay/teams/bfteamdata_ahu", "payload": _make_cas_raw(m2_team), "size": len(m2_team)},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": raw_loc_payload, "size": len(raw_loc_payload), "handler": 0x9478D67A},
+            ], title="EH")
+
+            out_dir = td / "out"
+            r1 = split_mod.split_mod(m1_path, vdir, out_dir, owner="SF")
+            r2 = split_mod.split_mod(m2_path, vdir, out_dir, owner="EH")
+            self.assertEqual(r1["converted"]["refs"], 1)
+            self.assertEqual(r1["converted"]["loc"], 1)
+            self.assertEqual(r1["features_non_embed"], 0)  # physics RES kept in Weapons
+            self.assertEqual(r1["uppercase_no_bundle"], ["ebx:Localization/FS_ZH_Loc"])
+
+            w1 = split_mod.FbmodReader(Path(r1["weapons_output"]))
+            w2 = split_mod.FbmodReader(Path(r2["weapons_output"]))
+            loc1 = next(x for x in w1.records if "fs_zh_loc" in x["name"].casefold())
+            self.assertEqual(loc1["name"], "localization/fs_zh_loc")  # forced lowercase
+            self.assertEqual(loc1["handler"], 0x9478D67A)  # retagged from 0xDECFF314
+            self.assertEqual(w1.read_stored(loc1), raw_loc_payload)
+
+            # Overlap audit across both split Weapons packs: 2 handler overlaps, 0 non-handler overlaps!
+            ov = split_mod.audit_overlaps([Path(r1["weapons_output"]), Path(r2["weapons_output"])])
+            self.assertEqual(ov["handler_overlap_count"], 2)
+            self.assertEqual(ov["non_handler_overlap_count"], 0)
+
+            # Verify disjoint bfteamdata_ahu array merges cleanly with EbxTable.Merge
+            csc = _find_csc()
+            if csc:
+                f1 = td / "t1.reg"
+                f2 = td / "t2.reg"
+                f1.write_bytes(next(w1.read_stored(x) for x in w1.records if x["name"] == "gameplay/teams/bfteamdata_ahu"))
+                f2.write_bytes(next(w2.read_stored(x) for x in w2.records if x["name"] == "gameplay/teams/bfteamdata_ahu"))
+                drv = td / "TeamMerge.cs"
+                exe = td / "TeamMerge.exe"
+                drv.write_text(r'''
+using System;
+using System.IO;
+using WeaponLink;
+class Program {
+    static int Main(string[] a) {
+        var m = EbxTable.Merge(File.ReadAllBytes(a[0]), new[] { EbxEntry.Parse(File.ReadAllBytes(a[1])), EbxEntry.Parse(File.ReadAllBytes(a[2])) });
+        File.WriteAllBytes(a[3], m);
+        return 0;
+    }
+}
+''', encoding="utf-8")
+                subprocess.run([csc, "-nologo", "-platform:x64", f"-out:{exe}", str(drv), str(SRC / "Binary.cs"), str(SRC / "Ebx.cs")], check=True, capture_output=True)
+                mo = td / "team_out.ebx"
+                subprocess.run([str(exe), str(vdir / "ebx" / "gameplay__teams__bfteamdata_ahu.ebx"), str(f1), str(f2), str(mo)], check=True, capture_output=True)
+                parsed = split_mod.parse_ebx(mo.read_bytes())
+                self.assertEqual(parsed["arrays"][0][1], 2)
+                self.assertEqual(parsed["arrays"][1][1], 1)
+
+    def test_check_ebx_layout_detects_shuffled_field_table(self):
+        # Build a valid EBX header with 1 non-enum class whose 2 fields have descending offsets (8 then 4).
+        hdr = bytearray(64)
+        struct.pack_into("<I", hdr, 0, 0x0FB2D1CE)
+        struct.pack_into("<I", hdr, 12, 0)  # 0 imports
+        struct.pack_into("<HHH", hdr, 22, 1, 2, 16)  # 1 type, 2 fields, 16B type strings
+        tstrs = b"BadType\0".ljust(16, b"\0")
+        fields = struct.pack("<IHHII", 1, 0, 0, 8, 0) + struct.pack("<IHHII", 2, 0, 0, 4, 0)
+        types = struct.pack("<IIBBH4s", _djb2("BadType"), 0, 2, 0, 0, b"\0" * 4)
+        good_types = struct.pack("<IIBBH4s", _djb2("BadType"), 0, 2, 0, 0, b"\0" * 4)
+        good_fields = struct.pack("<IHHII", 1, 0, 0, 4, 0) + struct.pack("<IHHII", 2, 0, 0, 8, 0)
+        self.assertEqual(split_mod.check_ebx_layout(bytes(hdr + tstrs + fields + types)), ["BadType"])
+        self.assertEqual(split_mod.check_ebx_layout(bytes(hdr + tstrs + good_fields + good_types)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

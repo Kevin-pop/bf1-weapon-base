@@ -37,10 +37,11 @@ try:
 except ImportError:
     _lz4_block = None
 
-H_TABLE = 0x6CB624BF  # InventoryData -> TableHandler
-H_TEXT = 0x9478D67A   # UIItemDescriptionAsset -> TextHandler
-H_MVDB = 0x96DCF822   # MeshVariationDatabase -> MvdbHandler
-H_ANT = 0x51A3C853    # AntState -> AntHandler (format=8 binary diff)
+H_TABLE = 0x6CB624BF      # InventoryData -> TableHandler
+H_TEXT = 0x9478D67A       # UIItemDescriptionAsset -> TextHandler
+H_FROSTY_LOC = 0xDECFF314 # Stock FsLocalizationPlugin handler -> retag to H_TEXT
+H_MVDB = 0x96DCF822       # MeshVariationDatabase -> MvdbHandler
+H_ANT = 0x51A3C853        # AntState -> AntHandler (format=8 binary diff)
 
 ANT_BASE_ID = 0x80002
 ANT_LOCAL = 0xED000000
@@ -50,6 +51,9 @@ WEAPON_RES_TYPES = {
     0x6BDE20BA,  # TextureAsset
     0x49B156D4,  # MeshSet
     0x51A3C853,  # AntState (level animation bank)
+    0x91043F65,  # Havok hknp physics
+    0xC611F34A,  # MeshEmitterAsset
+    0x957C32B1,  # AtlasTexture
 }
 
 KIND_NAMES = ("embed", "ebx", "res", "chunk", "bundle")
@@ -265,7 +269,9 @@ class FbmodReader:
         return data
 
     def read_unpacked(self, rec: dict) -> bytes:
-        return decode_cas(self.read_stored(rec), rec["size"])
+        # Some packers leave stale OriginalSize on chunk headers (each CAS block still validates its own length).
+        expected = None if rec["kind"] == "chunk" else rec["size"]
+        return decode_cas(self.read_stored(rec), expected)
 
 
 def write_fbmod_streaming(dest: Path, profile: str, head: int, details: list[str], specs: list[dict]) -> tuple[int, int]:
@@ -1100,7 +1106,87 @@ def is_kit_or_netreg(name_cf: str) -> bool:
         name_cf.startswith("gameplay/kits/")
         or "/kits/" in name_cf
         or name_cf.endswith("_networkregistry_win32")
+        or name_cf.startswith("gameplay/teams/bfteamdata_")
     )
+
+
+def check_ebx_layout(data: bytes) -> list[str]:
+    """Detect shuffled EBX field-table order (ported from SteelFront fw/pack/Layout.cs, GPL-3.0).
+
+    BF1 reads compiled EBX fields at fixed offsets while Frosty's writer can randomly shuffle
+    non-enum type descriptor field tables, causing silent corruption or crashes in-game.
+    """
+    shuffled: list[str] = []
+    if len(data) < 64 or struct.unpack_from("<I", data, 0)[0] != 0x0FB2D1CE:
+        return shuffled
+    gc = struct.unpack_from("<I", data, 12)[0]
+    tc, fc, nl = struct.unpack_from("<HHH", data, 22)
+    p = 64 + gc * 32
+    names: dict[int, str] = {}
+    s = p
+    for i in range(p, p + nl):
+        if data[i] == 0:
+            nm = data[s:i].decode("ascii", errors="replace")
+            names[_djb2(nm)] = nm
+            s = i + 1
+    f_base = p + nl
+    t_base = f_base + 16 * fc
+    for i in range(tc):
+        o = t_base + 16 * i
+        if o + 16 > len(data):
+            break
+        key_h, first = struct.unpack_from("<II", data, o)
+        cnt = data[o + 8]
+        kind = (struct.unpack_from("<H", data, o + 10)[0] >> 4) & 31
+        if kind == 8:  # enums
+            continue
+        last = 0
+        for k in range(cnt):
+            fo = f_base + 16 * (first + k) + 8
+            if fo + 4 > len(data):
+                break
+            at = struct.unpack_from("<I", data, fo)[0]
+            if k > 0 and at < last:
+                shuffled.append(names.get(key_h, f"0x{key_h:08x}"))
+                break
+            last = at
+    return shuffled
+
+
+def audit_overlaps(mod_paths: list[Path]) -> dict:
+    """Header-only streaming overlap audit across multiple .fbmod archives."""
+    seen: dict[tuple[str, str], list[dict]] = collections.defaultdict(list)
+    for mp in mod_paths:
+        rdr = FbmodReader(mp)
+        label = mp.name
+        for rec in rdr.records:
+            if rec["index"] < 0 or rec["kind"] == "embed":
+                continue
+            key = (rec["kind"], rec["name"].casefold())
+            seen[key].append({"mod": label, "handler": rec["handler"], "flags": rec["flags"]})
+
+    handler_overlaps = []
+    non_handler_overlaps = []
+    for (kind, name), entries in sorted(seen.items()):
+        mods = {e["mod"] for e in entries}
+        if len(mods) < 2:
+            continue
+        item = {
+            "kind": kind,
+            "name": name,
+            "mods": [{"mod": e["mod"], "handler": f"0x{e['handler']:08x}" if e["handler"] else "0x0"} for e in entries],
+        }
+        if all(e["handler"] != 0 for e in entries):
+            handler_overlaps.append(item)
+        else:
+            non_handler_overlaps.append(item)
+    return {
+        "mods": [str(p) for p in mod_paths],
+        "handler_overlap_count": len(handler_overlaps),
+        "non_handler_overlap_count": len(non_handler_overlaps),
+        "handler_overlaps": handler_overlaps,
+        "non_handler_overlaps": non_handler_overlaps,
+    }
 
 
 def is_mvdb(name_cf: str) -> bool:
@@ -1139,9 +1225,15 @@ def split_mod(
     loc_handlers: dict[str, bytes] = {}
     loc_report: dict[str, dict] = {}
     missing_vanilla: list[str] = []
+    uppercase_no_bundle: list[str] = []
+    shuffled_ebx: list[dict] = []
 
     for r in reader.records:
+        if r["kind"] != "embed" and not r["bundles"] and r["name"] != r["name"].lower():
+            uppercase_no_bundle.append(f"{r['kind']}:{r['name']}")
         if r["kind"] != "ebx" or r["index"] < 0 or (r["flags"] & 0x08):
+            continue
+        if r["handler"] != 0:
             continue
         nc = r["name"].casefold()
         if not is_loc_ebx(nc):
@@ -1151,7 +1243,11 @@ def split_mod(
             missing_vanilla.append(r["name"])
             continue
         v_bin_g, v_hist_g = extract_loc_guids(ve.read_bytes())
-        m_bin_g, m_hist_g = extract_loc_guids(reader.read_unpacked(r))
+        m_loc_raw = reader.read_unpacked(r)
+        shuf = check_ebx_layout(m_loc_raw)
+        if shuf:
+            shuffled_ebx.append({"name": r["name"], "types": shuf})
+        m_bin_g, m_hist_g = extract_loc_guids(m_loc_raw)
         bin_g = m_bin_g or v_bin_g
         hist_g = m_hist_g or v_hist_g
         for g in (v_bin_g, v_hist_g, m_bin_g, m_hist_g):
@@ -1202,9 +1298,10 @@ def split_mod(
         }
 
     def handler_spec(name: str, handler_id: int, payload: bytes) -> dict:
+        # Frosty silently skips no-bundle entries containing uppercase characters (SteelFront pitfall #2).
         return {
             "kind": "ebx",
-            "name": name,
+            "name": name.lower(),
             "size": len(payload),
             "flags": 0,
             "handler": handler_id,
@@ -1244,7 +1341,7 @@ def split_mod(
                         if delta is not None:
                             spec = {
                                 "kind": "res",
-                                "name": r["name"],
+                                "name": r["name"].lower(),
                                 "size": len(delta),
                                 "flags": 0,
                                 "handler": H_ANT,
@@ -1269,7 +1366,18 @@ def split_mod(
             weapons_specs.append(slice_spec(r))
             continue
 
-        # Modified vanilla EBX (flags & 0x08 == 0 and index >= 0)
+        # Preserve pre-existing custom handlers verbatim (retag stock FsLocalizationPlugin to H_TEXT).
+        if r["handler"] != 0:
+            if is_loc_ebx(nc) and r["handler"] in (H_FROSTY_LOC, H_TEXT):
+                raw_payload = reader.read_stored(r)
+                weapons_specs.append(handler_spec(r["name"], H_TEXT, raw_payload))
+                loc_report[r["name"]] = {"status": "retagged_handler", "bytes": len(raw_payload)}
+                converted["loc"] += 1
+            else:
+                weapons_specs.append(slice_spec(r))
+            continue
+
+        # Modified vanilla EBX (flags & 0x08 == 0, handler == 0, and index >= 0)
         if is_loc_ebx(nc):
             if nc in loc_handlers:
                 weapons_specs.append(handler_spec(r["name"], H_TEXT, loc_handlers[nc]))
@@ -1284,7 +1392,11 @@ def split_mod(
                 missing_vanilla.append(r["name"])
                 features_specs.append(slice_spec(r))
                 continue
-            reg, warns = diff_refs_table(ve.read_bytes(), reader.read_unpacked(r), owner)
+            m_raw = reader.read_unpacked(r)
+            shuf = check_ebx_layout(m_raw)
+            if shuf:
+                shuffled_ebx.append({"name": r["name"], "types": shuf})
+            reg, warns = diff_refs_table(ve.read_bytes(), m_raw, owner)
             if warns:
                 non_additive_arrays.append({"table": r["name"], "arrays": warns})
             if reg is not None:
@@ -1300,7 +1412,11 @@ def split_mod(
                 missing_vanilla.append(r["name"])
                 features_specs.append(slice_spec(r))
                 continue
-            reg, ui_report = diff_uiweaponmetadata(ve.read_bytes(), reader.read_unpacked(r), owner)
+            m_raw = reader.read_unpacked(r)
+            shuf = check_ebx_layout(m_raw)
+            if shuf:
+                shuffled_ebx.append({"name": r["name"], "types": shuf})
+            reg, ui_report = diff_uiweaponmetadata(ve.read_bytes(), m_raw, owner)
             if reg is not None:
                 weapons_specs.append(handler_spec(r["name"], H_TABLE, reg))
                 converted["ui"] += 1
@@ -1312,7 +1428,11 @@ def split_mod(
                 missing_vanilla.append(r["name"])
                 features_specs.append(slice_spec(r))
                 continue
-            reg, m_info = diff_mvdb(ve.read_bytes(), reader.read_unpacked(r), owner)
+            m_raw = reader.read_unpacked(r)
+            shuf = check_ebx_layout(m_raw)
+            if shuf:
+                shuffled_ebx.append({"name": r["name"], "types": shuf})
+            reg, m_info = diff_mvdb(ve.read_bytes(), m_raw, owner)
             mvdb_reports[r["name"]] = m_info
             if reg is not None:
                 weapons_specs.append(handler_spec(r["name"], H_MVDB, reg))
@@ -1358,6 +1478,8 @@ def split_mod(
         "localization": loc_report,
         "non_additive_arrays": non_additive_arrays,
         "missing_vanilla": missing_vanilla,
+        "uppercase_no_bundle": uppercase_no_bundle,
+        "shuffled_ebx": shuffled_ebx,
         "load_order_note": (
             "Load all BF1WeaponBase handler weapon packs BEFORE any remaining non-handler *_win32_antstate mod."
             if has_antstate
@@ -1369,15 +1491,32 @@ def split_mod(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input", required=True, type=Path, help="Input full-replacement .fbmod")
-    parser.add_argument("--vanilla-dir", required=True, type=Path, help="Directory with vanilla EBX and loc chunks")
-    parser.add_argument("--out-dir", required=True, type=Path, help="Output directory")
+    parser.add_argument("--audit-overlap", nargs="+", type=Path, help="Header-only overlap audit across multiple .fbmod files")
+    parser.add_argument("--input", type=Path, help="Input full-replacement .fbmod")
+    parser.add_argument("--vanilla-dir", type=Path, help="Directory with vanilla EBX and loc chunks")
+    parser.add_argument("--out-dir", type=Path, help="Output directory")
     parser.add_argument("--owner", help="Sort/owner key written into handler registrations")
     parser.add_argument("--weapons-name", help="Custom filename for the Weapons .fbmod")
     parser.add_argument("--features-name", help="Custom filename for the Features .fbmod")
     parser.add_argument("--report", type=Path, help="Write JSON report to this path")
     parser.add_argument("--dry-run", action="store_true", help="Analyze without writing output .fbmod files")
     args = parser.parse_args()
+
+    if args.audit_overlap:
+        res = audit_overlaps(args.audit_overlap)
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps({
+            "mods": len(res["mods"]),
+            "handler_overlap_count": res["handler_overlap_count"],
+            "non_handler_overlap_count": res["non_handler_overlap_count"],
+            "non_handler_overlaps": res["non_handler_overlaps"][:30],
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    if not args.input or not args.vanilla_dir or not args.out_dir:
+        parser.error("--input, --vanilla-dir, and --out-dir are required unless --audit-overlap is used")
 
     report = split_mod(
         input_path=args.input,
@@ -1401,6 +1540,8 @@ def main() -> int:
         "has_antstate": report["has_antstate"],
         "missing_vanilla": len(report["missing_vanilla"]),
         "non_additive_arrays": len(report["non_additive_arrays"]),
+        "uppercase_no_bundle": len(report["uppercase_no_bundle"]),
+        "shuffled_ebx": len(report["shuffled_ebx"]),
     }, ensure_ascii=False, indent=2))
     return 0
 
