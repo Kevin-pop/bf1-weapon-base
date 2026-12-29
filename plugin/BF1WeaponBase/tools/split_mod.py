@@ -32,9 +32,19 @@ import uuid
 import zlib
 from pathlib import Path
 
+try:
+    import lz4.block as _lz4_block
+except ImportError:
+    _lz4_block = None
+
 H_TABLE = 0x6CB624BF  # InventoryData -> TableHandler
 H_TEXT = 0x9478D67A   # UIItemDescriptionAsset -> TextHandler
 H_MVDB = 0x96DCF822   # MeshVariationDatabase -> MvdbHandler
+H_ANT = 0x51A3C853    # AntState -> AntHandler (format=8 binary diff)
+
+ANT_BASE_ID = 0x80002
+ANT_LOCAL = 0xED000000
+ANT_DIFF_MAGIC = 0x384C5742  # "BWL8"
 
 WEAPON_RES_TYPES = {
     0x6BDE20BA,  # TextureAsset
@@ -126,14 +136,17 @@ def decode_cas(raw: bytes, expected_size: int | None = None) -> bytes:
             p += comp
         elif kind == 9:
             chunk = raw[p:p + comp]
-            out.extend(_lz4_decompress(chunk, unc))
+            if _lz4_block is not None:
+                out.extend(_lz4_block.decompress(chunk, uncompressed_size=unc))
+            else:
+                out.extend(_lz4_decompress(chunk, unc))
             p += comp
         elif kind == 15:
             # Zstd or Oodle not expected in BF1; fail explicitly.
             raise ValueError(f"unsupported CAS codec {kind}")
         else:
             raise ValueError(f"unsupported CAS codec {kind}")
-    if expected_size is not None and len(out) != expected_size:
+    if expected_size and len(out) != expected_size:
         raise ValueError(f"CAS unpacked size mismatch: {len(out)} != {expected_size}")
     return bytes(out)
 
@@ -704,6 +717,384 @@ def find_vanilla_chunk(vanilla_dir: Path, guid_str: str) -> Path | None:
     return None
 
 
+def find_vanilla_ant(vanilla_dir: Path, name: str) -> Path | None:
+    nc = name.casefold()
+    base = nc.rsplit("/", 1)[-1]
+    level = base[:-len("_win32_antstate")] if base.endswith("_win32_antstate") else base
+    candidates = [
+        vanilla_dir / "ant" / f"{base}.bin",
+        vanilla_dir / "ant" / level / "main.bin",
+        vanilla_dir / "ant" / f"{nc.replace('/', '__')}.bin",
+        vanilla_dir / "vanilla_banks" / level / "main.bin",
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Generic BF1 level ANT bank three-way binary diff (format=8, abi=1, BWL8)
+# ---------------------------------------------------------------------------
+
+def _u32be(b: bytes | bytearray, p: int) -> int:
+    return struct.unpack_from(">I", b, p)[0]
+
+
+def _p32be(b: bytearray, p: int, v: int) -> None:
+    struct.pack_into(">I", b, p, v)
+
+
+def parse_ant_schema(bank: bytes, rf: int) -> tuple[dict[int, dict], dict[int, dict]]:
+    """Parse GD.REFLb type reflection table into (types_by_tid, types_by_off)."""
+    n_types = _u32be(bank, rf + 20)
+    by_tid: dict[int, dict] = {}
+    by_off: dict[int, dict] = {}
+    for k in range(n_types):
+        rel_o = _u32be(bank, rf + 28 + 8 * k)
+        o = rf + 16 + rel_o
+        z = _u32be(bank, o + 16)
+        st_off = o + z
+        tid = _u32be(bank, o + 28)
+        elem_size = _u32be(bank, o + 8)
+        name_end = bank.index(0, st_off + 1)
+        tname = bank[st_off + 1:name_end].decode("ascii", errors="replace")
+        flist = []
+        for j in range((z - 32) // 32):
+            p = o + 32 + 32 * j
+            vals = struct.unpack_from(">8I", bank, p)
+            q = st_off + vals[3]
+            fe = bank.index(0, q)
+            fname = bank[q:fe].decode("ascii", errors="replace")
+            flist.append((fname, vals))
+        info = {"tid": tid, "name": tname, "off": rel_o, "size": elem_size, "fields": flist}
+        by_tid[tid] = info
+        by_off[rel_o] = info
+    return by_tid, by_off
+
+
+def _walk_ant_record(rec: bytes, types_by_tid: dict[int, dict], types_by_off: dict[int, dict]) -> tuple[set[int], list[tuple[int, int]]]:
+    """Return (asset_ref_offsets, guid_vector_fields[(fieldOff, elemSize)])."""
+    rel = _u32be(rec, 12)
+    refs: set[int] = set()
+    guid_vecs: list[tuple[int, int]] = []
+    visited_subs: set[int] = set()
+
+    def walk_struct(struct_off: int, tinfo: dict | None, is_root: bool, depth: int) -> None:
+        if depth > 24 or tinfo is None:
+            return
+        for fname, vals in tinfo["fields"]:
+            v0, _, foff, _, v4, _, _, v7 = vals
+            at = struct_off + foff
+            is_vec = (v4 & 1) != 0
+            arr_cnt = max(1, v4 >> 16)
+            if v0 == 0x12:  # DataRef (8-byte sub-object pointer at +4)
+                if is_vec:
+                    if at + 16 <= rel:
+                        cnt = _u32be(rec, at)
+                        ptr = 16 + _u32be(rec, at + 12)
+                        if cnt > 0 and ptr + cnt * 8 <= rel:
+                            for i in range(cnt):
+                                sub_off = _u32be(rec, ptr + i * 8 + 4)
+                                if sub_off > 0 and sub_off + 48 <= rel and sub_off not in visited_subs:
+                                    visited_subs.add(sub_off)
+                                    walk_struct(sub_off + 48, types_by_tid.get(_u32be(rec, sub_off + 36)), False, depth + 1)
+                else:
+                    for i in range(arr_cnt):
+                        pos = at + i * 8
+                        if pos + 8 <= rel:
+                            sub_off = _u32be(rec, pos + 4)
+                            if sub_off > 0 and sub_off + 48 <= rel and sub_off not in visited_subs:
+                                visited_subs.add(sub_off)
+                                walk_struct(sub_off + 48, types_by_tid.get(_u32be(rec, sub_off + 36)), False, depth + 1)
+                continue
+            if v0 == 0x10:  # Guid / AssetRef (16 bytes; uint32 BE AssetId at +0)
+                if is_vec:
+                    if is_root and fname != "__guid":
+                        guid_vecs.append((at, 16))
+                    if at + 16 <= rel:
+                        cnt = _u32be(rec, at)
+                        ptr = 16 + _u32be(rec, at + 12)
+                        if cnt > 0 and ptr + cnt * 16 <= rel:
+                            for i in range(cnt):
+                                refs.add(ptr + i * 16)
+                else:
+                    for i in range(arr_cnt):
+                        if at + i * 16 + 4 <= rel:
+                            refs.add(at + i * 16)
+                continue
+            ft = types_by_off.get(v7)
+            if ft and ft["fields"]:
+                elem_sz = ft["size"]
+                if is_vec:
+                    if at + 16 <= rel and elem_sz > 0:
+                        cnt = _u32be(rec, at)
+                        ptr = 16 + _u32be(rec, at + 12)
+                        if cnt > 0 and ptr + cnt * elem_sz <= rel:
+                            for i in range(cnt):
+                                walk_struct(ptr + i * elem_sz, ft, False, depth + 1)
+                elif elem_sz > 0:
+                    for i in range(arr_cnt):
+                        if at + (i + 1) * elem_sz <= rel:
+                            walk_struct(at + i * elem_sz, ft, False, depth + 1)
+
+    walk_struct(48, types_by_tid.get(_u32be(rec, 36)), True, 0)
+    return refs, guid_vecs
+
+
+def _relocate_buf(buf: bytes, ref_offs: set[int], base_add: int, end_add: int, base_shift: int = 0) -> tuple[bytes, list[int]]:
+    out = bytearray(buf)
+    relocs = []
+    for o in sorted(ref_offs):
+        pos = o - base_shift
+        if 0 <= pos <= len(out) - 4:
+            v = _u32be(out, pos)
+            if base_add <= v < end_add:
+                _p32be(out, pos, ANT_LOCAL + (v - base_add))
+                relocs.append(pos)
+    return bytes(out), relocs
+
+
+def _parse_ant_bank(d: bytes) -> tuple[dict[bytes, int], int, int, list[tuple[int, int]]]:
+    if len(d) < 64 or _u32be(d, 0) != 3 or _u32be(d, 8) != 3:
+        raise ValueError("not a BF1 level ANT bank")
+    st = _u32be(d, 4) + 4
+    if _u32be(d, st + 8) != len(d) - st:
+        raise ValueError("ANT bank stream size mismatch")
+    tab_end = 60 + _u32be(d, 56)
+    exports: dict[bytes, int] = {}
+    for p in range(60, tab_end, 20):
+        exports[d[p:p + 16]] = struct.unpack_from("<I", d, p + 16)[0]
+    rf = st + 16
+    rf_sz = _u32be(d, rf + 8)
+    spans: list[tuple[int, int]] = []
+    p = rf + rf_sz
+    end = len(d)
+    while p < end:
+        sz = _u32be(d, p + 8)
+        spans.append((p, sz))
+        p += sz
+    if len(spans) + 1 != _u32be(d, 12):
+        raise ValueError("ANT bank record count mismatch")
+    return exports, rf, rf_sz, spans
+
+
+def _detect_vector_delta(
+    v_rec: bytes,
+    m_rec: bytes,
+    types_by_tid: dict[int, dict],
+    types_by_off: dict[int, dict],
+    base_add: int,
+    end_add: int,
+) -> dict | None:
+    """Return mode=1 vector delta dict if all changes sit inside a single 16B Guid/AssetRef vector."""
+    if _u32be(v_rec, 36) != _u32be(m_rec, 36):
+        return None
+    v_rel = _u32be(v_rec, 12)
+    m_rel = _u32be(m_rec, 12)
+    _, guid_vecs = _walk_ant_record(v_rec, types_by_tid, types_by_off)
+    for field_off, elem_sz in guid_vecs:
+        if field_off < 48 or field_off + 16 > min(v_rel, m_rel):
+            continue
+        vc = _u32be(v_rec, field_off)
+        mc = _u32be(m_rec, field_off)
+        if vc != _u32be(v_rec, field_off + 4) or _u32be(v_rec, field_off + 8) != 0:
+            continue
+        if mc != _u32be(m_rec, field_off + 4) or _u32be(m_rec, field_off + 8) != 0:
+            continue
+        if mc < vc:
+            continue
+        v_ptr = 16 + _u32be(v_rec, field_off + 12)
+        m_ptr = 16 + _u32be(m_rec, field_off + 12)
+        if vc > 0 and v_ptr + vc * elem_sz > v_rel:
+            continue
+        if mc > 0 and m_ptr + mc * elem_sz > m_rel:
+            continue
+        # Verify all bytes outside header (8..16, field_off..field_off+16), vector body, and trailing reloc table match.
+        # Fast path for in-place same-length edits:
+        if vc == mc and len(v_rec) == len(m_rec) and v_ptr == m_ptr:
+            v_end = v_ptr + vc * elem_sz
+            if (v_rec[:v_ptr] == m_rec[:v_ptr]
+                    and v_rec[v_end:] == m_rec[v_end:]):
+                in_place = []
+                for idx in range(vc):
+                    ve = v_rec[v_ptr + idx * elem_sz:v_ptr + (idx + 1) * elem_sz]
+                    me = m_rec[m_ptr + idx * elem_sz:m_ptr + (idx + 1) * elem_sz]
+                    if ve != me:
+                        eb, erel = _relocate_buf(me, {0}, base_add, end_add)
+                        in_place.append((idx, eb, erel))
+                return {"field_off": field_off, "elem_size": elem_sz, "base_count": vc, "in_place": in_place, "appends": []}
+        # General append/relocate path: vector must live at end of data (v_ptr+vc*sz==v_rel) or m moved to v_rel.
+        prefix_ok = False
+        if vc > 0 and v_ptr + vc * elem_sz == v_rel and v_ptr == m_ptr:
+            prefix_ok = (v_rec[:8] == m_rec[:8]
+                         and v_rec[16:field_off] == m_rec[16:field_off]
+                         and v_rec[field_off + 16:v_ptr] == m_rec[field_off + 16:v_ptr])
+        elif vc == 0 and m_ptr == ((v_rel + 7) & ~7):
+            prefix_ok = (v_rec[:8] == m_rec[:8]
+                         and v_rec[16:field_off] == m_rec[16:field_off]
+                         and v_rec[field_off + 16:v_rel] == m_rec[field_off + 16:v_rel])
+        else:
+            # Moved vector from interior to aligned v_rel: check bytes before old vector and between old vector and v_rel.
+            if m_ptr == ((v_rel + 7) & ~7) and v_ptr >= 48 and v_ptr + vc * elem_sz <= v_rel:
+                prefix_ok = (v_rec[:8] == m_rec[:8]
+                             and v_rec[16:field_off] == m_rec[16:field_off]
+                             and v_rec[field_off + 16:v_rel] == m_rec[field_off + 16:v_rel])
+        if not prefix_ok:
+            continue
+        # Verify relocation tables agree (allowing adding the vector pointer slot when vc==0).
+        v_fix_cnt = _u32be(v_rec, v_rel)
+        m_fix_cnt = _u32be(m_rec, m_rel)
+        v_fix = list(struct.unpack_from(f">{v_fix_cnt}I", v_rec, v_rel + 4))
+        m_fix = list(struct.unpack_from(f">{m_fix_cnt}I", m_rec, m_rel + 4))
+        slot = field_off + 8 - 16
+        exp_fix = sorted(v_fix + ([slot] if vc == 0 and slot not in v_fix else []))
+        if m_fix != exp_fix:
+            continue
+        in_place = []
+        for idx in range(vc):
+            ve = v_rec[v_ptr + idx * elem_sz:v_ptr + (idx + 1) * elem_sz]
+            me = m_rec[m_ptr + idx * elem_sz:m_ptr + (idx + 1) * elem_sz]
+            if ve != me:
+                eb, erel = _relocate_buf(me, {0}, base_add, end_add)
+                in_place.append((idx, eb, erel))
+        appends = []
+        for idx in range(vc, mc):
+            me = m_rec[m_ptr + idx * elem_sz:m_ptr + (idx + 1) * elem_sz]
+            eb, erel = _relocate_buf(me, {0}, base_add, end_add)
+            appends.append((eb, erel))
+        return {"field_off": field_off, "elem_size": elem_sz, "base_count": vc, "in_place": in_place, "appends": appends}
+    return None
+
+
+def diff_ant_bank(vanilla_bytes: bytes, mod_bytes: bytes, owner: str) -> tuple[bytes | None, dict]:
+    """Build a format=8 (BWL8) binary three-way delta between vanilla and mod BF1 ANT banks."""
+    v_exp, v_rf, v_rfsz, v_spans = _parse_ant_bank(vanilla_bytes)
+    m_exp, m_rf, m_rfsz, m_spans = _parse_ant_bank(mod_bytes)
+    n_van = len(v_spans)
+    n_mod = len(m_spans)
+    if n_mod < n_van:
+        raise ValueError(f"mod bank shrank: vanilla={n_van}, mod={n_mod}")
+    base_add = ANT_BASE_ID + n_van
+    end_add = ANT_BASE_ID + n_mod
+    v_tid, _ = parse_ant_schema(vanilla_bytes, v_rf)
+    types_by_tid, types_by_off = parse_ant_schema(mod_bytes, m_rf)
+    new_refl: bytes | None = None
+    refl_added_types: list[str] = []
+    if v_rfsz != m_rfsz or vanilla_bytes[v_rf:v_rf + v_rfsz] != mod_bytes[m_rf:m_rf + m_rfsz]:
+        v_names = {x["name"] for x in v_tid.values()}
+        m_names = {x["name"] for x in types_by_tid.values()}
+        if not v_names.issubset(m_names):
+            missing = sorted(v_names - m_names)
+            raise ValueError(f"GD.REFLb removed vanilla types: {missing[:5]}")
+        refl_added_types = sorted(m_names - v_names)
+        new_refl = mod_bytes[m_rf:m_rf + m_rfsz]
+
+    # Exports diff
+    export_entries: list[tuple[bytes, int]] = []
+    export_conflicts = 0
+    for guid, target in m_exp.items():
+        if guid in v_exp:
+            if v_exp[guid] != target:
+                export_conflicts += 1
+            continue
+        rel_target = ANT_LOCAL + (target - base_add) if base_add <= target < end_add else target
+        export_entries.append((guid, rel_target))
+
+    # Modified stock records
+    mod_stocks: list[tuple] = []
+    mode1_count = 0
+    mode0_count = 0
+    unmapped_refs = 0
+    for idx in range(n_van):
+        vp, vsz = v_spans[idx]
+        mp, msz = m_spans[idx]
+        if vsz == msz and vanilla_bytes[vp:vp + vsz] == mod_bytes[mp:mp + msz]:
+            continue
+        v_rec = vanilla_bytes[vp:vp + vsz]
+        m_rec = mod_bytes[mp:mp + msz]
+        vd = _detect_vector_delta(v_rec, m_rec, types_by_tid, types_by_off, base_add, end_add)
+        if vd is not None:
+            mod_stocks.append((idx, 1, vd))
+            mode1_count += 1
+        else:
+            ref_offs, _ = _walk_ant_record(m_rec, types_by_tid, types_by_off)
+            m_rel = _u32be(m_rec, 12)
+            raw_hits = {o for o in range(48, m_rel - 3, 4) if base_add <= _u32be(m_rec, o) < end_add}
+            unmapped_refs += len(raw_hits - ref_offs)
+            rb, relocs = _relocate_buf(m_rec, ref_offs, base_add, end_add)
+            mod_stocks.append((idx, 0, (rb, relocs)))
+            mode0_count += 1
+
+    # Added records
+    added_recs: list[tuple[bytes, list[int]]] = []
+    for idx in range(n_van, n_mod):
+        mp, msz = m_spans[idx]
+        m_rec = mod_bytes[mp:mp + msz]
+        ref_offs, _ = _walk_ant_record(m_rec, types_by_tid, types_by_off)
+        m_rel = _u32be(m_rec, 12)
+        raw_hits = {o for o in range(48, m_rel - 3, 4) if base_add <= _u32be(m_rec, o) < end_add}
+        unmapped_refs += len(raw_hits - ref_offs)
+        rb, relocs = _relocate_buf(m_rec, ref_offs, base_add, end_add)
+        added_recs.append((rb, relocs))
+
+    stats = {
+        "vanilla_records": n_van,
+        "mod_records": n_mod,
+        "added": len(added_recs),
+        "exports_added": len(export_entries),
+        "export_conflicts": export_conflicts,
+        "mod_stock_mode1": mode1_count,
+        "mod_stock_mode0": mode0_count,
+        "unmapped_ref_hits": unmapped_refs,
+        "refl_added_types": refl_added_types,
+    }
+    if not added_recs and not export_entries and not mod_stocks and new_refl is None:
+        return None, stats
+
+    # Serialize BWL8 body (little-endian container matching C# BinaryReader)
+    body = bytearray()
+    body += struct.pack("<IIII", n_van, len(added_recs), len(export_entries), len(mod_stocks))
+    for guid, target in export_entries:
+        body += guid + struct.pack("<I", target)
+    for stock_idx, mode, payload in mod_stocks:
+        body += struct.pack("<IB", stock_idx, mode)
+        if mode == 0:
+            rb, relocs = payload
+            body += struct.pack("<i", len(relocs))
+            if relocs:
+                body += struct.pack(f"<{len(relocs)}i", *relocs)
+            body += struct.pack("<i", len(rb)) + rb
+        else:
+            body += struct.pack("<iiI", payload["field_off"], payload["elem_size"], payload["base_count"])
+            ip = payload["in_place"]
+            body += struct.pack("<i", len(ip))
+            for slot, eb, erel in ip:
+                body += struct.pack("<I", slot) + eb + struct.pack("<i", len(erel))
+                if erel:
+                    body += struct.pack(f"<{len(erel)}i", *erel)
+            ap = payload["appends"]
+            body += struct.pack("<i", len(ap))
+            for eb, erel in ap:
+                body += eb + struct.pack("<i", len(erel))
+                if erel:
+                    body += struct.pack(f"<{len(erel)}i", *erel)
+    for rb, relocs in added_recs:
+        body += struct.pack("<i", len(relocs))
+        if relocs:
+            body += struct.pack(f"<{len(relocs)}i", *relocs)
+        body += struct.pack("<i", len(rb)) + rb
+    if new_refl is not None:
+        body += struct.pack("<i", len(new_refl)) + new_refl
+
+    comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+    zbody = comp.compress(bytes(body)) + comp.flush()
+    header = f"format=8\nabi=1\nname={owner}\n\0".encode("utf-8")
+    out = header + struct.pack("<I", ANT_DIFF_MAGIC) + zbody
+    stats["delta_bytes"] = len(out)
+    return out, stats
+
+
 def is_kit_or_netreg(name_cf: str) -> bool:
     return (
         name_cf.startswith("gameplay/kits/")
@@ -791,9 +1182,10 @@ def split_mod(
     weapons_specs: list[dict] = []
     features_specs: list[dict] = []
     non_additive_arrays: list[dict] = []
-    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0}
+    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0, "ant": 0, "ant_dropped": 0}
     ui_report = None
     mvdb_reports: dict[str, dict] = {}
+    ant_reports: dict[str, dict] = {}
     has_antstate = False
 
     def slice_spec(rec: dict) -> dict:
@@ -844,7 +1236,28 @@ def split_mod(
 
         if kind == "res":
             if r["index"] < 0 or r.get("res_type") in WEAPON_RES_TYPES:
-                if r.get("res_type") == 0x51A3C853:
+                if r.get("res_type") == H_ANT and r["index"] >= 0 and r["handler"] == 0:
+                    va = find_vanilla_ant(vanilla_dir, nc)
+                    if va is not None:
+                        delta, a_stats = diff_ant_bank(va.read_bytes(), reader.read_unpacked(r), owner)
+                        ant_reports[r["name"]] = a_stats
+                        if delta is not None:
+                            spec = {
+                                "kind": "res",
+                                "name": r["name"],
+                                "size": len(delta),
+                                "flags": 0,
+                                "handler": H_ANT,
+                                "user_data": "",
+                                "bundles": (),
+                                "extra_bytes": r["extra_bytes"],
+                                "payload_bytes": delta,
+                            }
+                            weapons_specs.append(spec)
+                            converted["ant"] += 1
+                        else:
+                            converted["ant_dropped"] += 1
+                        continue
                     has_antstate = True
                 weapons_specs.append(slice_spec(r))
             else:
@@ -941,6 +1354,7 @@ def split_mod(
         "has_antstate": has_antstate,
         "ui_weapon_metadata": ui_report,
         "mvdb": mvdb_reports,
+        "ant": ant_reports,
         "localization": loc_report,
         "non_additive_arrays": non_additive_arrays,
         "missing_vanilla": missing_vanilla,

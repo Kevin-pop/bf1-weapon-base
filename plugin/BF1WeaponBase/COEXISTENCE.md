@@ -53,9 +53,17 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 
 同时，新版 `EbxTable` 支持跨数组复用已有 import 索引、对已存在引用幂等去重，以及向原版空数组（`Off == 0`）追加引用，使多份拆分后的 `-Weapons.fbmod` 与 U7 武器包可以自由叠加。
 
+## 通用 ANT 银行三方合并（`format=8` / `AntDiff`）
+
+当 `vanilla_dir/ant/`（或 `vanilla_dir/vanilla_banks/`）中提供原版 `*_win32_antstate` 银行文件时，`split_mod.py` 会直接基于银行自带的 `GD.REFLb` 反射表自动提取通用二进制差量（`format=8, abi=1, BWL8`）：
+
+- **无需反编译 `weapon.reg`**：提取新增 `GD.DATAb` 记录（按 `GD.REFLb` 递归找出 `__base`、`DataRef` 与 `Guid`/`AssetRef` 字段偏移并做局部 ID 重定位）、新增 `Exports` GUID 映射，以及原版记录差量（`mode=1` 单向量原位修改/追加差量，`mode=0` 整条记录覆盖）。
+- **体积骤降 & 自由叠加**：单张地图 `antstate` 体积通常可缩小 **88%–97%**（例如 `BF1_Weapon_Ports` 的 `mp_amiens` 从 `167.6 MB` 压到 `5.6 MB`，`EightHeroes` 从 `179.2 MB` 压到 `20.6 MB`）。
+- **兼容 U7**：`Input.Merge` 会先执行 `format=4..7`（确保 U7 指纹校验直接命中原版），再在其上按包名顺序叠加所有 `format=8` 差量，并自动三方合并同一个 `Guid` 向量的原位修改与追加元素。
+
 ## 限制
 
-- `split_mod.py` 目前不拆解 `*_win32_antstate` 动作银行本身；若**两个** Mod 都替换了 `*_win32_antstate`，最多只能保留其中一份整包动作银行，另一份武器需迁移为 `BF1WeaponBase` 注册格式（如 U7）。
+- 若两个 `format=8` Mod 以 `mode=0`（整条记录覆盖）同时修改了同一条原版 ANT 记录，插件会明确报错并列出冲突记录 ID 与双方包名。
 - 仅索引 `Mods/<profile>/` 下的标准 Frosty v5 `.fbmod` 文件（且 `handler == 0`）。
 - 同一资源的多个非 handler Mod 覆盖时，按启用列表顺序以最后一个为准。
 - 本机 `Overlay.cs` 不引用 Frosty SDK，可单独随 `BankTool.exe` 编译和复用。

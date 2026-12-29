@@ -31,6 +31,7 @@
 !/tests/test_public_release.py
 !/tests/test_base_overlay.py
 !/tests/test_split_mod.py
+!/tests/test_ant_diff.py
 /plugin/BF1WeaponBase/bin/
 
 !/plugin/BF1WeaponBase/Compiler/*.cs

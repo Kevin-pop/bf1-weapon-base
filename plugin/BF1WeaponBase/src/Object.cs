@@ -119,6 +119,7 @@ public sealed class Input {
     public string Name;
     byte[] bytes;
     int start;
+    bool isDiff;
     public static Input Load(byte[] b){
         int cut=Array.IndexOf(b,(byte)0);
         Bin.Need(cut>0&&cut<=(1<<22),"registration header");
@@ -130,29 +131,47 @@ public sealed class Input {
             Bin.Need(rows.Where(l=>l!="").All(l=>l=="format=7"||l=="name="+name||l=="abi=1")&&rows.Count(l=>l=="abi=1")==1,"unknown ABI or field");
             return new Input{Name=name,bytes=b,start=cut+1};
         }
+        if(version=="8"){
+            Bin.Need(rows.Where(l=>l!="").All(l=>l=="format=8"||l=="name="+name||l=="abi=1")&&rows.Count(l=>l=="abi=1")==1,"unknown ABI or field");
+            return new Input{Name=name,bytes=b,start=cut+1,isDiff=true};
+        }
 #if COMPAT
         Bin.Need(version=="6"||version=="5"||version=="4"||version=="3","legacy format not supported "+version);
         return new Input{Name=name,bytes=b};
 #else
-        throw new InvalidDataException("format 7 required");
+        throw new InvalidDataException("format 7 or 8 required");
 #endif
     }
     public static byte[] Merge(byte[] stock,IList<Input> entries,bool menu,Func<string,byte[]> loader){
-        var cache=new Dictionary<string,byte[]>();var hashes=new Dictionary<string,string>();
-        Func<string,byte[]> load=k=>{if(!cache.ContainsKey(k))cache[k]=loader(k);return cache[k];};
-        Func<string,string> hash=k=>{if(!hashes.ContainsKey(k))hashes[k]=Wire.Hash(load(k));return hashes[k];};
-        string id=Wire.Hash(stock);
-        var units=new List<Unit>();
-        foreach(var row in entries.OrderBy(e=>e.Name,StringComparer.Ordinal)){
-            try{
+        var uEntries=entries.Where(e=>!e.isDiff).OrderBy(e=>e.Name,StringComparer.Ordinal).ToList();
+        var dEntries=entries.Where(e=>e.isDiff).OrderBy(e=>e.Name,StringComparer.Ordinal).ToList();
+        byte[] current=stock;
+        if(uEntries.Count>0){
+            var cache=new Dictionary<string,byte[]>();var hashes=new Dictionary<string,string>();
+            Func<string,byte[]> load=k=>{if(!cache.ContainsKey(k))cache[k]=loader(k);return cache[k];};
+            Func<string,string> hash=k=>{if(!hashes.ContainsKey(k))hashes[k]=Wire.Hash(load(k));return hashes[k];};
+            string id=Wire.Hash(stock);
+            var units=new List<Unit>();
+            foreach(var row in uEntries){
+                try{
 #if COMPAT
-                if(row.start==0){units.Add(Compiler.Compile(stock,row.bytes,menu,load));continue;}
+                    if(row.start==0){units.Add(Compiler.Compile(stock,row.bytes,menu,load));continue;}
 #endif
-                units.Add(Wire.Decode(row.bytes,row.start,row.Name,id,hash));
-            }catch(Exception ex){throw new InvalidDataException(row.Name+": "+ex.Message,ex);}
+                    units.Add(Wire.Decode(row.bytes,row.start,row.Name,id,hash));
+                }catch(Exception ex){throw new InvalidDataException(row.Name+": "+ex.Message,ex);}
+            }
+            cache.Clear();
+            current=Linker.Merge(stock,units);
         }
-        cache.Clear();
-        return Linker.Merge(stock,units);
+        if(dEntries.Count>0){
+            var diffs=new List<AntDiff>();
+            foreach(var row in dEntries){
+                try{diffs.Add(AntDiff.Parse(row.Name,row.bytes,row.start));}
+                catch(Exception ex){throw new InvalidDataException(row.Name+": "+ex.Message,ex);}
+            }
+            current=AntDiff.Merge(current,diffs);
+        }
+        return current;
     }
 }
 }
