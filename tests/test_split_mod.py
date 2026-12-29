@@ -829,6 +829,62 @@ class Program {
             self.assertEqual(data["ant_count"], 1)
             self.assertEqual(data["tex_chunks"], [shared_diff])
 
+    def test_dump_vanilla_reuses_existing_directory(self):
+        import dump_vanilla
+        import json
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            out_dir = td / "vanilla"
+            (out_dir / "ebx").mkdir(parents=True)
+            (out_dir / "loc").mkdir(parents=True)
+            (out_dir / "ant" / "mp_amiens").mkdir(parents=True)
+            (out_dir / "tex").mkdir(parents=True)
+
+            bin_g = uuid.UUID("11111111-1111-1111-1111-111111111111")
+            hist_g = uuid.UUID("22222222-2222-2222-2222-222222222222")
+            tex_g = "e19eafe8-9625-accd-40e9-bc5026c243ff"
+
+            (out_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(b"EBX")
+            (out_dir / "ebx" / "localization__fs_us_loc.ebx").write_bytes(_make_loc_ebx(bin_g.bytes_le, hist_g.bytes_le))
+            (out_dir / "ant" / "mp_amiens" / "main.bin").write_bytes(b"ANT")
+            (out_dir / "tex" / f"{tex_g}.chunk").write_bytes(b"TEX")
+            (out_dir / "tex" / f"{tex_g}.json").write_text("{}", encoding="utf-8")
+
+            p_a = td / "a.fbmod"
+            p_b = td / "b.fbmod"
+            _write_fbmod(p_a, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": b"K1", "size": 2},
+                {"kind": "ebx", "name": "localization/fs_us_loc", "payload": b"L1", "size": 2},
+                {"kind": "res", "name": "animations/antanimations/levels/mp/mp_amiens/mp_amiens_win32_antstate", "payload": b"A1", "size": 2, "extra_bytes": struct.pack("<IQI", split_mod.H_ANT, 0, 0)},
+                {"kind": "chunk", "name": tex_g, "payload": b"TEX_A", "size": 5, "extra_bytes": b"\0" * 24},
+            ], title="ModA")
+            _write_fbmod(p_b, [
+                {"kind": "chunk", "name": tex_g, "payload": b"TEX_B", "size": 5, "extra_bytes": b"\0" * 24},
+            ], title="ModB")
+
+            scan = dump_vanilla.scan_mods([p_a, p_b])
+            # Without loc chunks, fs_us_loc must be treated as missing
+            miss, counts = dump_vanilla.filter_missing(scan, out_dir)
+            self.assertEqual(miss["ebx"], ["localization/fs_us_loc"])
+            self.assertEqual(miss["ant"], [])
+            self.assertEqual(miss["tex"], [])
+            self.assertEqual(counts["ebx_existing"], 1)
+
+            # Once loc chunks exist, running without --frosty/--game must succeed and skip export
+            (out_dir / "loc" / f"{bin_g}.chunk").write_bytes(b"STR")
+            (out_dir / "loc" / f"{hist_g}.chunk").write_bytes(b"HIST")
+            res = subprocess.run(
+                [sys.executable, "-B", str(TOOLS / "dump_vanilla.py"),
+                 "--mods", str(p_a), str(p_b), "--out", str(out_dir)],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertIn("already exist", res.stdout)
+            self.assertIn("reusing existing files", res.stdout)
+            summary = json.loads(res.stdout.split("\n\n")[0])
+            self.assertEqual(summary["missing"], {"ebx": 0, "ant": 0, "tex": 0})
+            self.assertEqual(summary["existing"], {"ebx": 2, "ant": 1, "tex": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

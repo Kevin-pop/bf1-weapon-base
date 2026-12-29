@@ -79,6 +79,53 @@ def scan_mods(mod_paths: list[Path], extra_tex_chunks: list[str] | None = None) 
     }
 
 
+def filter_missing(scan: dict, out_dir: Path) -> tuple[dict, dict]:
+    """Check which required vanilla assets already exist in out_dir without launching Frosty."""
+    ebx_missing: list[str] = []
+    ant_missing: list[str] = []
+    tex_missing: list[str] = []
+    ebx_existing = ant_existing = tex_existing = 0
+
+    for name in scan["ebx"]:
+        ep = split_mod.find_vanilla_ebx(out_dir, name)
+        ok = ep is not None
+        if ok and split_mod.is_loc_ebx(name):
+            try:
+                bin_g, hist_g = split_mod.extract_loc_guids(ep.read_bytes())
+                if (bin_g and split_mod.find_vanilla_chunk(out_dir, bin_g) is None) or (
+                    hist_g and split_mod.find_vanilla_chunk(out_dir, hist_g) is None
+                ):
+                    ok = False
+            except Exception:
+                ok = False
+        if ok:
+            ebx_existing += 1
+        else:
+            ebx_missing.append(name)
+
+    for name in scan["ant"]:
+        if split_mod.find_vanilla_ant(out_dir, name) is not None:
+            ant_existing += 1
+        else:
+            ant_missing.append(name)
+
+    for guid in scan["tex"]:
+        if split_mod.find_vanilla_tex_chunk(out_dir, guid) is not None:
+            tex_existing += 1
+        else:
+            tex_missing.append(guid)
+
+    counts = {
+        "ebx_existing": ebx_existing,
+        "ebx_missing": len(ebx_missing),
+        "ant_existing": ant_existing,
+        "ant_missing": len(ant_missing),
+        "tex_existing": tex_existing,
+        "tex_missing": len(tex_missing),
+    }
+    return {"ebx": ebx_missing, "ant": ant_missing, "tex": tex_missing}, counts
+
+
 def write_manifest(scan: dict, path: Path, all_ant: bool = False) -> None:
     lines = [f"EBX {name}" for name in scan["ebx"]]
     lines += [f"ANT {name}" for name in scan["ant"]]
@@ -91,7 +138,7 @@ def write_manifest(scan: dict, path: Path, all_ant: bool = False) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mods", nargs="+", type=Path, required=True, help="Input full-replacement .fbmod files to scan")
-    parser.add_argument("--out", type=Path, required=True, help="Output vanilla reference directory (ebx/, loc/, ant/, tex/)")
+    parser.add_argument("--out", type=Path, required=True, help="Output vanilla reference directory (ebx/, loc/, ant/, tex/); reuse an existing directory to avoid re-exporting")
     parser.add_argument("--frosty", type=Path, help="Frosty Editor directory (contains FrostySdk.dll and Profiles/BF1SDK.dll)")
     parser.add_argument("--game", type=Path, help="Battlefield 1 installation directory")
     parser.add_argument("--tex-chunks", nargs="*", default=[], help="Extra shared TextureAsset chunk GUIDs to export")
@@ -101,20 +148,63 @@ def main() -> int:
     args = parser.parse_args()
 
     scan = scan_mods(args.mods, args.tex_chunks)
+    if args.force:
+        missing_scan = scan
+        counts = {
+            "ebx_existing": 0,
+            "ebx_missing": len(scan["ebx"]),
+            "ant_existing": 0,
+            "ant_missing": len(scan["ant"]),
+            "tex_existing": 0,
+            "tex_missing": len(scan["tex"]),
+        }
+    else:
+        missing_scan, counts = filter_missing(scan, args.out)
+
     summary = {
         "mods": [str(p) for p in args.mods],
+        "out": str(args.out),
         "ebx_count": len(scan["ebx"]),
         "ant_count": len(scan["ant"]),
         "tex_chunk_count": len(scan["tex"]),
         "tex_chunks": scan["tex"],
+        "existing": {
+            "ebx": counts["ebx_existing"],
+            "ant": counts["ant_existing"],
+            "tex": counts["tex_existing"],
+        },
+        "missing": {
+            "ebx": counts["ebx_missing"],
+            "ant": counts["ant_missing"],
+            "tex": counts["tex_missing"],
+        },
         "all_ant": args.all_ant,
     }
     if args.dry_run:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
+        if (counts["ebx_existing"] + counts["ant_existing"] + counts["tex_existing"]) > 0:
+            print(
+                f"\nTip: reusing existing vanilla assets in {args.out} "
+                f"(EBX {counts['ebx_existing']}/{len(scan['ebx'])}, "
+                f"ANT {counts['ant_existing']}/{len(scan['ant'])}, "
+                f"TEX {counts['tex_existing']}/{len(scan['tex'])} already present)."
+            )
+        return 0
+
+    nothing_missing = (
+        not missing_scan["ebx"]
+        and not missing_scan["ant"]
+        and not missing_scan["tex"]
+        and not args.all_ant
+    )
+    if nothing_missing and not args.force:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        print(f"\nAll required vanilla assets already exist in {args.out}; reusing existing files (skipped Frosty export).")
+        print("Tip: pass --force only if you want to overwrite them.")
         return 0
 
     if not args.frosty or not args.game:
-        parser.error("--frosty and --game are required unless --dry-run is used")
+        parser.error("--frosty and --game are required unless --dry-run is used or all assets already exist in --out")
     frosty_sdk = args.frosty / "FrostySdk.dll"
     if not frosty_sdk.exists():
         raise FileNotFoundError(f"FrostySdk.dll not found under {args.frosty}")
@@ -126,12 +216,18 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    total_existing = counts["ebx_existing"] + counts["ant_existing"] + counts["tex_existing"]
+    if total_existing > 0 and not args.force:
+        print(
+            f"\nReusing {total_existing} already-exported asset(s) in {args.out}; "
+            f"only exporting missing items (EBX={counts['ebx_missing']}, ANT={counts['ant_missing']}, TEX={counts['tex_missing']})."
+        )
 
     with tempfile.TemporaryDirectory() as td:
         td_p = Path(td)
         exe = td_p / "VanillaDump.exe"
         manifest = td_p / "manifest.txt"
-        write_manifest(scan, manifest, all_ant=args.all_ant)
+        write_manifest(missing_scan, manifest, all_ant=args.all_ant)
 
         subprocess.run(
             [str(csc), "-nologo", "-optimize+", "-platform:x64", f"-r:{frosty_sdk}", f"-out:{exe}", str(cs_src)],
@@ -143,6 +239,7 @@ def main() -> int:
         subprocess.run(cmd, check=True)
 
     print(f"\nVanilla reference directory ready: {args.out}")
+    print("Tip: keep this directory and pass the same --out path next time to avoid re-exporting gigabytes of vanilla assets.")
     print("Next step example:")
     print(
         f'  python -B "{Path(__file__).resolve().parent / "split_mod.py"}" '
