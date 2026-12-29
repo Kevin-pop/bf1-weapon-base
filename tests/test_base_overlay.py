@@ -275,6 +275,109 @@ class Program {
             r = subprocess.run([str(exe), str(ebx_path), str(reg_path)], check=True, capture_output=True, text=True)
             self.assertIn("EBX_OK", r.stdout)
 
+    @unittest.skipUnless(find_csc(), "Windows .NET Framework csc.exe required")
+    def test_mvdb_merge_appends_dedups_and_preserves_headers(self):
+        def h32(s: str) -> int:
+            h = 5381
+            for ch in s.encode("utf-8"):
+                h = ((h * 33) ^ ch) & 0xFFFFFFFF
+            return h
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            # Minimal valid BF1 MeshVariationDatabase EBX with 1 existing entry (1 material slot)
+            mesh0 = bytes(range(32))
+            mat0 = bytes(range(32, 64))
+            mesh1 = bytes(range(64, 96))
+            mat1 = bytes(range(96, 128))
+            hdr = bytearray(64)
+            struct.pack_into("<I", hdr, 0, 0x0FB2D1CE)
+            imports = mesh0 + mat0
+            # Class 0: MeshVariationDatabase (1 field: Entries at offset 0); each field=16B, class=16B!
+            fields = struct.pack("<IHHII", h32("Entries"), 0x0041, 0, 0, 0)
+            classes = struct.pack("<IIBBHH2x", h32("MeshVariationDatabase"), 0, 1, 16, 0, 16)
+            insts = struct.pack("<HH", 0, 1)
+            desc = fields + classes + insts
+            while (len(hdr) + len(imports) + len(desc)) % 16 != 0:
+                desc += b"\0"
+            # array[0]: dummy empty; array[1]: Entries (1 row, 12B, type=10); array[2]: Materials (1 slot, 8B, type=11)
+            arrs = (
+                struct.pack("<III", 0, 0, 0)
+                + struct.pack("<III", 4, 1, 10)
+                + struct.pack("<III", 20, 1, 11)
+            )
+            meta = hdr + imports + desc + arrs
+            while len(meta) % 16 != 0:
+                meta += b"\0"
+            strs = bytearray(16)
+            objs = bytearray(16)  # exported=0 -> rootBase=0, Entries array index = 1 at offset 0
+            struct.pack_into("<I", objs, 0, 1)
+            body = bytearray(
+                struct.pack("<I", 1) + struct.pack("<III", 0x80000000, 0x11223344, 2)
+                + struct.pack("<I", 1) + struct.pack("<II", 0x80000001, 0)
+                + b"\0" * 4
+            )
+            struct.pack_into("<I", meta, 4, len(meta))
+            struct.pack_into("<I", meta, 8, len(strs) + len(objs) + len(body))
+            struct.pack_into("<I", meta, 12, 2)
+            struct.pack_into("<6H", meta, 16, 1, 0, 0, 1, 1, 0)
+            struct.pack_into("<III", meta, 28, len(strs), 3, len(objs))
+            ebx_path = td / "mvdb.ebx"
+            ebx_path.write_bytes(bytes(meta) + bytes(strs) + bytes(objs) + bytes(body))
+
+            # reg1 duplicates mesh0+0x11223344 (skipped) and adds mesh1+0x55667788 (appended)
+            reg_path = td / "m1.reg"
+            reg_path.write_text(
+                f"format=1\nname=M1\n"
+                f"entry={mesh0.hex()},11223344,{mat0.hex()}:0\n"
+                f"entry={mesh1.hex()},55667788,{mat1.hex()}:{mat0.hex()}\n",
+                encoding="utf-8",
+            )
+            driver = td / "MvdbDriver.cs"
+            exe = td / "MvdbDriver.exe"
+            driver.write_text(r'''
+using System;
+using System.IO;
+using WeaponLink;
+class Program {
+    static int Main(string[] args) {
+        var b = File.ReadAllBytes(args[0]);
+        var e = MvdbEntry.Parse(File.ReadAllBytes(args[1]));
+        var outB = MvdbTable.Merge(b, new[] { e });
+        int start = BitConverter.ToInt32(outB, 4);
+        int imp = BitConverter.ToInt32(outB, 12);
+        ushort rep = BitConverter.ToUInt16(outB, 16);
+        ushort nc = BitConverter.ToUInt16(outB, 22);
+        ushort nf = BitConverter.ToUInt16(outB, 24);
+        ushort ns = BitConverter.ToUInt16(outB, 26);
+        int nst = BitConverter.ToInt32(outB, 28);
+        int na = BitConverter.ToInt32(outB, 32);
+        int nb = BitConverter.ToInt32(outB, 36);
+        int at = (64 + 32 * imp + ns + 16 * nf + 16 * nc + 4 * rep + 15) & ~15;
+        int bodyStart = start + nst + nb;
+        if (imp != 4) throw new Exception("expected 4 imports, got " + imp);
+        if (na != 4) throw new Exception("expected 4 arrays, got " + na);
+        uint entriesCnt = BitConverter.ToUInt32(outB, at + 12 * 1 + 4);
+        if (entriesCnt != 2) throw new Exception("expected 2 deduplicated entries, got " + entriesCnt);
+        for (int i = 0; i < na; i++) {
+            uint off = BitConverter.ToUInt32(outB, at + 12 * i);
+            uint cnt = BitConverter.ToUInt32(outB, at + 12 * i + 4);
+            if (off != 0 && BitConverter.ToUInt32(outB, bodyStart + (int)off - 4) != cnt)
+                throw new Exception("bad array header " + i);
+        }
+        Console.WriteLine("MVDB_OK " + outB.Length);
+        return 0;
+    }
+}
+''', encoding="utf-8")
+            subprocess.run(
+                [find_csc(), "-nologo", "-platform:x64", f"-out:{exe}", str(driver), str(SRC / "Binary.cs"), str(SRC / "Mvdb.cs")],
+                check=True,
+                capture_output=True,
+            )
+            r = subprocess.run([str(exe), str(ebx_path), str(reg_path)], check=True, capture_output=True, text=True)
+            self.assertIn("MVDB_OK", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

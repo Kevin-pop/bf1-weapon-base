@@ -25,6 +25,7 @@ using FrostySdk.Managers;
 [assembly: RegisterCustomHandler(CustomHandlerType.Res, typeof(WeaponLink.AntHandler), (ResourceType)0x51A3C853, "")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TableHandler), ResourceType.Invalid, "InventoryData")]
 [assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.TextHandler), ResourceType.Invalid, "UIItemDescriptionAsset")]
+[assembly: RegisterCustomHandler(CustomHandlerType.Ebx, typeof(WeaponLink.MvdbHandler), ResourceType.Invalid, "MeshVariationDatabase")]
 
 namespace WeaponLink {
 static class Out {
@@ -121,6 +122,20 @@ public sealed class TableHandler:ICustomActionHandler {
         if(baseTable!=null)Out.Log("overlay ebx "+e.Name+" from "+overlay.SourceFor("ebx",e.Name));
         else baseTable=Out.Read(am.GetEbxStream(stock));
         Out.Finish(e,EbxTable.Merge(baseTable,((List<EbxEntry>)data).OrderBy(x=>x.Name,StringComparer.Ordinal)),out outData);
+    }
+}
+public sealed class MvdbHandler:ICustomActionHandler {
+    public HandlerUsage Usage{get{return HandlerUsage.Merge;}}
+    public void SaveToMod(FrostyModWriter w,AssetEntry e){throw new NotSupportedException("Use the bf1 weapon base registration tool to build packages");}
+    public IEnumerable<string> GetResourceActions(string name,byte[] data){return new[]{name+";Mvdb;Merge"};}
+    public object Load(object existing,byte[] d){var l=(List<MvdbEntry>)existing??new List<MvdbEntry>();l.Add(MvdbEntry.Parse(d));return l;}
+    public void Modify(AssetEntry e,AssetManager am,RuntimeResources rt,object data,out byte[] outData){
+        var stock=am.GetEbxEntry(e.Name); Bin.Need(stock!=null,"mvdb not found: "+e.Name);
+        var overlay=OverlayContext.For(am);
+        var baseDb=overlay.ReadEbx(e.Name);
+        if(baseDb!=null)Out.Log("overlay mvdb "+e.Name+" from "+overlay.SourceFor("ebx",e.Name));
+        else baseDb=Out.Read(am.GetEbxStream(stock));
+        Out.Finish(e,MvdbTable.Merge(baseDb,((List<MvdbEntry>)data).OrderBy(x=>x.Name,StringComparer.Ordinal)),out outData);
     }
 }
 /// Same data as Frosty's own localization handler, one language at a time. Frosty runs handlers in parallel, but the list

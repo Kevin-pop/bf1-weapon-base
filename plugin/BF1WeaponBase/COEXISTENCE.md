@@ -18,8 +18,9 @@
 
 ## 技术说明
 
-- **EBX 表（`TableHandler`）**：自动读取最后一个启用的非 handler Mod 中的 `ebx`（含 `gameplay/kits/*`、`persistence/inventory/inventory`、`ui/metadata/uiweaponmetadata`、两张网络注册表）作为底表。同时修复了 `EbxTable.NewArray` 在遇到非原版末尾数组类型（如 `BF1_Weapon_Ports` 版 `uiweaponmetadata` 末尾类型为 `7` 的 8 字节数组）时报 `unknown element size` 的问题。
-- **本地化（`TextHandler`）**：检测到目标语言的 `BinaryChunk` 或 `HistogramChunk` 被整包替换 Mod 修改时，直接在该 chunk 上调用 `FsLocalizationPlugin` 的 `ModifyHistogram` / `ModifyChunk` 追加词条并写回 `RuntimeChunkResource`。未命中覆盖时完全沿用原有路径。
+- **EBX 表（`TableHandler`、`0x6cb624bf`）**：自动读取最后一个启用的非 handler Mod 中的 `ebx`（含 `gameplay/kits/*`、`persistence/inventory/inventory`、`ui/metadata/uiweaponmetadata`、两张网络注册表）作为底表。同时修复了 `EbxTable.NewArray` 在遇到非原版末尾数组类型（如 `BF1_Weapon_Ports` 版 `uiweaponmetadata` 末尾类型为 `7` 的 8 字节数组）时报 `unknown element size` 的问题。
+- **材质变体表（`MvdbHandler`、`0x96dcf822`）**：新增 `MeshVariationDatabase` 合并处理器，按 `(Mesh, VariationAssetNameHash)` 去重追加 `Entries` 行及其 `Materials` 子数组，同样优先读取覆盖层（如 `BF1_Weapon_Ports`）中的 `meshvariationdb_win32` 作为底表。
+- **本地化（`TextHandler`、`0x9478d67a`）**：检测到目标语言的 `BinaryChunk` 或 `HistogramChunk` 被整包替换 Mod 修改时，直接在该 chunk 上调用 `FsLocalizationPlugin` 的 `ModifyHistogram` / `ModifyChunk` 追加词条并写回 `RuntimeChunkResource`。未命中覆盖时完全沿用原有路径。
 - **动画库（`AntHandler`）**：自动读取最后一个启用的非 handler Mod 中的 `*_win32_antstate`（以及同目录依赖子库）作为底库。
   - **格式 4–6（兼容版 `COMPAT`）**：插件直接对着新底库实时编译合并，开箱即用。
   - **格式 7（U7）**：U7 按目标动画库 SHA-256 寻址。如需单个 U7 包同时支持原版和某个整包替换 Mod，可在打包时使用 `package7.py` 的 `--extra-units` 与 `--extra-inventory` 额外嵌入对应目标指纹的 `.unit` 块（相同的 `.blob` 会自动去重）：
