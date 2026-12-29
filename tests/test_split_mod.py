@@ -533,6 +533,168 @@ class Program {
         self.assertEqual(split_mod.check_ebx_layout(bytes(hdr + tstrs + fields + types)), ["BadType"])
         self.assertEqual(split_mod.check_ebx_layout(bytes(hdr + tstrs + good_fields + good_types)), [])
 
+    def test_level_description_and_level_data_three_way_merge(self):
+        def build_typed_ebx(names_list, fields, classes, insts, arrays, strings, objs, body, exported):
+            hdr = bytearray(64)
+            tstrs = bytearray()
+            for nm in names_list:
+                tstrs += nm.encode("ascii") + b"\0"
+            _pad16(tstrs)
+            des = bytearray(tstrs)
+            for fh, ft, fcls, fdo in fields:
+                des += struct.pack("<IHHII", fh, ft, fcls, fdo, 0)
+            for cname, fstart, fcount, align, typ, sz in classes:
+                des += struct.pack("<IIBBHHH", _djb2(cname), fstart, fcount, align, typ, sz, 0)
+            for cidx, cnt in insts:
+                des += struct.pack("<HH", cidx, cnt)
+            _pad16(des)
+            arr_tbl = bytearray()
+            for off, cnt, typ in arrays:
+                arr_tbl += struct.pack("<III", off, cnt, typ)
+            _pad16(arr_tbl)
+            pre = bytearray(hdr) + des + arr_tbl
+            _pad16(pre)
+            strs = bytearray(strings)
+            _pad16(strs)
+            ob = bytearray(objs)
+            _pad16(ob)
+            bd = bytearray(body)
+            _pad16(bd)
+            struct.pack_into("<4I", pre, 0, 0x0FB2D1CE, len(pre), len(strs) + len(ob) + len(bd), 0)
+            struct.pack_into("<6H", pre, 16, len(insts), exported, 0, len(classes), len(fields), len(tstrs))
+            struct.pack_into("<3I", pre, 28, len(strs), len(arrays), len(ob))
+            return bytes(pre + strs + ob + bd)
+
+        def make_desc(tex0, mesh0, bundles):
+            strs = bytearray(b"\0")
+            def add_s(s):
+                p = len(strs)
+                strs.extend(s.encode("ascii") + b"\0")
+                return p
+            body = bytearray()
+            off0 = 4
+            body += struct.pack("<I", len(bundles))
+            for bh, bp, sb in bundles:
+                body += struct.pack("<III", bh, add_s(bp), add_s(sb))
+            _pad16(body)
+            objs = bytearray(384)
+            # r=0 LevelDescriptionAsset: exp=True, align=4, sz=68 -> fbase=8, OnDemandBundles at fdo=48 -> 56
+            struct.pack_into("<I", objs, 56, 0)
+            # r=1 MemoryLevelDescriptionComponent: exp=True, align=4, sz=296 -> fbase=84
+            struct.pack_into("<9i", objs, 92, *([tex0] + [-1] * 8))
+            struct.pack_into("<9i", objs, 128, *([mesh0] + [-1] * 8))
+            names = ["LevelDescriptionAsset", "MemoryLevelDescriptionComponent",
+                     "OnDemandBundles", "TextureStreamingPoolSize", "MeshStreamingPoolSize"]
+            fields = [
+                (_djb2("OnDemandBundles"), 0x41, 0, 48),
+                (_djb2("TextureStreamingPoolSize"), 0x29, 0, 8),
+                (_djb2("MeshStreamingPoolSize"), 0x29, 0, 44),
+            ]
+            classes = [
+                ("LevelDescriptionAsset", 0, 1, 4, 0, 68),
+                ("MemoryLevelDescriptionComponent", 1, 2, 4, 0, 296),
+            ]
+            return build_typed_ebx(names, fields, classes, [(0, 1), (1, 1)], [(off0, len(bundles), 14)], strs, objs, body, exported=2)
+
+        def make_level_data(tex0, unlocks):
+            body = bytearray()
+            off0 = 4
+            body += struct.pack("<I", len(unlocks))
+            for u in unlocks:
+                body += struct.pack("<I", u)
+            _pad16(body)
+            objs = bytearray(1056)
+            # r=0 LevelData (exp, align=4, sz=184) -> fbase=8, UnlockIdTable at fdo=20 -> 28
+            struct.pack_into("<I", objs, 28, 0)
+            # r=1 DummySubWorld (exp, align=16, sz=176, cnt=3) -> 192..768
+            # r=2 MemoryLevelDescriptionComponent (non-exp, align=4, sz=296) -> fbase=760
+            struct.pack_into("<9i", objs, 768, *([tex0] + [-1] * 8))
+            struct.pack_into("<9i", objs, 804, *([-1] * 9))
+            names = ["LevelData", "DummySubWorld", "MemoryLevelDescriptionComponent",
+                     "UnlockIdTable", "TextureStreamingPoolSize", "MeshStreamingPoolSize"]
+            fields = [
+                (_djb2("UnlockIdTable"), 0x29, 0, 20),
+                (_djb2("TextureStreamingPoolSize"), 0x29, 0, 8),
+                (_djb2("MeshStreamingPoolSize"), 0x29, 0, 44),
+            ]
+            classes = [
+                ("LevelData", 0, 1, 4, 0, 184),
+                ("DummySubWorld", 1, 0, 16, 0, 176),
+                ("MemoryLevelDescriptionComponent", 1, 2, 4, 0, 296),
+            ]
+            return build_typed_ebx(names, fields, classes, [(0, 1), (1, 3), (2, 1)], [(off0, len(unlocks), 7)], b"\0", objs, body, exported=2)
+
+        v_desc = make_desc(-1, -1, [(0x100, "Win32/stock", "sb/base")])
+        a_desc = make_desc(1500000, -1, [(0x100, "Win32/stock", "sb/base"), (0x201, "Win32/a1", "sb/base"), (0x202, "Win32/a2", "sb/base")])
+        b_desc = make_desc(1200000, 800000, [(0x100, "Win32/stock", "sb/base"), (0x201, "Win32/a1", "sb/base"), (0x301, "Win32/b1", "sb/sf")])
+
+        v_ld = make_level_data(-1, [0x11, 0x22])
+        a_ld = make_level_data(1500000, [0x11, 0x22])
+        b_ld = make_level_data(-1, [0x11, 0x22, 0x33, 0x44])
+        c_ld = make_level_data(-1, [0x11, 0x22, 0x44, 0x55])
+
+        da, sa = split_mod.diff_level_ebx(v_desc, a_desc, "ModA")
+        db, sb = split_mod.diff_level_ebx(v_desc, b_desc, "ModB")
+        self.assertIsNotNone(da)
+        self.assertIsNotNone(db)
+        self.assertEqual(sa["ondemand_added"], 2)
+        self.assertEqual(sb["ondemand_added"], 2)
+
+        la, sla = split_mod.diff_level_ebx(v_ld, a_ld, "ModA")
+        lb, slb = split_mod.diff_level_ebx(v_ld, b_ld, "ModB")
+        lc, slc = split_mod.diff_level_ebx(v_ld, c_ld, "ModC")
+        self.assertEqual(sla["max_i32"], 1)
+        self.assertEqual(slb["unlocks_added"], 2)
+        self.assertEqual(slc["unlocks_added"], 2)
+
+        csc = _find_csc()
+        if csc:
+            with tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                (td / "vd.ebx").write_bytes(v_desc)
+                (td / "da.reg").write_bytes(da)
+                (td / "db.reg").write_bytes(db)
+                (td / "vl.ebx").write_bytes(v_ld)
+                (td / "la.reg").write_bytes(la)
+                (td / "lb.reg").write_bytes(lb)
+                (td / "lc.reg").write_bytes(lc)
+                drv = td / "LvlMerge.cs"
+                exe = td / "LvlMerge.exe"
+                drv.write_text(r'''
+using System;
+using System.IO;
+using WeaponLink;
+class Program {
+    static int Main(string[] a) {
+        var d = EbxTable.Merge(File.ReadAllBytes(a[0]), new[] { EbxEntry.Parse(File.ReadAllBytes(a[1])), EbxEntry.Parse(File.ReadAllBytes(a[2])) });
+        var l = EbxTable.Merge(File.ReadAllBytes(a[3]), new[] { EbxEntry.Parse(File.ReadAllBytes(a[4])), EbxEntry.Parse(File.ReadAllBytes(a[5])), EbxEntry.Parse(File.ReadAllBytes(a[6])) });
+        File.WriteAllBytes(a[7], d);
+        File.WriteAllBytes(a[8], l);
+        return 0;
+    }
+}
+''', encoding="utf-8")
+                subprocess.run([csc, "-nologo", "-platform:x64", f"-out:{exe}", str(drv), str(SRC / "Binary.cs"), str(SRC / "Ebx.cs")], check=True, capture_output=True)
+                od = td / "out_d.ebx"
+                ol = td / "out_l.ebx"
+                subprocess.run([str(exe), str(td / "vd.ebx"), str(td / "da.reg"), str(td / "db.reg"),
+                                str(td / "vl.ebx"), str(td / "la.reg"), str(td / "lb.reg"), str(td / "lc.reg"),
+                                str(od), str(ol)], check=True, capture_output=True)
+                md = split_mod.parse_ebx(od.read_bytes())
+                self.assertEqual(split_mod.check_ebx_layout(od.read_bytes()), [])
+                self.assertEqual(struct.unpack_from("<i", md["objs"], 92)[0], 1500000)  # max(1500000, 1200000)
+                self.assertEqual(struct.unpack_from("<i", md["objs"], 128)[0], 800000)
+                self.assertEqual(md["arrays"][0][1], 4)  # 0x100, 0x201 (deduped), 0x202, 0x301
+                # Ensure string "sb/base" was deduplicated rather than written 3 times
+                self.assertEqual(md["strs"].count(b"sb/base\0"), 1)
+
+                ml = split_mod.parse_ebx(ol.read_bytes())
+                self.assertEqual(split_mod.check_ebx_layout(ol.read_bytes()), [])
+                self.assertEqual(struct.unpack_from("<i", ml["objs"], 768)[0], 1500000)
+                ao, ac, _ = ml["arrays"][0]
+                self.assertEqual(ac, 5)  # 0x11, 0x22, 0x33, 0x44 (deduped), 0x55
+                self.assertEqual(set(struct.unpack_from(f"<{ac}I", ml["body"], ao)), {0x11, 0x22, 0x33, 0x44, 0x55})
+
 
 if __name__ == "__main__":
     unittest.main()

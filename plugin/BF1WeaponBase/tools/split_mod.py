@@ -1197,6 +1197,186 @@ def is_loc_ebx(name_cf: str) -> bool:
     return name_cf.startswith("localization/fs_") and name_cf.endswith("_loc")
 
 
+def is_level_description(name_cf: str) -> bool:
+    return "/levels/" in ("/" + name_cf) and name_cf.endswith("/description")
+
+
+def is_level_data(name_cf: str) -> bool:
+    if "/levels/" not in ("/" + name_cf) or name_cf.endswith("/description"):
+        return False
+    parts = name_cf.split("/")
+    return len(parts) >= 2 and parts[-1] == parts[-2]
+
+
+_MEM_POOL_FIELDS = (
+    "TextureStreamingPoolSize",
+    "MeshStreamingPoolSize",
+    "EmitterBaseAtlasWidth",
+    "EmitterBaseAtlasHeight",
+    "EmitterBaseAtlasMipmapCount",
+    "EmitterNormalAtlasWidth",
+    "EmitterNormalAtlasHeight",
+    "EmitterNormalAtlasMipmapCount",
+)
+
+
+def walk_ebx_instances(ebx: dict) -> tuple[list[dict], list[tuple[int, int, str, int, int, bool]]]:
+    """Walk compiled EBX instances using Frosty v2 layout rules (expCount = exported group count)."""
+    raw = ebx["raw"]
+    d0 = 64 + 32 * len(ebx["imports"])
+    ns = ebx["field_at"] - d0
+    s = d0
+    names: dict[int, str] = {}
+    for i in range(d0, d0 + ns):
+        if raw[i] == 0:
+            nm = raw[s:i].decode("ascii", errors="replace")
+            names[_djb2(nm)] = nm
+            s = i + 1
+    classes: list[dict] = []
+    for i in range(ebx["nc"]):
+        co = ebx["class_at"] + i * 16
+        ch, fs = struct.unpack_from("<II", raw, co)
+        fc, align = raw[co + 8], raw[co + 9]
+        typ, sz = struct.unpack_from("<HH", raw, co + 10)
+        flist = []
+        for k in range(fc):
+            fo = ebx["field_at"] + (fs + k) * 16
+            fh, ft, fcls, fdo = struct.unpack_from("<IHHI", raw, fo)
+            flist.append((names.get(fh, f"0x{fh:x}"), ft, fcls, fdo))
+        classes.append({"name": names.get(ch, f"0x{ch:x}"), "sz": sz, "align": align, "typ": typ, "fields": flist})
+
+    pos = 0
+    insts: list[tuple[int, int, str, int, int, bool]] = []
+    idx = 0
+    for r in range(ebx["rep"]):
+        cidx, cnt = struct.unpack_from("<HH", raw, ebx["inst_at"] + r * 4)
+        c = classes[cidx]
+        align = max(c["align"], 1)
+        is_exp = r < ebx["exp"]
+        for _ in range(cnt):
+            if pos % align:
+                pos += align - (pos % align)
+            if is_exp:
+                pos += 16
+            if align != 4:
+                pos += 8
+            fbase = pos - 8
+            insts.append((idx, cidx, c["name"], fbase, c["sz"], is_exp))
+            pos += c["sz"] - 8
+            idx += 1
+    return classes, insts
+
+
+def diff_level_ebx(v_raw: bytes, m_raw: bytes, owner: str) -> tuple[bytes | None, dict]:
+    """Diff LevelDescription / LevelData into TableHandler max_i32/rowset/u32set ops.
+
+    Falls back (returns None with status 'fallback_*') whenever structural headers change
+    or non-empty diffs cannot be expressed safely, so unknown edits stay in -Features.fbmod.
+    """
+    if v_raw == m_raw:
+        return None, {"status": "unchanged"}
+    v = parse_ebx(v_raw)
+    m = parse_ebx(m_raw)
+    if (
+        v["rep"] != m["rep"]
+        or v["exp"] != m["exp"]
+        or v["nc"] != m["nc"]
+        or len(v["imports"]) != len(m["imports"])
+        or len(v["arrays"]) != len(m["arrays"])
+    ):
+        return None, {"status": "fallback_structural"}
+
+    v_classes, v_insts = walk_ebx_instances(v)
+    m_classes, m_insts = walk_ebx_instances(m)
+    lines: list[str] = []
+    stats: dict = {"status": "converted", "max_i32": 0, "ondemand_added": 0, "unlocks_added": 0}
+
+    def _field_off(classes: list[dict], cidx: int, name: str) -> int | None:
+        h = _djb2(name)
+        for fn, _, _, fdo in classes[cidx]["fields"]:
+            if _djb2(fn) == h:
+                return fdo
+        return None
+
+    # 1. MemoryLevelDescriptionComponent PlatformScalableInt pools (max merge across 9 int32 slots)
+    v_mem = [x for x in v_insts if x[2] == "MemoryLevelDescriptionComponent"]
+    m_mem = [x for x in m_insts if x[2] == "MemoryLevelDescriptionComponent"]
+    if len(v_mem) == len(m_mem) == 1:
+        _, vc_idx, _, v_base, _, _ = v_mem[0]
+        _, mc_idx, _, m_base, _, _ = m_mem[0]
+        for fname in _MEM_POOL_FIELDS:
+            v_fo = _field_off(v_classes, vc_idx, fname)
+            m_fo = _field_off(m_classes, mc_idx, fname)
+            if v_fo is None or m_fo is None:
+                continue
+            v_vals = struct.unpack_from("<9i", v["objs"], v_base + v_fo)
+            m_vals = struct.unpack_from("<9i", m["objs"], m_base + m_fo)
+            for slot in range(9):
+                if m_vals[slot] > v_vals[slot]:
+                    lines.append(f"max_i32=MemoryLevelDescriptionComponent.{fname}+{slot * 4},{m_vals[slot]}")
+                    stats["max_i32"] += 1
+
+    # 2. LevelDescriptionAsset.OnDemandBundles (rowset keyed by 4-byte BundleHash)
+    v_lda = [x for x in v_insts if x[2] == "LevelDescriptionAsset"]
+    m_lda = [x for x in m_insts if x[2] == "LevelDescriptionAsset"]
+    if len(v_lda) == len(m_lda) == 1:
+        _, vc_idx, _, v_base, _, _ = v_lda[0]
+        _, mc_idx, _, m_base, _, _ = m_lda[0]
+        v_fo = _field_off(v_classes, vc_idx, "OnDemandBundles")
+        m_fo = _field_off(m_classes, mc_idx, "OnDemandBundles")
+        if v_fo is not None and m_fo is not None:
+            vai = struct.unpack_from("<I", v["objs"], v_base + v_fo)[0]
+            mai = struct.unpack_from("<I", m["objs"], m_base + m_fo)[0]
+            vo, vc_, _ = v["arrays"][vai]
+            mo, mc_, _ = m["arrays"][mai]
+            v_hashes = set()
+            if vo and vc_:
+                for k in range(vc_):
+                    v_hashes.add(struct.unpack_from("<I", v["body"], vo + k * 12)[0])
+            seen_h = set(v_hashes)
+            if mo and mc_:
+                for k in range(mc_):
+                    bh, bp_off, sb_off = struct.unpack_from("<III", m["body"], mo + k * 12)
+                    if bh in seen_h:
+                        continue
+                    seen_h.add(bh)
+                    bp = _get_str(m["strs"], bp_off)
+                    sb = _get_str(m["strs"], sb_off)
+                    tmpl = struct.pack("<III", bh, 0, 0).hex()
+                    lines.append(f"rowset=LevelDescriptionAsset.OnDemandBundles,12,4,{tmpl},4:{bp},8:{sb}")
+                    stats["ondemand_added"] += 1
+
+    # 3. LevelData.UnlockIdTable (u32set deduplicated union)
+    v_ld = [x for x in v_insts if x[2] == "LevelData"]
+    m_ld = [x for x in m_insts if x[2] == "LevelData"]
+    if len(v_ld) == len(m_ld) == 1:
+        _, vc_idx, _, v_base, _, _ = v_ld[0]
+        _, mc_idx, _, m_base, _, _ = m_ld[0]
+        v_fo = _field_off(v_classes, vc_idx, "UnlockIdTable")
+        m_fo = _field_off(m_classes, mc_idx, "UnlockIdTable")
+        if v_fo is not None and m_fo is not None:
+            vai = struct.unpack_from("<I", v["objs"], v_base + v_fo)[0]
+            mai = struct.unpack_from("<I", m["objs"], m_base + m_fo)[0]
+            vo, vc_, _ = v["arrays"][vai]
+            mo, mc_, _ = m["arrays"][mai]
+            v_ids = set(struct.unpack_from(f"<{vc_}I", v["body"], vo)) if (vo and vc_) else set()
+            m_ids = list(struct.unpack_from(f"<{mc_}I", m["body"], mo)) if (mo and mc_) else []
+            added: list[str] = []
+            seen_ids = set(v_ids)
+            for u in m_ids:
+                if u not in seen_ids:
+                    seen_ids.add(u)
+                    added.append(f"{u:08x}")
+            for i in range(0, len(added), 64):
+                lines.append("u32set=LevelData.UnlockIdTable," + ",".join(added[i:i + 64]))
+            stats["unlocks_added"] = len(added)
+
+    if not lines:
+        return None, {"status": "fallback_other_edits"}
+    payload = (f"format=1\nname={owner}\n" + "\n".join(lines) + "\n").encode("utf-8")
+    return payload, stats
+
+
 # ---------------------------------------------------------------------------
 # Main splitter
 # ---------------------------------------------------------------------------
@@ -1278,9 +1458,10 @@ def split_mod(
     weapons_specs: list[dict] = []
     features_specs: list[dict] = []
     non_additive_arrays: list[dict] = []
-    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0, "ant": 0, "ant_dropped": 0}
+    converted = {"refs": 0, "refs_dropped": 0, "ui": 0, "mvdb": 0, "level": 0, "level_dropped": 0, "loc": 0, "loc_dropped": 0, "dropped_chunks": 0, "ant": 0, "ant_dropped": 0}
     ui_report = None
     mvdb_reports: dict[str, dict] = {}
+    level_reports: dict[str, dict] = {}
     ant_reports: dict[str, dict] = {}
     has_antstate = False
 
@@ -1439,6 +1620,27 @@ def split_mod(
                 converted["mvdb"] += 1
             continue
 
+        if is_level_description(nc) or is_level_data(nc):
+            ve = find_vanilla_ebx(vanilla_dir, nc)
+            if ve is None:
+                missing_vanilla.append(r["name"])
+                features_specs.append(slice_spec(r))
+                continue
+            m_raw = reader.read_unpacked(r)
+            shuf = check_ebx_layout(m_raw)
+            if shuf:
+                shuffled_ebx.append({"name": r["name"], "types": shuf})
+            reg, l_info = diff_level_ebx(ve.read_bytes(), m_raw, owner)
+            level_reports[r["name"]] = l_info
+            if reg is not None:
+                weapons_specs.append(handler_spec(r["name"], H_TABLE, reg))
+                converted["level"] += 1
+            elif l_info.get("status") == "unchanged":
+                converted["level_dropped"] += 1
+            else:
+                features_specs.append(slice_spec(r))
+            continue
+
         # Everything else modifying a vanilla EBX belongs in the Features package.
         features_specs.append(slice_spec(r))
 
@@ -1474,6 +1676,7 @@ def split_mod(
         "has_antstate": has_antstate,
         "ui_weapon_metadata": ui_report,
         "mvdb": mvdb_reports,
+        "levels": level_reports,
         "ant": ant_reports,
         "localization": loc_report,
         "non_additive_arrays": non_additive_arrays,

@@ -66,6 +66,11 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 `split_mod.py` 同时吸收了 [SteelFront](https://github.com/maomaojiexiang/SteelFront)（GPL-3.0）的多包工程检查与兼容规则：
 
 - **`BFTeamData` 增量合并**：自动将 `gameplay/teams/bfteamdata_*` 转为 `TableHandler`（`0x6cb624bf`）`refs=` 增量，使载具 Mod（如 `SteelFront` 追加载具数组）与精英兵/英雄 Mod（如 `EightHeroes` 追加兵种数组）互不覆盖。
+- **`LevelDescription` / `LevelData` 动态合并**：自动将 `*/description` 与关卡主 EBX（`levels/frontend/frontend`、`*levels/*/<map>/<map>`）转为 `TableHandler`（`0x6cb624bf`）增量指令（同时在 `EbxTable` 中按 `Class.Field` 反射定位并复用字符串表）：
+  - `max_i32=Class.Field[+off],val`：对 `MemoryLevelDescriptionComponent` 全部 8 个 `PlatformScalableInt`（如 `TextureStreamingPoolSize`、`MeshStreamingPoolSize`）的 9 个平台槽位取最大值合并。
+  - `rowset=Class.Field,size,keySize,hex[,at:text]`：对 `LevelDescriptionAsset.OnDemandBundles` 按 4 字节 `BundleHash` 去重追加。
+  - `u32set=Class.Field,hex32,...`：对 `LevelData.UnlockIdTable` 做 `uint32` 去重并集。
+  - 若目标关卡 EBX 存在结构性变更（`rep`/`exp`/`nc`/import/array 数量变化）或存在无法归类的非空修改，会安全回退保留在 `-Features.fbmod` 而不会静默丢弃。
 - **复用已有本地化处理器**：遇到已使用原版 `FsLocalizationPlugin`（`0xdecff314`）的 `fs_*_loc`（如 `SteelFront` 的 `fs_zh_loc` / `fs_wc_loc`）时，直接保留原始 `ModifiedFsLocalizationAsset` 载荷并重标记为 `TextHandler`（`0x9478d67a`）。
 - **物理与特效资源随武器/载具包保留**：`0x91043f65`（Havok `hknp` 物理）、`0xc611f34a`（MeshEmitter）、`0x957c32b1`（AtlasTexture）随模型/贴图保留在 `-Weapons.fbmod`。
 - **Frosty 安全检查**：
