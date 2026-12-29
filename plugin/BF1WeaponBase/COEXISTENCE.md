@@ -38,8 +38,15 @@ python -B .\plugin\BF1WeaponBase\tools\package7.py `
 
 可以使用 `plugin/BF1WeaponBase/tools/split_mod.py` 将整包 `.fbmod` 流式拆分为两份（4 MB 缓冲区，适用于 10 GB+ 大包）：
 
-- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`UIWeaponMetaData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk），保留所有新增武器资源、`*_win32_antstate` 与 bundle。
-- **`<原名>-Features.fbmod`**：保留其余非武器原版覆盖（载具、士兵、装备、原版武器平衡、UI 逻辑/组件、着色器、字体等）。若原 Mod 没有非武器改动（纯单枪 Mod），则不会生成此文件。
+- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`BFTeamData`/`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk），保留所有新增武器/载具资源、物理/特效、`*_win32_antstate`（支持转 `format=8` 差量）与 bundle。
+- **`<原名>-Features.fbmod`**：保留抽离共享表与关卡后的其余非武器原版覆盖——通常包括**自定义菜单/库存 UI 逻辑**（如 `inventory`、`uiweaponaccessorymetadata`、`weaponsocketsconfiguration`）、**载具部署点与元数据/图标**（如 `vehicles_spawnable_all`、`spawnerprefab_*`、`uivehiclemetadata`、行动模式语音）、**英雄输入/视角/HUD 与受击材质表**（`gameplay/input/*`、`cameratransition_*`、`materialgrid_win32`）、**士兵蓝图**（`mpsoldier*`）以及**原版武器/载具数值微调**。它并非“可有可无的残余”，配合 `-Weapons.fbmod` 启用才能获得完整的菜单、部署、图标与机制（纯单枪 Mod 无此类改动时不会生成）。
+
+### 推荐加载顺序（Frosty Mod Manager 从上到下）
+
+1. **所有 Handler 武器/模块化包**：拆分后的 `*-Weapons.fbmod` 以及所有 `BF1WeaponBase` U7/兼容武器包（不要同时启用同一把枪的旧版与新版）。
+2. **`*-Features.fbmod` 功能配套包**：仅在极少数无法动态合并的资产（如士兵蓝图 `mpsoldier*`）上可能重叠，把更希望保留的那个放更靠后。
+3. **局部微调小 Mod**：不碰共享表的改数值、改镜、配备等单文件小 Mod 放在 `-Features` 之后，避免被其原版平衡改动覆盖。
+4. **（可选）至多 1 个未拆包的兵种整包**：放在最底部，由内置 `FbmodOverlay` 自动读取其 `kits/*` 作底表并叠加全部 Handler 武器。
 
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
