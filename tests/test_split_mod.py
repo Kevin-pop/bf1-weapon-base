@@ -787,6 +787,48 @@ class Program {
                 self.assertEqual(merged[0:16], bytes([0xAA]) * 16)
                 self.assertEqual(merged[48:1024], bytes([0xAA]) * (1024 - 48))
 
+    def test_dump_vanilla_scan_mods_and_dry_run(self):
+        import dump_vanilla
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            p_a = td / "a.fbmod"
+            p_b = td / "b.fbmod"
+            shared_diff = "e19eafe8-9625-accd-40e9-bc5026c243ff"
+            shared_same = "006803ab-a887-48c9-9ae0-652e4f5273c7"
+            _write_fbmod(p_a, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": b"K1", "size": 2},
+                {"kind": "ebx", "name": "levels/mp/mp_amiens/mp_amiens/description", "payload": b"D1", "size": 2},
+                {"kind": "res", "name": "animations/antanimations/levels/mp/mp_amiens/mp_amiens_win32_antstate", "payload": b"A1", "size": 2, "extra_bytes": struct.pack("<IQI", split_mod.H_ANT, 0, 0)},
+                {"kind": "chunk", "name": shared_diff, "payload": b"TEX_A", "size": 5, "extra_bytes": b"\0" * 24},
+                {"kind": "chunk", "name": shared_same, "payload": b"SAME!", "size": 5, "extra_bytes": b"\0" * 24},
+            ], title="ModA")
+            _write_fbmod(p_b, [
+                {"kind": "ebx", "name": "gameplay/teams/bfteamdata_ahu", "payload": b"T1", "size": 2},
+                {"kind": "ebx", "name": "levels/mp/mp_amiens/mp_amiens", "payload": b"L1", "size": 2},
+                {"kind": "chunk", "name": shared_diff, "payload": b"TEX_B", "size": 5, "extra_bytes": b"\0" * 24},
+                {"kind": "chunk", "name": shared_same, "payload": b"SAME!", "size": 5, "extra_bytes": b"\0" * 24},
+            ], title="ModB")
+            scan = dump_vanilla.scan_mods([p_a, p_b])
+            self.assertEqual(scan["ebx"], [
+                "gameplay/kits/ahuassault",
+                "gameplay/teams/bfteamdata_ahu",
+                "levels/mp/mp_amiens/mp_amiens",
+                "levels/mp/mp_amiens/mp_amiens/description",
+            ])
+            self.assertEqual(scan["ant"], ["animations/antanimations/levels/mp/mp_amiens/mp_amiens_win32_antstate"])
+            self.assertEqual(scan["tex"], [shared_diff])  # identical chunk excluded
+
+            res = subprocess.run(
+                [sys.executable, "-B", str(TOOLS / "dump_vanilla.py"),
+                 "--mods", str(p_a), str(p_b), "--out", str(td / "out"), "--dry-run"],
+                check=True, capture_output=True, text=True,
+            )
+            data = json.loads(res.stdout)
+            self.assertEqual(data["ebx_count"], 4)
+            self.assertEqual(data["ant_count"], 1)
+            self.assertEqual(data["tex_chunks"], [shared_diff])
+
 
 if __name__ == "__main__":
     unittest.main()

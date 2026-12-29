@@ -1,106 +1,196 @@
-# 与整包替换型 Mod 自动共存（如 `BF1_Weapon_Ports`）
+# 大型整包 Mod 共存与拆包使用手册
 
-部分大型新增武器或整合包（例如 `BF1_Weapon_Ports_vanilla-v0.1.1.fbmod`）**不使用** `BF1WeaponBase` 自定义处理器（`handler == 0`），而是整份替换兵种表、`Inventory`、`UIWeaponMetaData`、网络注册表、本地化块以及 33 个 `*_win32_antstate` 动画库。
+在《战地 1》（离线版，数据版本 `1386013`）中，许多大型整合包与早期新增武器包**不使用** `BF1WeaponBase` 的增量合并处理器，而是直接整份替换兵种表、网络注册表、阵营队伍表、武器菜单元数据、材质变体表、本地化文本、关卡描述/关卡数据、共享 UI 贴图图集以及 30 多个地图动画库。
 
-新版 `BF1WeaponBase.dll` 通过内置的 `FbmodOverlay`（仅读 Frosty v5 头部元数据与偏移表，不把数 GB 的 `.fbmod` 读入内存）自动检测当前启用包中的非 handler Mod，并把它们的修改作为底文件进行合并，保留对方的武器、涂装、配备、UI、着色器与词条。
+本文提供**从零到一**的操作说明，涵盖两种使用方式：
 
-## 必须遵守的加载顺序
+| 场景 | 推荐方式 | 是否需要拆包 |
+| --- | --- | --- |
+| 只想启用 **1 个**整包替换 Mod + 任意 `BF1WeaponBase` 武器包 | 方式一：自动托底共存（`FbmodOverlay`） | 否 |
+| 想同时启用 **2 个及以上**大型整包（如同时玩《战地 3 + 战地 4》武器移植整合包、八大英雄全图离线整合包、钢铁前线大型载具与行动整合包） | 方式二：一键导原版 + 流式拆包 + 无损合并 | 是 |
 
-由于 Frosty Mod Manager `1.0.6.3` 的 `FrostyModExecutor.<ProcessModResources>b__0` 机制：
+---
 
-- 若整包替换 Mod 排在**前面**，后续同路径的 `BF1WeaponBase` 处理器项会因 `existing.ExtraData == null` 被 Frosty 直接跳过。
-- 若 **`BF1WeaponBase` 武器包排在前面**、**整包替换 Mod 排在后面**，Frosty 会保留 `HandlerExtraData` 并正常应用对方所有非重叠资源，最后调用 `BF1WeaponBase` 的 `Modify()`。此时插件会自动读取整包替换 Mod 的对应资源作为底文件完成合并。
+## 一、前置环境与安装插件
 
-因此请按以下顺序启用：
+1. **运行环境**：
+   - Windows 10/11 + Windows PowerShell（自带 `.NET Framework 4` 编译器 `csc.exe`）
+   - Python 3.10+（拆包与导原版脚本仅依赖标准库；如输入包含 LZ4 压缩块，安装 `pip install lz4` 可显著提速）
+   - 本地 Frosty Mod Manager `1.0.6.3`（安装插件与运行）与 Frosty Editor（`dump_vanilla.py` 需要其中的 `FrostySdk.dll` 和 `Profiles\BF1SDK.dll`）
+2. **编译并安装插件**：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\plugin\BF1WeaponBase\build.ps1 `
+     -Frosty "D:\FrostyTool\FrostyModManager" -Tools
+   ```
+   将生成的 `plugin\BF1WeaponBase\bin\BF1WeaponBase.dll` 复制到 `FrostyModManager\Plugins\BF1WeaponBase.dll`（替换旧版前先关闭游戏与 Frosty，确保目录里只有一份）。
 
-1. 先放所有使用 `BF1WeaponBase` 的武器包（格式 4–6 自动支持，格式 7 见下文）
-2. 再放整包替换 Mod（例如 `BF1_Weapon_Ports_vanilla-v0.1.1.fbmod`）
+> 拆包工具仅生成本地新 `.fbmod`，**不会**修改你的原始 `.fbmod` 或游戏本体文件。
 
-## 技术说明
+---
 
-- **EBX 表（`TableHandler`、`0x6cb624bf`）**：自动读取最后一个启用的非 handler Mod 中的 `ebx`（含 `gameplay/kits/*`、`persistence/inventory/inventory`、`ui/metadata/uiweaponmetadata`、两张网络注册表）作为底表。同时修复了 `EbxTable.NewArray` 在遇到非原版末尾数组类型（如 `BF1_Weapon_Ports` 版 `uiweaponmetadata` 末尾类型为 `7` 的 8 字节数组）时报 `unknown element size` 的问题。
-- **材质变体表（`MvdbHandler`、`0x96dcf822`）**：新增 `MeshVariationDatabase` 合并处理器，按 `(Mesh, VariationAssetNameHash)` 去重追加 `Entries` 行及其 `Materials` 子数组，同样优先读取覆盖层（如 `BF1_Weapon_Ports`）中的 `meshvariationdb_win32` 作为底表。
-- **本地化（`TextHandler`、`0x9478d67a`）**：检测到目标语言的 `BinaryChunk` 或 `HistogramChunk` 被整包替换 Mod 修改时，直接在该 chunk 上调用 `FsLocalizationPlugin` 的 `ModifyHistogram` / `ModifyChunk` 追加词条并写回 `RuntimeChunkResource`。未命中覆盖时完全沿用原有路径。
-- **动画库（`AntHandler`）**：自动读取最后一个启用的非 handler Mod 中的 `*_win32_antstate`（以及同目录依赖子库）作为底库。
-  - **格式 4–6（兼容版 `COMPAT`）**：插件直接对着新底库实时编译合并，开箱即用。
-  - **格式 7（U7）**：U7 按目标动画库 SHA-256 寻址。如需单个 U7 包同时支持原版和某个整包替换 Mod，可在打包时使用 `package7.py` 的 `--extra-units` 与 `--extra-inventory` 额外嵌入对应目标指纹的 `.unit` 块（相同的 `.blob` 会自动去重）：
+## 二、方式一：单整包免拆包共存（`FbmodOverlay`）
+
+新版 `BF1WeaponBase.dll` 内置 `FbmodOverlay`（仅读取 Frosty v5 包头元数据，不会把数 GB 资源读入内存），会自动把已启用列表中非 handler 的整包替换 Mod 作为底表进行合并。
+
+### 必须遵守的加载顺序
+由于 Frosty Mod Manager `1.0.6.3` 的资源处理机制：
+1. **先放所有 `BF1WeaponBase` 武器包**（格式 4–6 自动支持）
+2. **再放那 1 个整包替换 Mod**（例如未拆包的兵种强化整包）
+
+> 如果把整包排在前面，后续同路径的 `BF1WeaponBase` 处理器项会被 Frosty 直接跳过。
+
+### 让 U7（格式 7）单包同时兼容原版和某个整包
+U7 按目标动画库 SHA-256 寻址。如需单个 U7 包同时支持原版和某个整包替换 Mod，可在打包时使用 `package7.py` 的 `--extra-units` 与 `--extra-inventory` 额外嵌入对应目标指纹的 `.unit` 块（相同的 `.blob` 会自动去重）：
 
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\package7.py `
   .\source.fbmod .\output-u7.fbmod `
   .\compiled_vanilla\weapon .\stock_targets.json `
-  --extra-units .\compiled_ports\weapon --extra-inventory .\ports_targets.json
+  --extra-units .\compiled_target\weapon --extra-inventory .\target_targets.json
 ```
 
-## 拆分整包替换 Mod（`split_mod.py`）
+---
 
-当用户同时启用**两个**整包替换 Mod 时，两个包都会整份替换兵种表、`UIWeaponMetaData`、网络注册表、`meshvariationdb_win32` 与本地化文本，无法靠加载顺序直接合并。
+## 三、方式二：多整包流式拆包完整教程
 
-可以使用 `plugin/BF1WeaponBase/tools/split_mod.py` 将整包 `.fbmod` 流式拆分为两份（4 MB 缓冲区，适用于 10 GB+ 大包）：
+当需要同时启用多个大型整包时，按下面 4 步操作即可。
 
-- **`<原名>-Weapons.fbmod`**：将兵种表/网络注册表/`BFTeamData`/`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）、`meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）、本地化文本转为 `TextHandler`（`0x9478d67a` 并剔除原整包 loc/histogram chunk）、共享 `TextureAsset` 贴图图集 chunk（若在 `vanilla_dir/tex/` 中提供了原版 chunk 与 `.json` 元数据）转为 `TexPatchHandler`（`0x6bde20ba`、`BWT1` 块级补丁），保留所有新增武器/载具资源、物理/特效、`*_win32_antstate`（支持转 `format=8` 差量）与 bundle。
-- **`<原名>-Features.fbmod`**：保留抽离共享表与关卡后的其余非武器原版覆盖——通常包括**自定义菜单/库存 UI 逻辑**（如 `inventory`、`uiweaponaccessorymetadata`、`weaponsocketsconfiguration`）、**载具部署点与元数据/图标**（如 `vehicles_spawnable_all`、`spawnerprefab_*`、`uivehiclemetadata`、行动模式语音）、**英雄输入/视角/HUD 与受击材质表**（`gameplay/input/*`、`cameratransition_*`、`materialgrid_win32`）、**士兵蓝图**（`mpsoldier*`）以及**原版武器/载具数值微调**。它并非“可有可无的残余”，配合 `-Weapons.fbmod` 启用才能获得完整的菜单、部署、图标与机制（纯单枪 Mod 无此类改动时不会生成）。
+### 步骤 1：一键导出原版参考目录（`dump_vanilla.py`）
 
-### 推荐加载顺序（Frosty Mod Manager 从上到下）
+先用 `--dry-run` 预检需要哪些原版资产（只读包头，10 GB 大包也能在数秒内完成）：
 
-1. **所有 Handler 武器/模块化包**：拆分后的 `*-Weapons.fbmod` 以及所有 `BF1WeaponBase` U7/兼容武器包（不要同时启用同一把枪的旧版与新版）。
-2. **`*-Features.fbmod` 功能配套包**：仅在极少数无法动态合并的资产（如士兵蓝图 `mpsoldier*`）上可能重叠，把更希望保留的那个放更靠后。
-3. **局部微调小 Mod**：不碰共享表的改数值、改镜、配备等单文件小 Mod 放在 `-Features` 之后，避免被其原版平衡改动覆盖。
-4. **（可选）至多 1 个未拆包的兵种整包**：放在最底部，由内置 `FbmodOverlay` 自动读取其 `kits/*` 作底表并叠加全部 Handler 武器。
+```powershell
+python -B .\plugin\BF1WeaponBase\tools\dump_vanilla.py `
+  --mods ".\ModA.fbmod" ".\ModB.fbmod" ".\ModC.fbmod" `
+  --out ".\vanilla_1386013" `
+  --dry-run
+```
+
+确认无误后，传入 Frosty Editor 目录与《战地 1》游戏目录执行导出：
+
+```powershell
+python -B .\plugin\BF1WeaponBase\tools\dump_vanilla.py `
+  --mods ".\ModA.fbmod" ".\ModB.fbmod" ".\ModC.fbmod" `
+  --frosty "D:\FrostyTool\FrostyEditor" `
+  --game "D:\Program Files (x86)\Steam\steamapps\common\Battlefield 1" `
+  --out ".\vanilla_1386013"
+```
+
+#### `dump_vanilla.py` 参数说明
+| 参数 | 说明 |
+| --- | --- |
+| `--mods <文件...>` | 必填。列出所有准备一起拆分的原始 `.fbmod`（同时传入多个时，会自动找出内容不同的共享贴图图集 chunk） |
+| `--out <目录>` | 必填。输出的原版参考目录，自动生成 `ebx/`、`loc/`、`ant/`、`tex/` 四个子目录 |
+| `--frosty <目录>` | 导出时必填。包含 `FrostySdk.dll` 和 `Profiles\BF1SDK.dll` 的 Frosty Editor 目录 |
+| `--game <目录>` | 导出时必填。《战地 1》游戏安装根目录 |
+| `--tex-chunks <GUID...>` | 可选。手动补充需要导出的共享 `TextureAsset` chunk GUID |
+| `--all-ant` | 可选。一并导出全部标准多人地图与前端的 `*_win32_antstate` 动画库 |
+| `--force` | 可选。强制覆盖已导出的文件（默认跳过已存在文件，支持断点续导） |
+| `--dry-run` | 可选。仅扫描输入包并打印 JSON 清单，不编译 C#、不读取游戏目录 |
+
+导出的目录结构如下：
+```text
+vanilla_1386013/
+├─ ebx/   原版共享 EBX（兵种表、网络注册表、队伍表、菜单元数据、材质变体表、本地化 EBX、关卡描述/关卡数据）
+├─ loc/   fs_*_loc 对应的原版 BinaryChunk 与 HistogramChunk
+├─ ant/   <地图名>/main.bin 原版动画银行（用于提取 format=8 差量）
+└─ tex/   <chunk_guid>.chunk 与同名 .json 元数据（用于提取 BWT1 共享贴图块级补丁）
+```
+
+### 步骤 2：流式拆分每个整包（`split_mod.py`）
+
+对每个原始 `.fbmod` 执行一次拆分（采用 4 MB 缓冲区流式读写，安全处理 10 GB+ 大包）：
 
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
-  --input .\YourMod.fbmod `
-  --vanilla-dir .\vanilla_1386013 `
-  --out-dir .\split_out `
-  --report .\split_out\report.json
+  --input ".\ModA.fbmod" `
+  --vanilla-dir ".\vanilla_1386013" `
+  --out-dir ".\split_out" `
+  --report ".\split_out\ModA_report.json"
 ```
 
-`vanilla_1386013` 目录需提供对应的原版共享 EBX（`ebx/<path_with___>.ebx` 或 `ebx/<path>.ebx`）与原版 `fs_*_loc` 对应的 `loc/<guid>.chunk`。
+每个包最多生成两份输出：
+- **`<原名>-Weapons.fbmod`（增量资源包）**：
+  - 将兵种表、网络注册表、`BFTeamData`、`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）
+  - 将 `meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）
+  - 将本地化文本转为 `TextHandler`（`0x9478d67a`）并剔除原整包 loc/histogram chunk
+  - 将 `vanilla_dir/tex/` 中存在的共享贴图图集 chunk 转为 `TexPatchHandler`（`0x6bde20ba`、`BWT1` 块级补丁）
+  - 将 `vanilla_dir/ant/` 中存在的地图动画银行转为通用 `format=8` `AntHandler`（`0x51a3c853`）差量
+  - 保留所有新增武器/载具模型、贴图、Havok 物理（`0x91043f65`）、MeshEmitter（`0xc611f34a`）、AtlasTexture（`0x957c32b1`）与 bundle
+- **`<原名>-Features.fbmod`（功能配套包）**：
+  - 保留抽离共享表、关卡与共享图集后的其余专属功能改动，**不是可有可无的残余**，通常需要配合对应的 `-Weapons` 包一起开启：
+    - 自定义菜单与库存逻辑（如武器配件槽位、加载界面、UI 图标）
+    - 载具刷出点与行动模式数据（如部署点、载具列表与行动语音）
+    - 英雄兵种按键绑定、视角切换、HUD 与全图受击材质判定表
+    - 士兵蓝图以及对原版武器/载具的数值平衡微调
+  - 若原 Mod 没有任何此类改动（例如纯单枪包），不会生成此文件。
 
-同时，新版 `EbxTable` 支持跨数组复用已有 import 索引、对已存在引用幂等去重，以及向原版空数组（`Off == 0`）追加引用，使多份拆分后的 `-Weapons.fbmod` 与 U7 武器包可以自由叠加。
+#### `split_mod.py` 完整参数说明
+| 参数 | 说明 |
+| --- | --- |
+| `--input <mod.fbmod>` | 待拆分的原始整包 `.fbmod` |
+| `--vanilla-dir <目录>` | 步骤 1 生成的 `vanilla_1386013` 目录 |
+| `--out-dir <目录>` | 输出目录 |
+| `--owner <名称>` | 可选。写入处理器登记的排序/归属键（默认取 Mod 标题清理后的名称） |
+| `--weapons-name <文件名>` | 可选。自定义 `-Weapons.fbmod` 文件名 |
+| `--features-name <文件名>` | 可选。自定义 `-Features.fbmod` 文件名 |
+| `--report <report.json>` | 可选。输出完整 JSON 拆包/审计报告 |
+| `--dry-run` | 可选。只分析并输出报告，不写入 `.fbmod` |
+| `--audit-overlap <包1 包2 ...>` | 独立模式。流式扫描多个 `.fbmod` 包头，报告 handler 重叠与非 handler 冲突 |
 
-## 通用 ANT 银行三方合并（`format=8` / `AntDiff`）
+### 步骤 3：核对报告与多包重叠审计
 
-当 `vanilla_dir/ant/`（或 `vanilla_dir/vanilla_banks/`）中提供原版 `*_win32_antstate` 银行文件时，`split_mod.py` 会直接基于银行自带的 `GD.REFLb` 反射表自动提取通用二进制差量（`format=8, abi=1, BWL8`）：
+打开生成的 `report.json`，重点检查以下字段：
+- `missing_vanilla`：应为 `[]`（若有缺失，说明 `vanilla_dir` 不完整，重新跑 `dump_vanilla.py`）
+- `has_antstate`：应为 `false`（表示所有地图动画库都已转为 `format=8` 差量，不再整库覆盖）
+- `uppercase_no_bundle`：记录原包里带大写字符且无 bundle 的条目（Frosty 会静默跳过这类条目，拆分工具已强制将输出的 handler 条目转为全小写）
+- `shuffled_ebx`：应为 `[]`（若非空，说明原包里存在字段表乱序的 EBX，可能引发游戏内异常）
+- `converted`：确认 `refs`、`ui`、`mvdb`、`level`、`loc`、`ant`、`tex` 数量符合预期
 
-- **无需反编译 `weapon.reg`**：提取新增 `GD.DATAb` 记录（按 `GD.REFLb` 递归找出 `__base`、`DataRef` 与 `Guid`/`AssetRef` 字段偏移并做局部 ID 重定位）、新增 `Exports` GUID 映射，以及原版记录差量（`mode=1` 单向量原位修改/追加差量，`mode=0` 整条记录覆盖）。
-- **体积骤降 & 自由叠加**：单张地图 `antstate` 体积通常可缩小 **88%–97%**（例如 `BF1_Weapon_Ports` 的 `mp_amiens` 从 `167.6 MB` 压到 `5.6 MB`，`EightHeroes` 从 `179.2 MB` 压到 `20.6 MB`）。
-- **兼容 U7**：`Input.Merge` 会先执行 `format=4..7`（确保 U7 指纹校验直接命中原版），再在其上按包名顺序叠加所有 `format=8` 差量，并自动三方合并同一个 `Guid` 向量的原位修改与追加元素。
-
-## 兼容载具 / 综合 Mod（如 `SteelFront`）与安全检查
-
-`split_mod.py` 同时吸收了 [SteelFront](https://github.com/maomaojiexiang/SteelFront)（GPL-3.0）的多包工程检查与兼容规则：
-
-- **`BFTeamData` 增量合并**：自动将 `gameplay/teams/bfteamdata_*` 转为 `TableHandler`（`0x6cb624bf`）`refs=` 增量，使载具 Mod（如 `SteelFront` 追加载具数组）与精英兵/英雄 Mod（如 `EightHeroes` 追加兵种数组）互不覆盖。
-- **`LevelDescription` / `LevelData` 动态合并**：自动将 `*/description` 与关卡主 EBX（`levels/frontend/frontend`、`*levels/*/<map>/<map>`）转为 `TableHandler`（`0x6cb624bf`）增量指令（同时在 `EbxTable` 中按 `Class.Field` 反射定位并复用字符串表）：
-  - `max_i32=Class.Field[+off],val`：对 `MemoryLevelDescriptionComponent` 全部 8 个 `PlatformScalableInt`（如 `TextureStreamingPoolSize`、`MeshStreamingPoolSize`）的 9 个平台槽位取最大值合并。
-  - `rowset=Class.Field,size,keySize,hex[,at:text]`：对 `LevelDescriptionAsset.OnDemandBundles` 按 4 字节 `BundleHash` 去重追加。
-  - `u32set=Class.Field,hex32,...`：对 `LevelData.UnlockIdTable` 做 `uint32` 去重并集。
-  - 若目标关卡 EBX 存在结构性变更（`rep`/`exp`/`nc`/import/array 数量变化）或存在无法归类的非空修改，会安全回退保留在 `-Features.fbmod` 而不会静默丢弃。
-- **复用已有本地化处理器**：遇到已使用原版 `FsLocalizationPlugin`（`0xdecff314`）的 `fs_*_loc`（如 `SteelFront` 的 `fs_zh_loc` / `fs_wc_loc`）时，直接保留原始 `ModifiedFsLocalizationAsset` 载荷并重标记为 `TextHandler`（`0x9478d67a`）。
-- **物理与特效资源随武器/载具包保留**：`0x91043f65`（Havok `hknp` 物理）、`0xc611f34a`（MeshEmitter）、`0x957c32b1`（AtlasTexture）随模型/贴图保留在 `-Weapons.fbmod`。
-- **Frosty 安全检查**：
-  - 无 bundle 列表的 handler 条目强制输出为**全小写**（避免 Frosty 静默跳过），并在报告中列出输入包里的大写无 bundle 条目。
-  - 内置 `check_ebx_layout`（移植自 `SteelFront` `Layout.cs`，GPL-3.0），检测非 enum 类型字段表乱序并在报告 `shuffled_ebx` 中预警。
-  - 支持多包流式重叠审计：
+接着用 `--audit-overlap` 检查所有准备一起启用的 `-Weapons` 包（以及 U7 武器包）之间是否还有非 handler 冲突：
 
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
-  --audit-overlap .\ModA-Weapons.fbmod .\ModB-Weapons.fbmod .\U7Gun.fbmod
+  --audit-overlap .\split_out\*-Weapons.fbmod .\U7Gun.fbmod `
+  --report .\split_out\overlap_audit.json
 ```
 
-- **运行时预算提醒**：同时叠加大量武器、英雄与载具 Mod 后，即使文件 0 冲突，也建议留意关卡 `Description` 的 `MeshStreamingPoolSize`（模型卡低精度 LOD）以及声音内存上限（丢图标/丢音效，可配合 `SteelFront` 的无侵入 `dsound.dll` 扩容）。
+理想结果是 `non_handler_overlap_count` 为 `0`（或仅剩完全相同的 U7 共享音效 chunk），而共享表/关卡/图集/动画库均出现在 `handler_overlaps` 中自动合并。
 
-## 共享贴图图集块级合并（`TexPatchHandler`、`0x6bde20ba`、`BWT1`）
+### 步骤 4：推荐加载顺序（Frosty Mod Manager 从上到下）
 
-当两个大型 Mod 同时修改同一张共享 UI 图集（例如 `ui/static/lineartstatictextureswin32`，其 8 MB chunk `e19eafe8-9625-accd-40e9-bc5026c243ff` 包含 `524,288` 个 16 字节 BC 块，Steel Front 1.1.0 改 `1,024` 块，Eight Heroes 0.3.10 改 `13,097` 块，二者零重叠）时，`split_mod.py` 可基于 `vanilla_dir/tex/<guid>.chunk` 与 `<guid>.json`（含 `res_name`、`res_type`、`res_rid`、`res_meta_hex`）将其转换为紧凑的 `BWT1` 块级差量补丁（通常仅几 KB）。
+1. **所有 Handler 武器/模块化包**：拆出来的 `*-Weapons.fbmod` 以及所有 `BF1WeaponBase` U7/兼容武器包（不要把同一把枪的旧版与新版同时勾选）。
+2. **`*-Features.fbmod` 功能配套包**：仅在少数无法自动合并的文件（如士兵蓝图）上可能重叠，更希望保留谁的效果就把谁放更靠后。
+3. **局部微调小 Mod**：不碰共享表的改数值、改准镜、配备等单文件小 Mod 放在 `-Features` 之后，避免被功能包里的原版平衡微调覆盖。
+4. **（可选）至多 1 个未拆包的兵种整包**：放在最底部，由内置 `FbmodOverlay` 自动读取其 `kits/*` 作底表并叠加全部新武器。
 
-插件端 `TexPatchHandler` 会在运行时按包名顺序把各包的互不冲突块合并写回 `RuntimeChunkResource`；若两个补丁在同一字节处写入了不同值，则明确抛出 `conflicting texture patch` 报错，避免静默花图。
+> 完成后即可删除临时的 `vanilla_1386013` 目录以释放磁盘空间（拆包产物本身不依赖它）。
 
-## 限制
+---
 
-- 若两个 `format=8` Mod 以 `mode=0`（整条记录覆盖）同时修改了同一条原版 ANT 记录，插件会明确报错并列出冲突记录 ID 与双方包名。
-- 仅索引 `Mods/<profile>/` 下的标准 Frosty v5 `.fbmod` 文件（且 `handler == 0`）。
-- 同一资源的多个非 handler Mod 覆盖时，按启用列表顺序以最后一个为准。
-- 本机 `Overlay.cs` 不引用 Frosty SDK，可单独随 `BankTool.exe` 编译和复用。
+## 四、内置合并机制与安全检查
+
+- **共享表与关卡动态合并（`TableHandler`、`0x6cb624bf`）**：
+  - 兵种表、网络注册表、`BFTeamData`、`UIWeaponMetaData`：支持跨数组复用 `import` 索引、引用幂等去重、向原版空数组追加引用，并修复非原版尾数组扩容边界。
+  - 关卡 `LevelDescription` / `LevelData`：按 `Class.Field` 反射定位（`r < expCount` 精确遍历导出组）并去重字符串表，支持 `max_i32`（显存/图集池取最大值）、`rowset`（`OnDemandBundles` 按 `BundleHash` 去重追加）、`u32set`（`UnlockIdTable` 去重并集）。若遇结构性变化或未知改动，安全回退保留至 `-Features.fbmod`，不会静默丢弃。
+- **材质变体表合并（`MvdbHandler`、`0x96dcf822`）**：按 `(Mesh, VariationAssetNameHash)` 去重追加 `Entries` 及 `Materials` 子数组（修正 BF1 编译 EBX 的 8 字节偏移）。
+- **本地化合并（`TextHandler`、`0x9478d67a`）**：遇到覆盖层修改了目标语言的 `BinaryChunk`/`HistogramChunk` 时直接在该 chunk 上调用 `FsLocalizationPlugin` 追加词条；拆包时自动保留并重标记原包已有的 `0xdecff314` handler。
+- **通用地图动画银行三方合并（`AntHandler`、`format=8, abi=1, BWL8`）**：基于 `GD.REFLb` 反射表自动重定位引用，无需反编译 `weapon.reg`，单图动画库体积通常可缩小 **88%–97%**：
+  - `mode=1`：改动落在同一 `Guid`/`AssetRef` 列表时，自动无损合并多包的原位修改与末尾追加。
+  - `mode=0`：若某条原版记录无法拆成单一列表改动则保存整条覆盖（单包正常生效；多包同时修改同一条记录时明确报错并列出记录 ID 与冲突包名）。
+  - 支持可选 `NewRefl` 类型超集（兼容部分 DLC 地图新增 `FrameAnimationAsset`）。
+  - 执行顺序为先跑 `format=4..7` 再叠加 `format=8`，与现有 U7 武器包完全兼容。
+- **共享贴图图集块级合并（`TexPatchHandler`、`0x6bde20ba`、`BWT1`）**：将共享 UI 图集（如 `ui/static/lineartstatictextureswin32`）的改动压成几 KB 的块级补丁，按包名顺序无损写回 `RuntimeChunkResource`；若两个补丁在同一字节写入不同值，明确报错防止静默花图。
+- **工程安全检查**：借鉴 [maomaojiexiang/SteelFront](https://github.com/maomaojiexiang/SteelFront)（GPL-3.0），内置无 bundle handler 条目强制全小写、`check_ebx_layout`（移植自 `Layout.cs`，检测字段表乱序）和 `--audit-overlap` 流式审计。
+
+---
+
+## 五、已知限制与排错速查
+
+| 现象 / 报错 | 原因与处理 |
+| --- | --- |
+| `conflicting full override on stock record 0x... by ModA, ModB` | 两个 `format=8` Mod 以 `mode=0`（整条覆盖）同时改了同一条原版动画记录；需停用其一或手动合入单一记录 |
+| `conflicting texture patch at 0x... (ModA vs ModB)` | 两个 `BWT1` 贴图补丁在同一字节处写入了不同值（改到了同一个图标像素区域） |
+| 某 `-Features` 包里仍有关卡 EBX | 说明该关卡存在结构变化或无法归类的改动，工具已安全回退保留，请检查 `report.json` 中的 `levels` 字段 |
+| 多包同开后出现模型卡低精度 LOD 或丢图标/丢音效 | 即使文件 0 冲突，运行时内存预算也可能吃紧；可适当提高关卡 `MeshStreamingPoolSize` 或配合无侵入 `dsound.dll` 扩容声音内存上限 |
+| 仅有 `Mods/<profile>/` 下的标准 Frosty v5 `.fbmod` 会被 `FbmodOverlay` 索引 | 非标准封装或压缩格式暂不支持；同一资源的多个非 handler Mod 覆盖时按启用顺序以最后一个为准 |
