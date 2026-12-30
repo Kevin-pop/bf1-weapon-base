@@ -138,12 +138,35 @@ Need(units.Count>0&&units.Select(t=>t.Name).Distinct(StringComparer.OrdinalIgnor
             int e=(int)U(r,12);for(int o=48;o+4<=e;o+=4){uint v=U(r,o);if(v>=F&&v<next)links++;}
         }
 
-        var sorted=keys.OrderBy(x=>x.Key,new Bin.SignedOrder()).ToList(); int cap=checked(((int)low+1+63)/64*64);
+        // The game keeps one waiting slot per reference to a clip in a library that is not loaded (Air Assault never loads "content").
+        // Slots are found by id/64, then the next free one is taken without a bounds check: too few slots overwrite the key table.
+        // Repeated ids stand next to each other, which the game's own lookup and resolver expect.
+        var uses=new int[(int)low+1];
+        Action<byte[]> count=r=>{
+            if(schema.TypeName(U(r,36))!="ClipControllerAsset")return;
+            foreach(uint v in schema.Refs(r,"Anims"))if(v!=0&&(v&0x80000)==0){Need(v<=low,"unknown external clip");uses[v]++;}
+        };
+        for(int i=0;i<pos.Count;i++){byte[] r;if(edits.TryGetValue(F+(uint)i,out r))count(r);else if(schema.TypeName(U(d,pos[i]+36))=="ClipControllerAsset")count(Rec(F+(uint)i));}
+        foreach(var r in added)count(r);
+        int buckets=checked(((int)low+1+63)/64),room64=64;
+        if(uses.Any(x=>x>1)){
+            for(int b=0;b<buckets;b++){int need=1;for(int v=Math.Max(1,b*64);v<=low&&v<b*64+64;v++)need+=Math.Max(1,uses[v]);room64=Math.Max(room64,(need+7)/8*8);}
+        }
+        var sorted=keys.OrderBy(x=>x.Key,new Bin.SignedOrder()).ToList(); int cap=checked(buckets*room64);
         int headLen=60+20*sorted.Count+12*cap; var o2=new byte[headLen+(d.Length-st)+addBytes+grow]; Buffer.BlockCopy(d,0,o2,0,60);
         int at=60; foreach(var k in sorted){Buffer.BlockCopy(k.Key,0,o2,at,16);Buffer.BlockCopy(BitConverter.GetBytes(k.Value),0,o2,at+16,4);at+=20;}
-        for(int j=0;j<cap;j++,at+=12){if(j==63||j>low){for(int i=0;i<12;i++)o2[at+i]=255;}else P(o2,at,(uint)(j+(j<63?1:0)));}
+        if(room64==64){for(int j=0;j<cap;j++,at+=12){if(j==63||j>low){for(int i=0;i<12;i++)o2[at+i]=255;}else P(o2,at,(uint)(j+(j<63?1:0)));}}
+        else{
+            Need(U(d,40)==64&&U(d,44)==64,"unknown slot layout");
+            for(int b=0;b<buckets;b++){
+                int left=room64;
+                for(int v=Math.Max(1,b*64);v<=low&&v<b*64+64;v++)for(int k=Math.Max(1,uses[v]);k>0;k--,left--,at+=12)P(o2,at,(uint)v);
+                Need(left>0,"slot count");
+                for(;left>0;left--,at+=12)for(int i=0;i<12;i++)o2[at+i]=255;
+            }
+        }
         P(o2,4,(uint)headLen-4);P(o2,12,U(d,12)+(uint)n);P(o2,16,U(d,16)+(uint)(links+n));P(o2,20,U(d,20)+(uint)(addBytes+grow+512*n));
-        P(o2,28,low+1);P(o2,48,low);P(o2,52,(uint)cap);P(o2,56,20*(uint)sorted.Count);
+        P(o2,28,low+1);P(o2,48,low);P(o2,44,(uint)room64);P(o2,52,(uint)cap);P(o2,56,20*(uint)sorted.Count);
         int from=st; foreach(var e in edits){int p=pos[(int)(e.Key-F)],len=(int)U(d,p+8);Buffer.BlockCopy(d,from,o2,at,p-from);at+=p-from;Buffer.BlockCopy(e.Value,0,o2,at,e.Value.Length);at+=e.Value.Length;from=p+len;}
         Buffer.BlockCopy(d,from,o2,at,d.Length-from);at+=d.Length-from; foreach(var r in added){Buffer.BlockCopy(r,0,o2,at,r.Length);at+=r.Length;}
         Need(at==o2.Length,"length"); P(o2,headLen+8,(uint)(o2.Length-headLen));

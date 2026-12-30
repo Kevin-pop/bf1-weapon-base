@@ -58,6 +58,9 @@ python -B -X utf8 .\scripts\audit_gate.py $pack --manager $manager
 | 改造页双弹匣、备用弹鼓穿模、主弹匣悬空 | [改造页只显示一个弹匣](references/reload-and-parts.md#改造页只显示一个弹匣)。逐枪核对静态预览，再对照有余弹、空仓和打断恢复 |
 | 有余弹或空仓换弹无声，枪栓、保险件、卡扣漏动 | [换弹与运动件](references/reload-and-parts.md)。按变体、余弹、视角分别对比事件与轨道，保留正常分支 |
 | 动作错位、换图失效、去掉地图库 | [ANT 主库与外部流](references/animation.md)。核对登记资源集合、合并后的地图选择器、片段键和时间标记 |
+| 庞然暗影等个别地图上，其他士兵和自己的影子都把枪垂到腿边 | [逐图核对第三人称持枪姿势](references/animation.md#仅部分地图第三人称持枪下垂)（D26）。比较普通弹和附件分支、主库和外部片段。仅切特殊弹后异常时查 [H7](references/weapon-link.md#第三人称影子扭曲) |
+| 只有空战模式（`mp_alps`、`mp_blitz`、`mp_london`）闪退，其他地图正常 | [重复引用外部片段](references/animation.md#重复引用外部片段与空战模式)（D27）。更新前置到 0.7.1-lab1，再查整组重复引用数 |
+| 单包能合并，整组合并时 Frosty 报空引用 | 坑表 I11。数一下包里新增的分包，改用原版已有的分包 |
 | 快手换弹做成改件、新增换弹无声、弹鼓或枪机跳位 | [把快手换弹做成改件](references/reload-and-parts.md#把快手换弹做成改件)。先看 F12 和 D18 |
 | 换弹不像 HD2、零件偏小、贴图糊、一侧字样相反、换完弹枪又回到中间 | [HD2 专页](references/hd2-weapon.md)，对应坑表 A7、B11、B12、D19 |
 | 做爆炸弹，或担心某张地图没有爆炸画面 | [爆炸弹和其他投射物](references/hd2-weapon.md#爆炸弹和其他投射物)，对应坑表 E6 |

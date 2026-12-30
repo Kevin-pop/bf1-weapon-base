@@ -27,15 +27,17 @@ CATALOG = 0x5c4c462d  # The "chunks" bundle: listed here only means loaded on de
 STREAMED, RESIDENT = 0x40, 0x41  # Per-LOD flags, 20 bytes before the chunk GUID.
 SOUND_MB = 20.0  # Point out heavy packs. The whole game shares one cache, 512 MB by default.
 WORLD_MB = 2.0  # Reference line for one gun, not an engine limit. Largest stock resident world mesh is about 0.28 MB.
+TRIED_BUNDLES = 8  # Packs in use add at most 7. Frosty adds them from several threads without a lock.
+MANY_BUNDLES = 32  # 95 failed in 50 of 50 trials
 MARK = {"ok": "通过", "bad": "失败", "flaw": "缺陷", "look": "复核", "skip": "未查"}
 # Only these stop a delivery: crashes, kicks to the menu, a failed merge, or damage to other content.
 # Any other fault is a "flaw": the file can still be handed over as a test build with the flaw listed.
-BLOCKING = {"A8", "B3", "B4", "B10", "D1", "D4", "F1", "G2", "I2", "I3", "I8", "I9", "J2", "Z1"}
+BLOCKING = {"A8", "B3", "B4", "B10", "D1", "D4", "D27", "F1", "G2", "I2", "I3", "I8", "I9", "I11", "J2", "Z1"}
 UNREADABLE = re.compile(r"\b(?:unsupported|unrecognized|unknown|unverified|no supported)\b", re.I)
 # Existing audit messages mapped to pitfall IDs. First match wins, anything else is Z1.
 RULES = [
-    ("U7 ", "A8"), ("cannot parse extended format 6/7", "A8"),
-    ("wcol", "B6"), ("non-private meshes", "B3"), ("sound chunks not listed", "F1"), ("Sound / SoundRemotePlayer", "F6"), ("melee SoundRemotePlayer", "F6"),
+    ("Clip slots", "D27"), ("U7 ", "A8"), ("cannot parse extended format 6/7", "A8"),
+    ("world material inputs", "B6"), ("wcol", "B6"), ("non-private meshes", "B3"), ("sound chunks not listed", "F1"), ("Sound / SoundRemotePlayer", "F6"), ("melee SoundRemotePlayer", "F6"),
     ("early start", "F9"), ("reload", "F9"), ("inverted", "B2"), ("winding", "B2"), ("triangle coverage", "B2"),
     ("untagged private RID", "I2"), ("duplicates RID", "I2"), ("Shared private RID", "I2"),
     ("mesh variation", "B3"), ("material", "B3"), ("registry", "G2"), ("inventory", "G2"),
@@ -201,6 +203,9 @@ def package_facts(path):
     summary, rows = wc.scan(path, True, layout=True)
     data = [r for r in rows if r["index"] >= 0 and r["kind"] != "embed"]
     bad = names_check(path, summary)
+    fresh = sum(r["kind"] == "bundle" for r in rows)
+    add("I11", "bad" if fresh > MANY_BUNDLES else "look" if fresh > TRIED_BUNDLES else "ok",
+        f"新增 {fresh} 个分包" + ("，Frosty 并行登记时可能漏掉，合并会报空引用" if fresh > TRIED_BUNDLES else ""))
     add("I1", "bad" if bad else "ok", "；".join(bad) or f"文件名、标题、版本一致 {summary['version']}")
     named = {r["name"]: r for r in data if r["handler"]}
     kits = sum(n.startswith("gameplay/kits/") for n in named)
@@ -249,16 +254,21 @@ def package_facts(path):
             for kind, _, wave in decode(raw, {"SoundWaveAsset"}):
                 if kind != "SoundWaveAsset":
                     continue
-                sounds |= {n for n in (str(uuid.UUID(bytes_le=c["ChunkId"])) for c in wave["Chunks"]) if n in chunks}
-                name = str(uuid.UUID(bytes_le=wave["Chunks"][0]["ChunkId"]))
-                if name not in chunks:
-                    waves["原版数据块"] += 1
-                    continue
                 short = r["name"].rsplit("/", 1)[-1]
                 try:
-                    parts = audit_reload.wave_info(wave, payload(f, chunks[name]))
+                    ids = audit_reload.chunk_names(wave)
+                    owned = set(ids).intersection(chunks)
+                    sounds.update(owned)
+                    if not owned:
+                        waves["原版数据块"] += 1
+                        continue
+                    wc.require(len(owned) == len(ids), "Mixed or missing sound chunks, verify external sources")
+                    parts = audit_reload.wave_info(wave, [payload(f, chunks[k]) for k in ids])
                 except wc.FAILURES as exc:
-                    waves["无法解码"] += 1
+                    if str(exc) == "Entirely silent SPS":
+                        waves["含静音片段待核实"] += 1
+                    else:
+                        waves["无法解码"] += 1
                     add("F4", "look", f"{short}: {exc}")
                     continue
                 waves["可解码"] += 1
@@ -290,7 +300,7 @@ def package_facts(path):
         add("B10", "bad" if wrong else ("look" if not lods or total > WORLD_MB else "ok"),
             "；".join(wrong[:6]) if wrong else f"网格 {lods} 档的标志与存放位置一致，世界模型常驻 {total:.2f} MB" +
             ("，最大 " + "、".join(f"{n} {v:.2f}" for n, v in resident.most_common(3)) if total > WORLD_MB else ""))
-        add("F4", "ok" if waves["可解码"] and not waves["无法解码"] else "look",
+        add("F4", "ok" if not waves["无法解码"] and (waves["可解码"] or waves["含静音片段待核实"]) else "look",
             "声音 " + "，".join(f"{k} {v}" for k, v in waves.items()) if waves else "包内没有自带声音")
         if streams:
             add("D1", "ok" if set(streams) == {72} else "bad", f"武器自己的动画流字节数 {sorted(set(streams), key=str)}")
@@ -330,6 +340,9 @@ def package_facts(path):
             if reg["format"] == "7":
                 banks7 = reg["banks"]
                 add("D3", "ok", f"U7 ABI 1 已读取 {len(banks7)} 个目标库和 {reg['records']} 个片段")
+                reused = max(b["stock_clips"] for b in banks7.values())
+                if reused:
+                    add("D27", "look", f"重复引用 {reused} 个原版外部片段，需前置 0.7.1-lab1 或更新，并实测空战模式")
                 add("D18", "skip", "U7 的实际通道、换弹骨架与选择器需在逐图合并后回读")
                 roots = reg["exports"]
             else:
@@ -342,7 +355,7 @@ def package_facts(path):
             if reg.get("exempt"):
                 add("A3", "look", "exempt=" + reg["exempt"] + " 需 0.2beta 或更新。合并后核对负条件及转换缓存")
             if any(k.startswith("ammo.") for k in reg["extensions"]):
-                add("A3", "look", "旧格式余弹姿势至少需 0.3-lab3，下标超过 15 需 0.7.0-lab1")
+                add("A3", "look", "旧格式余弹姿势至少需 0.3-lab3，下标超过 15 需 0.7.0-lab1 或更新")
             try:
                 extra, moved = reload_layout(f, data, banks[0])
             except wc.FAILURES as exc:

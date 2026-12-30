@@ -27,12 +27,12 @@ ALLOWED = {"version", "title", "muzzle", "lods", "world_textures", "firing", "cl
 def supported_builds(keys):
     """Public plugin builds that can parse these registration fields."""
     if needs_linker(keys):
-        return {"0.7.0-lab1 public"}
+        return {"0.7.0-lab1 public", "0.7.1-lab1 public"}
     if any(k.startswith("ammo.") for k in keys):
-        return {"0.3-lab3 public", "0.7.0-lab1 public"}
+        return {"0.3-lab3 public", "0.7.0-lab1 public", "0.7.1-lab1 public"}
     if "exempt" in keys:
-        return {"0.2beta public", "0.3-lab3 public", "0.7.0-lab1 public"}
-    return {"0.2 public", "0.2beta public", "0.3-lab3 public", "0.7.0-lab1 public"}
+        return {"0.2beta public", "0.3-lab3 public", "0.7.0-lab1 public", "0.7.1-lab1 public"}
+    return {"0.2 public", "0.2beta public", "0.3-lab3 public", "0.7.0-lab1 public", "0.7.1-lab1 public"}
 
 
 def dump(obj):
@@ -286,7 +286,7 @@ class Review:
         result = evaluate(self.parts, route=self.p["route"], archive=self.archive, plugin=self.plugin)
         if ("public_base" in self.p["features"] and result["extensions"]
                 and result.get("plugin", {}).get("build") not in supported_builds(result["extensions"])):
-            result["errors"].append("请用 --plugin 指定支持这些登记字段的公开版 DLL。格式 6/7 或余弹下标超过 15 需要 0.7.0-lab1，其他 ammo 需要 0.3-lab3，exempt 需要 0.2beta 或更新，其他扩展可用 0.2 或更新。")
+            result["errors"].append("请用 --plugin 指定支持这些登记字段的公开版 DLL。格式 6/7 或余弹下标超过 15 需要 0.7.0-lab1 或更新，其他 ammo 需要 0.3-lab3，exempt 需要 0.2beta 或更新，其他扩展可用 0.2 或更新。")
         # Inputs must be unchanged since the package scan. Receipts use the same digests.
         for (path, _), package in zip(self.parts, result["packages"]):
             if "package" in package and self.sha(path) != package["package"]["sha256"]:

@@ -85,20 +85,38 @@ def pcm_info(data, channels, seconds):
 
 
 def wave_info(wave, raw):
+    """For a multichunk asset pass a list of buffers in Chunks order. Segment offsets are chunk-local."""
     chunks, variations, segments = (wave[k] for k in ("Chunks", "RuntimeVariations", "Segments"))
-    require(len(chunks) == 1 and chunks[0]["ChunkSize"] == len(raw), "Bad sound chunk size")
-    require(variations and segments and segments[0]["SamplesOffset"] == 0, "No initial sound segment")
-    seen = []
-    for v in variations:
-        first, count = v["FirstSegmentIndex"], v["SegmentCount"]
-        require(v["ChunkIndex"] == 0 and v["Weight"] > 0 and count > 0 and first >= 0
-                and first+count <= len(segments), "Bad runtime variation")
-        seen.extend(range(first, first+count))
-    require(sorted(seen) == list(range(len(segments))), "Orphaned or reused wave segment")
-    offsets = [s["SamplesOffset"] for s in segments] + [len(raw)]
-    require(all(0 <= x < y for x, y in zip(offsets, offsets[1:])), "Unordered wave segments")
-    return [pcm_info(memoryview(raw)[x:y], wave["ChannelCount"], s["SegmentLength"])
-            for x, y, s in zip(offsets, offsets[1:], segments)]
+    blobs = raw if isinstance(raw, (list, tuple)) else [raw]
+    require(chunks and len(chunks) == len(blobs) and
+            all(c["ChunkSize"] == len(b) for c, b in zip(chunks, blobs)), "Bad sound chunk size")
+    require(variations and segments, "No initial sound segment")
+    owners = [None] * len(segments)
+    by_chunk = [[] for _ in chunks]
+    for variant in variations:
+        first, count, ci = (variant[k] for k in ("FirstSegmentIndex", "SegmentCount", "ChunkIndex"))
+        require(0 <= ci < len(chunks) and variant["Weight"] > 0 and count > 0 and first >= 0
+                and first + count <= len(segments), "Bad runtime variation")
+        for i in range(first, first + count):
+            require(owners[i] is None, "Orphaned or reused wave segment")
+            owners[i] = ci
+            by_chunk[ci].append(i)
+    require(None not in owners and all(by_chunk), "Orphaned or reused wave segment or chunk")
+    info = [None] * len(segments)
+    for ci, ids in enumerate(by_chunk):
+        ids.sort()
+        offsets = [segments[i]["SamplesOffset"] for i in ids] + [len(blobs[ci])]
+        require(offsets[0] == 0 and all(x < y for x, y in zip(offsets, offsets[1:])),
+                "Unordered wave segments")
+        for i, lo, hi in zip(ids, offsets, offsets[1:]):
+            info[i] = pcm_info(memoryview(blobs[ci])[lo:hi], wave["ChannelCount"], segments[i]["SegmentLength"])
+    return info
+
+
+def chunk_names(wave):
+    names = [str(uuid.UUID(bytes_le=c["ChunkId"])) for c in wave["Chunks"]]
+    require(names and len(set(names)) == len(names), "Missing or repeated sound chunk")
+    return names
 
 
 def trace(weapon, prefab, configurations):
@@ -173,6 +191,81 @@ def cue_warnings(group, slot, tick, pieces, limits):
     return warnings
 
 
+def trace_alternate(path, records):
+    """Save connected entities and waves without claiming that a nonstandard timer fired."""
+    ebx = {r["name"]: r for r in records if r["index"] >= 0 and not r["handler"] and r["kind"] == "ebx"}
+    seen, names = {}, {}
+    candidates = [n for n in ebx if n.endswith("/reload_prefab")]
+    require(len(candidates) == 1, "Need a unique reload prefab")
+    prefab_name = candidates[0]
+    with path.open("rb") as stream:
+        for name, row in ebx.items():
+            raw = payload(stream, row)
+            if not any(k in raw for k in (b"SoldierWeaponBlueprint\0", b"SoundPatchConfigurationAsset\0",
+                                         b"SoundWaveAsset\0", b"PrefabBlueprint\0")) and name != prefab_name:
+                continue
+            root = decode(raw, set())[0][1]
+            if root:
+                require(root not in names, "Duplicate private audio root")
+                names[root] = name
+            if name == prefab_name or b"SoldierWeaponBlueprint\0" in raw:
+                seen[name] = decode(raw, None if name == prefab_name else HELD)
+        prefab = seen[prefab_name]
+        props, events = connections(prefab)
+        links = []
+        for name, rows in seen.items():
+            if name == prefab_name or rows[0][0] != "SoldierWeaponBlueprint":
+                continue
+            for i, (kind, _, item) in enumerate(rows):
+                if kind != "LogicPrefabReferenceObjectData" or item.get("Blueprint") != prefab[0][1]:
+                    continue
+                require(not item["Excluded"] and not item["SubRealm"], "Disabled reload prefab")
+                edges = [[q for q in group if q[2] == i] for group in connections(rows)]
+                require(all(edges), "No reload input")
+                links.append(dict(weapon=name, node=i, properties=edges[0], events=edges[1]))
+        require(links, "No weapon links to reload prefab")
+        preloaded = {v for _, _, r in prefab for v in r.get("DataAssets", ())}
+        routes, sequences = [], []
+        numbers = {h32(f"{j}_Wave"): j for j in range(1, 65)}
+        for i, (kind, _, item) in enumerate(prefab):
+            if kind == "SequenceEntityData":
+                require(item["PlaybackSpeed"] > 0 and not item["Looping"], "Unknown sequence clock")
+                require(item["AutoStart"] or any(q[2] == i for q in events), "No sequence trigger")
+                for event in item["Events"]:
+                    key = event["Event"]["Id"] & 0xffffffff
+                    outgoing = [(j, k) for a, port, j, k in events if a == i and port == key]
+                    require(outgoing and 0 <= event["Time"] <= item["SequenceLength"], "Unrouted sequence event")
+                    sequences.append(dict(node=i, time=event["Time"], speed=item["PlaybackSpeed"], targets=outgoing))
+            if kind != "SoundEntityData":
+                continue
+            cfg = item["Sound"]
+            incoming = [q for q in events if q[2] == i]
+            if cfg not in names:
+                if isinstance(cfg, bytes):
+                    routes.append(dict(node=i, external=cfg.hex(), inputs=incoming))
+                continue
+            require(item["Amplitude"] > 0 and incoming, "Inactive private sound entity")
+            config = decode(payload(stream, ebx[names[cfg]]))
+            require(config[0][0] == "SoundPatchConfigurationAsset", "Expected sound configuration")
+            assets = []
+            for typ, _, parameter in config:
+                if typ != "AudioGraphAssetParameterConfigData":
+                    continue
+                number = numbers.get(parameter["NameHash"] & 0xffffffff)
+                if number is None:
+                    continue
+                pair = parameter["Asset"]
+                require(pair in names, "Unresolved numbered sound slot")
+                wave = decode(payload(stream, ebx[names[pair]]), {"SoundWaveAsset"})[0]
+                require(wave[0] == "SoundWaveAsset" and wave[1] == pair, "Invalid wave slot target")
+                assets.append(dict(slot=number, wave=names[pair], chunks=chunk_names(wave[2]),
+                                   preloaded=pair in preloaded, incoming=[q for q in incoming if q[3] == h32(str(number))]))
+            routes.append(dict(node=i, configuration=names[cfg], slots=assets, inputs=incoming))
+        require(any(o.get("slots") for o in routes), "No private numbered wave slots")
+        return dict(prefab=prefab_name, links=links, properties=props, events=events, routes=routes,
+                    sequences=sequences, scope="Static links only. Verify custom triggers, external sounds and timing.")
+
+
 def inspect(path, records=None):
     if records is None:
         _, records = scan(path, True, layout=True)
@@ -216,14 +309,14 @@ def inspect(path, records=None):
                         and d["NameHash"] == h32(f"{slot}_Wave")]
                 require(ref in files and ref in prefab[13][2]["DataAssets"], f"Missing wave slot {slot}")
                 name, field = files[ref]
-                ch = str(uuid.UUID(bytes_le=field["Chunks"][0]["ChunkId"]))
-                require(ch in chunks, "Missing SPS chunk")
-                pieces = wave_info(field, payload(stream, chunks[ch]))
+                ids = chunk_names(field)
+                require(all(ch in chunks for ch in ids), "Missing SPS chunk")
+                pieces = wave_info(field, [payload(stream, chunks[ch]) for ch in ids])
                 group = "3p" if idx else ("empty" if slot <= 3 else "tactical")
                 tick = (world if idx else ticks).get(slot)
                 warnings.extend(cue_warnings(group, slot, tick, pieces, limits))
                 cues.append(dict(branch=group, slot=slot, tick=tick, scheduled=tick is not None,
-                                 name=name, chunk=ch, channels=field["ChannelCount"], segments=pieces))
+                                 name=name, chunk=ids[0], chunks=ids, channels=field["ChannelCount"], segments=pieces))
     return dict(file=path.name, firing_ticks=limits, events_1p=ticks, events_3p=world, cues=cues,
                 warnings=warnings, scope="Known five-slot magazine prefab. No ANT, live gate or audibility claim.")
 
