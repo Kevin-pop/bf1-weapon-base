@@ -11,6 +11,8 @@ from audit_fbmod import require
 
 LOCAL = 0xed000000
 FIRST = 0x80002
+EXTERNAL = 0x80000  # Lower IDs are clips in a separate library
+CONTROLLER = 0xC6094710
 PROFILE = Path(__file__).resolve().parents[1] / "references" / "stock.json"
 
 
@@ -62,6 +64,17 @@ def unpack(data):
     return blocks
 
 
+def stock_clips(record, end):
+    """Count references to clips outside the main bank. Every one needs its own waiting slot."""
+    if audit_ant.u(record, 36) != CONTROLLER:
+        return 0
+    require(end >= 64, "U7 controller bounds")
+    count = audit_ant.u(record, 48)
+    start = 16 + int.from_bytes(record[56:64], "big")
+    require(start >= 64 and start + 4*count <= end, "U7 controller clip list")
+    return sum(0 < audit_ant.u(record, start + 4*i) < EXTERNAL for i in range(count))
+
+
 def check_unit(data, owner, blobs, clips):
     r = Reader(data)
     require(r.take(4) == b"PRO7" and r.text() == owner, "U7 unit identity mismatch")
@@ -87,6 +100,7 @@ def check_unit(data, owner, blobs, clips):
         resolve(value)
     groups = set()
     fixes = 0
+    external = 0
     for index in nodes:
         group, other, choice = r.text(), r.number(), r.number()
         slot, field = r.number(), r.number()
@@ -111,6 +125,8 @@ def check_unit(data, owner, blobs, clips):
                 "U7 invalid record header")
         end = audit_ant.u(record, 12)
         require(48 <= end <= len(record)-4 and links <= len(record)//4, "U7 record bounds")
+        if length:
+            external += stock_clips(record, end)
         if slot:
             require(column and 48 <= slot <= end-4 and slot not in offsets, "U7 column field")
         if field:
@@ -149,7 +165,7 @@ def check_unit(data, owner, blobs, clips):
             require(kind == 5 and (stride == 4 or (stride == 16 and not value)), "U7 invalid operation")
     r.finish()
     return dict(exports=sorted(exports), nodes=len(nodes), ops=len(ops), relocations=fixes,
-                width=width, column=bool(column), dependencies=deps)
+                width=width, column=bool(column), dependencies=deps, stock_clips=external)
 
 
 def registration(entries, packed, raw=False, profile=None):

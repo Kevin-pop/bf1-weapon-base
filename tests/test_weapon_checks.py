@@ -166,6 +166,25 @@ class Audio(unittest.TestCase):
             with self.assertRaises(ValueError):
                 au.pcm_info(b,c,n/48000)
 
+    def test_multichunk_offsets_and_reversed_variations(self):
+        a, b, c = (self.block((x, 30, -40)) for x in (100, 200, 300))
+        chunks = [dict(ChunkSize=len(a+b)), dict(ChunkSize=len(c))]
+        variants = [dict(ChunkIndex=1, FirstSegmentIndex=2, SegmentCount=1, Weight=1),
+                    dict(ChunkIndex=0, FirstSegmentIndex=0, SegmentCount=2, Weight=1)]
+        segments = [dict(SamplesOffset=x, SegmentLength=3/48000) for x in (0, len(a), 0)]
+        wave = dict(Chunks=chunks, ChannelCount=1, RuntimeVariations=variants, Segments=segments)
+        expected = [au.pcm_info(data, 1, 3/48000) for data in (a, b, c)]
+        self.assertEqual(au.wave_info(wave, [a+b, c]), expected)
+        for blobs in ([a+b], [a+b, c[:-1]], [a+b, bytes(len(c))]):
+            with self.assertRaises(ValueError):
+                au.wave_info(wave, blobs)
+        for key, value in (("ChunkIndex", 2), ("FirstSegmentIndex", 1), ("Weight", 0)):
+            with self.assertRaises(ValueError):
+                au.wave_info(dict(wave, RuntimeVariations=[dict(variants[0], **{key: value}), variants[1]]), [a+b, c])
+        segments[2]["SamplesOffset"] = len(a)
+        with self.assertRaises(ValueError):
+            au.wave_info(wave, [a+b, c])
+
     def test_variation_coverage(self):
         data=self.block()
         wav=dict(Chunks=[dict(ChunkSize=len(data))], ChannelCount=1,

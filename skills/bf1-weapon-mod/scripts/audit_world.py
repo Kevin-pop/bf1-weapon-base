@@ -372,6 +372,30 @@ def check_firing_audio(item, configurations, types_by_file, melee):
                 remote="melee-default" if remote is None else "same-private-configuration")
 
 
+def world_inputs(raw, texture_ids):
+    """Resolve material slots by instance and shader parameter. Return evidence for a private pair."""
+    from audio_ebx import decode
+    rows = decode(raw)
+    materials = rows[0][2].get("Materials", ())
+    require(materials, "No world material slots")
+    found = []
+    for i in materials:
+        require(type(i) is int and 0 < i < len(rows) and rows[i][0] == "MeshMaterial",
+                "Unknown world material layout")
+        pair = {}
+        for entry in rows[i][2]["Shader"]["TextureParameters"]:
+            key = entry["ParameterName"]
+            if key in ("BaseColor", "Normal"):
+                require(key not in pair, "Duplicate world texture parameter")
+                value = entry["Value"]
+                require(isinstance(value, bytes) and len(value) == 32 and value in texture_ids,
+                        f"Unresolved material input {key}")
+                pair[key] = texture_ids[value]
+        require(len(set(pair.values())) == 2, "Unresolved or reused world material inputs")
+        found.append(pair)
+    return found
+
+
 def audit(path, opts):
     summary, records = scan(path, verify=True, layout=True)
     errors = []
@@ -496,6 +520,8 @@ def audit(path, opts):
                 melee = (name.startswith("gameplay/gadgets/melee/") and contents
                          and contents[0][0] == "SoldierWeaponBlueprint"
                          and any(t == "MeleeWeaponData" for t, _, _ in contents))
+                if melee:
+                    report.setdefault("melee_blueprints", []).append(name)
                 for index, (kind, _, item) in enumerate(contents):
                     if kind == "SoldierWeaponUnlockAsset":
                         unlocks.append(item.get("WeaponData.MagCapacity"))
@@ -531,6 +557,12 @@ def audit(path, opts):
                 errors.append(f"{name} has no paired mesh1p")
             if opts.lods is not None and len(meshes[name]) != opts.lods:
                 errors.append(f"{name} expected {opts.lods} world LODs")
+            try:
+                texture_ids = {roots[n]: n for n in textures if n in roots and roots[n]}
+                routes = world_inputs(read(ebx[name]), texture_ids)
+                report.setdefault("world_inputs", {})[name] = routes
+            except ERRORS + (TypeError, AttributeError, NotImplementedError) as exc:
+                warnings.append(f"{name} world material inputs need review: {exc}")
             for key in ("wcol", "wnrm"):
                 tex = directory + key
                 if opts.world_textures or tex in textures:

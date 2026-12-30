@@ -2,11 +2,11 @@
 
 《战地 1》离线版新增武器的 Frosty 前置插件与制作技能。插件在应用 Mod 时合并兼容武器的动画、装备清单、菜单和本地化数据。每把枪可以单独启用。
 
-**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/bf1-weapon-base-0.7.0-lab1-skill2-with-skill.zip) · [制作工具修订 2](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1-skill2) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.0-lab1-skill2/SHA256SUMS.txt)
+**[下载 BF1WeaponBase.dll](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.1-lab1/BF1WeaponBase.dll)** · [插件与制作技能合并包](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.1-lab1/bf1-weapon-base-0.7.1-lab1-with-skill.zip) · [发布说明](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.1-lab1) · [SHA-256](https://github.com/cainiao524/bf1-weapon-base/releases/download/0.7.1-lab1/SHA256SUMS.txt)
 
 适用于 Frosty Mod Manager 1.0.6.3，已核对 BF1Offline 数据版本 1386013。只玩游戏时下载 DLL 即可。武器包需另行取得。
 
-**制作工具修订 2**　新增 [I8 声音图排序与回读](skills/bf1-weapon-mod/references/third-person-audio.md#修复声音图的导出顺序)。玩家端仍是 `0.7.0-lab1`，已装同版 DLL 可直接更新武器包。旧的发行件仍可从 [原始发布页](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1) 取得。
+**0.7.1-lab1 修正空战模式闪退**　武器包重复引用原版动画片段时，旧前置没有相应增加片段等待格，进入空战地图（`mp_alps`、`mp_blitz`、`mp_london`）会闪退。已装 `0.7.0-lab1` 的玩家请更新 DLL，再重新应用模组。武器包不用重做。[原因与检查方法](skills/bf1-weapon-mod/references/animation.md#重复引用外部片段与空战模式)
 
 ## 玩家安装
 
@@ -17,7 +17,7 @@
 
 | Name | Author | Version |
 | --- | --- | --- |
-| bf1 weapon base | cainiao524 | 0.7.0-lab1 |
+| bf1 weapon base | cainiao524 | 0.7.1-lab1 |
 
 枪上的弹药屏幕等零件可用 [ammo.](plugin/BF1WeaponBase/REGISTRATION.md#按余弹保持姿势) 随余弹变化，使用该旧格式字段至少需要 0.3-lab3。模组全开后图标空白或音乐停止，见[多模组扩容](skills/bf1-weapon-mod/references/capacity.md)。
 
@@ -29,9 +29,9 @@
 
 ### 繁體中文安裝
 
-製作工具修訂 2 加入音效圖排序及引用檢查。已安裝 `0.7.0-lab1` 的玩家只需更新受影響的武器包，DLL 維持原版。
+`0.7.1-lab1` 修正進入空戰模式時閃退的問題。已安裝 `0.7.0-lab1` 的玩家請更新 DLL，再重新套用模組。武器包不用重做。
 
-關閉遊戲與 Frosty，備份舊版。將 `BF1WeaponBase.dll` 放入管理器的 `Plugins`，保留 `FsLocalizationPlugin.dll`，移出舊的 `BF1WeaponLink.dll`。重啟管理器，確認外掛為 `0.7.0-lab1`。匯入武器包後重新套用，每把武器只啟用一個版本。新版可混用已驗證的舊包與 U7 包。
+關閉遊戲與 Frosty，備份舊版。將 `BF1WeaponBase.dll` 放入管理器的 `Plugins`，保留 `FsLocalizationPlugin.dll`，移出舊的 `BF1WeaponLink.dll`。重啟管理器，確認外掛為 `0.7.1-lab1`。匯入武器包後重新套用，每把武器只啟用一個版本。新版可混用已驗證的舊包與 U7 包。
 
 `BF1WeaponLink.dll` 与新 DLL 会注册同一组处理器，不能同时启用。已有的 Weapon Link 0.4.0 格式武器包可继续使用。[冲突与回退](plugin/BF1WeaponBase/README.md#冲突与回退)
 
@@ -61,7 +61,7 @@ python -B .\skills\bf1-weapon-mod\scripts\audit_ant.py --help
 
 ## 安装 Codex 技能
 
-要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。修订 2 合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
+要使用最新制作经验，请下载[主分支源码](https://github.com/cainiao524/bf1-weapon-base/archive/refs/heads/main.zip)。合并包内的技能保留发布时的内容。解压后，在包含 `skills` 的目录打开 PowerShell，执行以下命令。已有同名目录时脚本会停下，请先比对本地改动。
 
 ```powershell
 $base = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
@@ -82,7 +82,7 @@ Copy-Item -LiteralPath '.\skills\bf1-weapon-mod' -Destination $target -Recurse
 
 直接复制[任务卡](skills/bf1-weapon-mod/references/task-card.md)，让执行者按[完整制作步骤](skills/bf1-weapon-mod/references/complete-build.md)为每个包、瞄具和特殊功能建表。`weapon_job.py` 的 `inspect` 可以直接读现有成品。`init`、`seal` 和 `check` 用于登记和核对结果。报告按成品、合并、部署、对局区分，保留未知项。包、目标、证据变动会使相关记录失效。
 
-`audit_reload.py` 适用于已知五槽换弹图。`audit_motion.py` 对照同一版式的旧包和新包，检查刚性顶点权重与动作轨道变化。`weapon_job.py plugin` 按文件哈希识别 0.7.0-lab1、0.3-lab3、0.2beta、0.2、0.1beta 和旧的本机测试构建。遇到只在部分换弹中无声或枪栓漏件，先读[声音与联动](skills/bf1-weapon-mod/references/reload-and-parts.md)。
+`audit_reload.py` 适用于已知五槽换弹图。`audit_motion.py` 对照同一版式的旧包和新包，检查刚性顶点权重与动作轨道变化。`weapon_job.py plugin` 按文件哈希识别 0.7.1-lab1、0.7.0-lab1、0.3-lab3、0.2beta、0.2、0.1beta 和旧的本机测试构建。遇到只在部分换弹中无声或枪栓漏件，先读[声音与联动](skills/bf1-weapon-mod/references/reload-and-parts.md)。
 
 ## 查现用版本或修复旧枪
 

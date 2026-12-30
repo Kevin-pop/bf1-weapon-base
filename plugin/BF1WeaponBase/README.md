@@ -1,4 +1,4 @@
-# bf1 weapon base · 0.7.0-lab1
+# bf1 weapon base · 0.7.1-lab1
 
 [返回项目首页](../../README.md) · [下载与安装](../../README.md#玩家安装) · [武器包登记格式](REGISTRATION.md) · [整包 Mod 共存](COEXISTENCE.md) · [更新记录](CHANGELOG.md)
 
@@ -16,10 +16,11 @@
 
 作者在本机把动作、控制器、条件及武器专属改动编译到包中。新增可用现有指令表达的行为时，只需更新受影响的武器包。新的底层指令、序列化方式或 Frosty 接口改动仍可能需要更新 DLL。见[制作与迁移](../../skills/bf1-weapon-mod/references/u7.md)。
 
-从 Weapon Link 升级时，先关闭游戏和 Frosty，把旧的 `BF1WeaponLink.dll` 移出 `Plugins`，再放入 `BF1WeaponBase.dll`。保留 `FsLocalizationPlugin.dll`。启动后在 **Installed Plugins** 核对 `bf1 weapon base`、`cainiao524` 和 `0.7.0-lab1`，重新应用现有武器包。DLL 应直接放入插件目录，**Add Mod(s)** 只用于导入武器包。
+从 Weapon Link 升级时，先关闭游戏和 Frosty，把旧的 `BF1WeaponLink.dll` 移出 `Plugins`，再放入 `BF1WeaponBase.dll`。保留 `FsLocalizationPlugin.dll`。启动后在 **Installed Plugins** 核对 `bf1 weapon base`、`cainiao524` 和 `0.7.1-lab1`，重新应用现有武器包。DLL 应直接放入插件目录，**Add Mod(s)** 只用于导入武器包。
 
 ## 冲突与回退
 
+- 从 0.7.1-lab1 退回旧版前，先停用重复引用原版片段的包（坑表 D27），否则进入空战模式可能闪退。
 - 使用 `ammo.` 的包需要 0.3-lab3，使用 `exempt=Knife` 的包需要 0.2beta 或更新。换回旧版 DLL 前先停用这些包，否则合并会报未知字段。
 - 新旧插件会争用同一组处理器，插件目录中只能保留一份。
 - 直接覆盖整份 `*_win32_antstate`、`Persistence/Inventory/Inventory`、`UI/MetaData/UIWeaponMetaData`、兵种清单或武器网络登记表的其他 Mod 可能造成冲突。逐个停用冲突包并重新应用。
@@ -28,9 +29,10 @@
 
 ## 验证范围
 
-Windows 文件版本为 `0.7.0.1`。发布 DLL 为 124,416 字节，SHA-256 为 `abb784660740409116c416d02a9ac05c2b0e6a070803ed36ddde93ee6faf76ef`。本次源码重编的 DLL 和命令行工具，剔除 PE 时间戳与模块标识后均与发行件一致。
+Windows 文件版本为 `0.7.1.1`。发布 DLL 为 125,440 字节，SHA-256 为 `1493cb5a03d717cb06863fe28e0fd36fd0a1a4d826aff9f81e453fff5fa1318b`。本次源码重编的 DLL 和命令行工具，剔除 PE 时间戳与模块标识后均与发行件一致。
 
-- BF1Offline 1386013 的 32 张地图及前端共 33 个目标。旧格式 4/5 组合回归 33 份。格式 6、格式 6 与 7 混用、纯 U7 三组共 99 份离线结果与基线一致。
+- 0.7.1-lab1 按实际引用次数准备片段等待格。用闪退时的组合合并 33 个动画库，28 个与旧前置的结果逐字节相同，其余五个（`frontend`、`mp_alps`、`mp_blitz`、`mp_london`、`mp_giant`）只增加等待格，动画记录和入口键不变。用游戏自身的查询代码离线回放，溢出和查不到的键均为 0。旧前置在同一组合下，`mp_alps` 有 22 格溢出、22 个键查不到，与两份闪退转储一致。2026-12-30 实机确认：13 个模组同时启用，含重复引用 28 个片段的 MW4 莫辛 0.2.15，空战模式可正常进入。未逐张实测三张空战地图。
+- 0.7.0-lab1 的核对范围如下。BF1Offline 1386013 的 32 张地图及前端共 33 个目标。旧格式 4/5 组合回归 33 份。格式 6、格式 6 与 7 混用、纯 U7 三组共 99 份离线结果与基线一致。
 - 用十个现用 U7 包重新合并，包含 MW4 莫辛 0.2.12 的部署自订修订。33 份结果逐一匹配修订后的记录。修订位于武器包内。
 - 武器样本仍有共用刺刀实例、第三人称声音路径和登记名差异需复核。离线验证不涵盖玩家实际看到的姿势、进图稳定性、命中反馈或语音与音乐试听。发行件不含武器包与游戏资源。
 
@@ -56,5 +58,5 @@ Windows 文件版本为 `0.7.0.1`。发布 DLL 为 124,416 字节，SHA-256 为 
 在仓库根目录执行以下命令，可将已编译的 DLL 与技能整理到一个新目录。脚本只生成本地文件，不上传。
 
 ```powershell
-python -B .\plugin\BF1WeaponBase\tools\package_release.py .\plugin\BF1WeaponBase\bin\BF1WeaponBase.dll .\dist\0.7.0-lab1
+python -B .\plugin\BF1WeaponBase\tools\package_release.py .\plugin\BF1WeaponBase\bin\BF1WeaponBase.dll .\dist\0.7.1-lab1
 ```

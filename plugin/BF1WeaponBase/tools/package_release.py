@@ -8,10 +8,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[3]
-VERSION = "0.7.0-lab1"
+VERSION = "0.7.1-lab1"
 DLL = "BF1WeaponBase.dll"
-# Tooling can be revised without changing the installed DLL or overwriting older releases.
-TAG = VERSION + "-skill2"
+TAG = VERSION  # Append -skill2 and so on when only the tools change
 ARCHIVE = f"bf1-weapon-base-{TAG}-with-skill.zip"
 SKILL = "skills/bf1-weapon-mod"
 PLUGIN = "plugin/BF1WeaponBase"

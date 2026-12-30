@@ -30,8 +30,10 @@ PUBLIC = "3e9562d0b1f1ae780e0f50634ef2894006c599ad6cb3eaa4136a8f48a4e2d263"
 RELEASE = "1f5ecc7bb025c74d332a04d79e255fec753772f4cf878b8203de0dbc85aec9b4"  # 0.2 before exempt
 BETA = "5f7e40930ee480f4d7e9db8248e19824980a6239b9239b5f4f86fbf45add20c7"
 KNIFE_LAB = "675070ad3a04fef9bce419fca3bcb202acfafa6a14c3354af8e6e7cec5d5f588"
+U71 = "1493cb5a03d717cb06863fe28e0fd36fd0a1a4d826aff9f81e453fff5fa1318b"  # slots for reused stock clips
 U7 = "abb784660740409116c416d02a9ac05c2b0e6a070803ed36ddde93ee6faf76ef"
 LAB3 = "8ab0e1791b809b566478ca8bbd1cfa1c481bf3d0902ad6e8ea9f68bdc3db0d8b"  # ammo.N poses
+SPARE_SLOTS = 6
 BRANCH = "2fe7ac36840b12f6febb18e17ccdb7895139b789cf06a4ec568459bfdf37180e"
 
 
@@ -43,7 +45,7 @@ def plugin_info(path):
         f.seek(0)
         sha = digest(f)
     return dict(file=path.name, sha256=sha,
-                build={U7: "0.7.0-lab1 public", LAB3: "0.3-lab3 public", BETA: "0.2beta public", KNIFE_LAB: "0.3-lab1 Knife",
+                build={U71: "0.7.1-lab1 public", U7: "0.7.0-lab1 public", LAB3: "0.3-lab3 public", BETA: "0.2beta public", KNIFE_LAB: "0.3-lab1 Knife",
                        PUBLIC: "0.1beta public", RELEASE: "0.2 public", BRANCH: "0.1beta local Mosin extension"}.get(sha, "unknown"))
 
 
@@ -56,15 +58,37 @@ def needs_linker(keys):
         k.startswith("ammo.") and k[5:].isdigit() and int(k[5:]) > 15 for k in keys)
 
 
+def slot_errors(result, which):
+    """Each extra reference to a stock clip needs a waiting slot while its library is not loaded.
+
+    Tightest stock maps (Alps, Blitz, London) leave six. Builds before 0.7.1-lab1 write past the table.
+    Only U7 units are counted. Read merged banks for formats 4 to 6.
+    """
+    total = {}
+    for row in result["packages"]:
+        for reg in {id(r): r for r in row.get("animation", {}).get("registrations", {}).values()}.values():
+            for key, bank in (reg.get("banks") or {}).items():
+                total.setdefault(key, {})[reg["owner"]] = bank.get("stock_clips", 0)
+    worst = max((sum(owners.values()) for owners in total.values()), default=0)
+    result["stock_clip_slots"] = worst
+    if worst > SPARE_SLOTS and (which is None or which["sha256"] != U71):
+        message = f"Clip slots: packages repeat {worst} stock clips, {SPARE_SLOTS} fit before 0.7.1-lab1. Air Assault can crash"
+        known = which is not None and which["build"] != "unknown"
+        result["errors" if known else "warnings"].append(message)
+
+
 def plugin_match(result, plugin):
     keys = sorted({k for row in result["packages"]
                    for reg in row.get("animation", {}).get("registrations", {}).values()
                    for k in reg["extensions"]})
     result["extensions"] = keys
+    which = None
     if plugin is not None:
         which = result["plugin"] = plugin_info(Path(plugin))
-        if needs_linker(keys) and which["sha256"] != U7 and which["build"] != "unknown":
-            result["errors"].append("Old plugin cannot parse extended format 6/7 or pose indices above 15. Use 0.7.0-lab1")
+    slot_errors(result, which)
+    if which is not None:
+        if needs_linker(keys) and which["sha256"] not in (U71, U7) and which["build"] != "unknown":
+            result["errors"].append("Old plugin cannot parse extended format 6/7 or pose indices above 15. Use 0.7.1-lab1")
         elif any(k.startswith("ammo.") for k in keys) and which["sha256"] in (PUBLIC, RELEASE, BRANCH, BETA, KNIFE_LAB):
             result["errors"].append("Old plugin cannot parse extended field ammo. Use 0.3-lab3")
         elif "exempt" in keys and which["sha256"] in (PUBLIC, RELEASE, BRANCH):
@@ -519,8 +543,6 @@ def evaluate(items, route="base", archive=None, manifest=None, plugin=None):
                                       remote_audio=True, open_bolt=False)
                 world, _ = audit_world.audit(path, opt)
                 require(world["sha256"] == summary["sha256"], "Input changed during inspection")
-                if not opt.world_textures and not any(n.endswith("/wcol") for n in world["textures"]):
-                    row["warnings"].append("No private wcol/wnrm pair requested. Verify the actual world material inputs")
                 row["world"] = world
                 row["errors"].extend(world["errors"]+compare_expected(world, want))
                 row["warnings"].extend(world["warnings"])
@@ -529,7 +551,13 @@ def evaluate(items, route="base", archive=None, manifest=None, plugin=None):
                 row["errors"].extend(errors)
                 row["warnings"].extend(warnings)
                 reload = want.get("reload", "auto")
-                if reload == "manual":
+                if (reload == "auto" and world.get("melee_blueprints") and world.get("firing_capacities")
+                        and all(v in (-1, 0xffffffff) for v in world["firing_capacities"])
+                        and world.get("sound_routes")
+                        and all(r["weapon"] in world["melee_blueprints"] for r in world["sound_routes"])
+                        and not any(r["name"].endswith("/reload_prefab") for r in records)):
+                    row["reload_scope"] = "melee-no-magazine"
+                elif reload == "manual":
                     row["warnings"].append("Custom reload path, provide an event-by-event trace")
                 else:
                     try:
@@ -538,7 +566,15 @@ def evaluate(items, route="base", archive=None, manifest=None, plugin=None):
                         row["warnings"].extend(check["warnings"])
                     except FAILURES as exc:
                         field = "errors" if reload == "magazine5" else "warnings"
-                        row[field].append(f"Five-slot reload graph unverified: {exc}. Trace the actual graph.")
+                        try:
+                            trace = audit_reload.trace_alternate(path, records)
+                        except FAILURES as reason:
+                            row[field].append(f"Five-slot reload graph unverified: {exc}. Additional trace: {reason}")
+                        else:
+                            row["reload_trace"] = trace
+                            row[field].append(f"Five-slot reload graph unverified: {exc}. "
+                                              f"Traced {len(trace['routes'])} entities and "
+                                              f"{len(trace['sequences'])} sequence events. Verify custom timers.")
             else:
                 row["warnings"].append("Replacement: manually verify donor scope, mesh, audio, ANT and shared writes")
             private.append((path.name, records, ids))

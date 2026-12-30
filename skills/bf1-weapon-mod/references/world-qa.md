@@ -20,7 +20,11 @@ python -B .\scripts\audit_fbmod.py --verify --manifest .\Patch\mods.json .\stand
 - `--expect-muzzle left` 对 256×64 BC3 的 alpha 剪影比较左右端厚度。结果为方向估算，必须看解出的图，折叠托、粗消音器、两端近似时尤其要看。方向不明会产生警告，指定期望方向时也会报错。
 - `--unlock-registry` 面向 BF1 Weapon Base 的 `format=1` 增量表。逐项核对私有武器和附件的 `DebugUnlockId`、无符号 `Identifier`、文件 GUID 与根实例 GUID。要求库存中名称、编号和实例各唯一，两张注册表各有一对正确的文件和实例引用。缺表、重复登记和错实例都报错。支持本例的 `SoldierWeaponUnlockAsset`、`BFUnlockAsset`、`UnlockAsset` 根对象和 52 字节默认库存行。不同前置或基线先确认处理器格式与数组位置。结果仅涵盖单包里的私有解锁项。另查原版引用、配装列表、跨包冲突及合并后对象。
 - `--material-slots` 适用于私有的刚体与蒙皮网格、内嵌并导出的材质和私有默认变体表。按网格 `Materials` 的内部指针逐槽对照 `MeshVariationDatabase.Entries[].Materials[].Material` 的文件 GUID 和实例 GUID。检查空指针、指错实例、材质顺序、默认变体覆盖及数组范围。跨包或原版网格可能不在本包内，跳过的条目不计入通过数。涉及原版材质、重定向、非默认变体覆盖、其他布局时，另从合并数据与 SDK 验收。
-- `--world-textures` 要求按此工程命名的独立 `wcol`、`wnrm` 及完整导入对。使用其他命名、共享图集或原生资源的包按实际约定复核。
+- `--world-textures` 要求按此工程命名的独立 `wcol`、`wnrm` 及完整导入对。其他命名和共享图集看 `world_inputs`，按材质槽回读颜色与法线的文件、实例及资源。外部原版材质要读同版本的原始网格，对照变体槽的顺序和完整引用。
+
+瞄具只有一档时，保留近距顶点和索引，单独做中、远距模型。同步更新 MeshSet 的档数、段数、目录、偏移重定位表、LOD 名称及哈希。中近距按需载入，远距保留常驻替身。合并后按 GUID 读取每档数据并用 Frosty 再解一次，核对可见面、深度面和几何边界。
+
+对准星、显示屏和镜片，先区分薄面、双面和封闭外壳。读取顶点声明、非退化三角形与法线，单面几何从正反两侧平均可能恰好为 50%。法线和绕序可以同时出错，仍需从实际持枪方向检查。所有顶点收在同一点的旧附件要核对替代模型，不可一律翻面或恢复。
 - `--remote-audio` 适用于两路都走同一私有 `audio/fire_spc` 的枪，逐个核对本地和远端的文件与实例 GUID。分用不同声音图的设计单独追踪。继续检查开始、连发、停火、距离衰减、空间输出和本机互斥，见[第三人称枪声](third-person-audio.md)。
 - `--open-bolt` 对所有内嵌射击配置要求 `FireLogic.ClosedBolt=0`。`--magazine 71` 另查每个 `Ammo.MagazineCapacity` 及 `u_sp4_*` 解锁项的 `WeaponData.MagCapacity`。仅用于统一容量。AK-50 的 K 弹和普通弹走不同配置，不能将 71 或单一弹容量套给它。
 - 返回码 0 表示所选静态检查通过，1 表示有错误或不满足指定约定，2 表示输入或包解析失败。遇到不支持的布局，使用当前 SDK 读回后再判断。脚本支持本项目 304 字节的三角形 section，CAS 0、2、9，单条需解压的资源限 64 MiB。贴图通常只读头部，完整 mip 数据另从 SDK 校验。

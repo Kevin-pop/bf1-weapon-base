@@ -12,10 +12,11 @@
 
 ## 核对前置版本
 
-新武器优先用 [U7](u7.md) 和 0.7.0-lab1 常规版。兼容路径已核对格式 4、5、6。下文的文本字段用于旧登记和作者源计划。读实际启动的管理器下的 `Plugins/BF1WeaponBase.dll`，再读隔离合并用的副本，两者可能不同。旧的本机测试构建也显示 `0.1beta`，要按哈希识别。
+新武器优先用 [U7](u7.md) 和 0.7.1-lab1 常规版。兼容路径已核对格式 4、5、6。下文的文本字段用于旧登记和作者源计划。读实际启动的管理器下的 `Plugins/BF1WeaponBase.dll`，再读隔离合并用的副本，两者可能不同。旧的本机测试构建也显示 `0.1beta`，要按哈希识别。
 
 | 构建 | 文件字节数 | SHA-256 |
 | --- | ---: | --- |
+| [0.7.1-lab1 常规版](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.1-lab1)，支持 U7，修正空战闪退 | 125,440 | `1493cb5a03d717cb06863fe28e0fd36fd0a1a4d826aff9f81e453fff5fa1318b` |
 | [0.7.0-lab1 常规版](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.7.0-lab1)，支持 U7 | 124,416 | `abb784660740409116c416d02a9ac05c2b0e6a070803ed36ddde93ee6faf76ef` |
 | 0.3-lab3，支持余弹姿势 | 89,600 | `8ab0e1791b809b566478ca8bbd1cfa1c481bf3d0902ad6e8ea9f68bdc3db0d8b` |
 | [公开版 0.2beta](https://github.com/cainiao524/bf1-weapon-base/releases/tag/0.2beta) | 76,800 | `5f7e40930ee480f4d7e9db8248e19824980a6239b9239b5f4f86fbf45add20c7` |

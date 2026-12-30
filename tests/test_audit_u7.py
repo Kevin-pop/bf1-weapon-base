@@ -87,7 +87,8 @@ class WireTest(unittest.TestCase):
 
     def test_compatibility(self):
         reg = wc.registration(directory((KEY, unit())))
-        for sha, build, fail in [(wc.LAB3, "0.3-lab3 public", True), (wc.U7, "0.7.0-lab1 public", False)]:
+        for sha, build, fail in [(wc.LAB3, "0.3-lab3 public", True), (wc.U7, "0.7.0-lab1 public", False),
+                                 (wc.U71, "0.7.1-lab1 public", False)]:
             result = dict(packages=[dict(animation=dict(registrations={"a": reg}))], errors=[], warnings=[])
             with patch.object(wc, "plugin_info", return_value={"sha256": sha, "build": build}):
                 wc.plugin_match(result, "test.dll")
@@ -96,6 +97,37 @@ class WireTest(unittest.TestCase):
             if fail:
                 msg = result["errors"][0]
                 self.assertEqual(audit_gate.grade("整组", audit_gate.classify(msg), "bad", msg), "bad")
+
+    def test_reused_stock_clips(self):
+        """A controller that points at a stock library clip needs one more waiting slot."""
+        def controller(values, count=None):
+            data = bytearray(64+4*len(values)+4)
+            data[:8] = b"GD.DATAb"
+            struct.pack_into(">II", data, 8, len(data), len(data)-4)
+            struct.pack_into(">I", data, 36, audit_u7.CONTROLLER)
+            struct.pack_into(">I", data, 48, len(values) if count is None else count)
+            struct.pack_into(">Q", data, 56, 48)
+            struct.pack_into(">"+"I"*len(values), data, 64, *values)
+            return memoryview(data)
+
+        def count(rec):
+            return audit_u7.stock_clips(rec, audit_u7.audit_ant.u(rec, 12))
+        self.assertEqual(count(controller([5, 5, 0, audit_u7.FIRST, LOCAL])), 2)
+        with self.assertRaises(ValueError):
+            count(controller([5], 9))
+        for sizes, sha, build, errors, warnings in [
+                ((6,), wc.U7, "0.7.0-lab1 public", 0, 0), ((4, 3), wc.U7, "0.7.0-lab1 public", 1, 0),
+                ((28,), wc.U71, "0.7.1-lab1 public", 0, 0), ((28,), None, None, 0, 1)]:
+            with self.subTest(sizes=sizes, build=build):
+                packs = [dict(animation=dict(registrations={"map": dict(
+                    extensions=["format=7"], owner=str(i), banks={"b": dict(stock_clips=n)})})) for i, n in enumerate(sizes)]
+                result = dict(packages=packs, errors=[], warnings=[])
+                with patch.object(wc, "plugin_info", return_value={"sha256": sha, "build": build}):
+                    wc.plugin_match(result, "test.dll" if sha else None)
+                hits = [[m for m in result[k] if m.startswith("Clip slots")] for k in ("errors", "warnings")]
+                self.assertEqual([len(h) for h in hits], [errors, warnings])
+                for msg in hits[0]:
+                    self.assertEqual(audit_gate.classify(msg), "D27")
 
     def test_old_pose_limit(self):
         self.assertIn("0.3-lab3 public", weapon_job.supported_builds(["ammo.15", "ammo.bones"]))
