@@ -3184,33 +3184,15 @@ def make_handler(job: JobState):
                             if not (game_dir and game_dir.exists()):
                                 job.fail("缺少有效的《战地 1》游戏目录，无法导出缺失的原版资产。")
                                 return
-                            cmd = [
-                                sys.executable, "-u", "-B", str(TOOLS_DIR / "export_base_assets.py"),
-                                "--mods", *[str(p) for p in fbmods],
-                                "--frosty", str(frosty_dir),
-                                "--game", str(game_dir),
-                                "--out", str(base_dir),
-                            ]
-                            if force:
-                                cmd.append("--force")
-                            job.log("正在调用 export_base_assets.py 导出缺失的原版资产...")
-                            proc = subprocess.Popen(
-                                cmd,
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT,
-                                text=True,
-                                encoding="utf-8",
-                                errors="replace",
+                            job.log("正在调用 export_base_assets.run_dump 导出缺失的原版资产...")
+                            export_base_assets.run_dump(
+                                missing,
+                                base_dir,
+                                frosty_dir,
+                                game_dir,
+                                force=force,
+                                log_cb=job.log,
                             )
-                            assert proc.stdout is not None
-                            for line in proc.stdout:
-                                s = line.strip()
-                                if s:
-                                    job.log(s)
-                            rc = proc.wait()
-                            if rc != 0:
-                                job.fail(f"export_base_assets.py 退出码 {rc}")
-                                return
                             save_prefs({"base_dir": str(base_dir)})
                             job.finish({
                                 "action": "export_base",
@@ -3228,8 +3210,16 @@ def make_handler(job: JobState):
 
                 if path == "/api/split":
                     inputs = _extract_inputs(body)
-                    base_dir = Path(body["base_dir"])
-                    out_dir = Path(body["out_dir"])
+                    raw_base_dir = str(body.get("base_dir", "")).strip()
+                    raw_out_dir = str(body.get("out_dir", "")).strip()
+                    if not raw_base_dir:
+                        self._send_json(400, {"error": "请先选择「原版资产对照缓存目录」"})
+                        return
+                    if not raw_out_dir:
+                        self._send_json(400, {"error": "请先选择「拆分后新 Mod 保存目录」"})
+                        return
+                    base_dir = Path(raw_base_dir)
+                    out_dir = Path(raw_out_dir)
                     frosty_dir = Path(body["frosty_dir"]) if body.get("frosty_dir") else None
                     game_dir = Path(body["game_dir"]) if body.get("game_dir") else None
                     modules = body.get("modules")
@@ -3268,7 +3258,9 @@ def make_handler(job: JobState):
                                                 skipped_projects.append(ip.name)
                                                 continue
                                             job.log(f"[{idx}/{len(inputs)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
-                                            tmp_fbmod = Path(td) / (ip.stem + ".fbmod")
+                                            proj_td = Path(td) / f"proj_{idx}"
+                                            proj_td.mkdir(parents=True, exist_ok=True)
+                                            tmp_fbmod = proj_td / (ip.stem + ".fbmod")
                                             fbmod_inputs.append(split_mod.export_fbproject_to_fbmod(ip, tmp_fbmod, frosty_dir, game_dir))
                                         else:
                                             fbmod_inputs.append(ip)

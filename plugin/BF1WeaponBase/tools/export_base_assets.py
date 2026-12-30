@@ -151,6 +151,67 @@ def write_manifest(scan: dict, path: Path, all_ant: bool = False) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def run_dump(
+    missing_scan: dict,
+    out_dir: Path,
+    frosty_dir: Path,
+    game_dir: Path,
+    *,
+    all_ant: bool = False,
+    force: bool = False,
+    log_cb=None,
+) -> None:
+    """Compile BaseAssetDump.cs via csc.exe and export missing base assets, streaming output."""
+    frosty_sdk = frosty_dir / "FrostySdk.dll"
+    if not frosty_sdk.exists():
+        raise FileNotFoundError(f"FrostySdk.dll not found under {frosty_dir}")
+    csc = _find_csc()
+    cs_src = Path(__file__).resolve().parent / "BaseAssetDump.cs"
+    if not cs_src.exists():
+        raise FileNotFoundError(f"BaseAssetDump.cs not found alongside export_base_assets.py: {cs_src}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    emit = log_cb if log_cb is not None else print
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        exe = td_p / "BaseAssetDump.exe"
+        manifest = td_p / "manifest.txt"
+        write_manifest(missing_scan, manifest, all_ant=all_ant)
+
+        emit("正在编译 BaseAssetDump.cs ...")
+        comp = subprocess.run(
+            [str(csc), "-nologo", "-optimize+", "-platform:x64", f"-r:{frosty_sdk}", f"-out:{exe}", str(cs_src)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if comp.returncode != 0:
+            detail = (comp.stdout + "\n" + comp.stderr).strip()
+            raise RuntimeError(f"编译 BaseAssetDump.cs 失败（退出码 {comp.returncode}）：\n{detail}")
+
+        cmd = [str(exe), str(frosty_dir), str(game_dir), str(manifest), str(out_dir)]
+        if force:
+            cmd.append("--force")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            s = line.strip()
+            if s:
+                emit(s)
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"BaseAssetDump.exe 退出码 {rc}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mods", nargs="+", type=Path, required=True, help="Input full-replacement .fbmod files to scan")
@@ -225,16 +286,6 @@ def main() -> int:
 
     if not args.frosty or not args.game:
         parser.error("--frosty and --game are required unless --dry-run is used or all assets already exist in --out")
-    frosty_sdk = args.frosty / "FrostySdk.dll"
-    if not frosty_sdk.exists():
-        raise FileNotFoundError(f"FrostySdk.dll not found under {args.frosty}")
-
-    csc = _find_csc()
-    cs_src = Path(__file__).resolve().parent / "BaseAssetDump.cs"
-    if not cs_src.exists():
-        raise FileNotFoundError(f"BaseAssetDump.cs not found alongside export_base_assets.py: {cs_src}")
-
-    args.out.mkdir(parents=True, exist_ok=True)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     total_existing = counts["ebx_existing"] + counts["ant_existing"] + counts["tex_existing"]
     if total_existing > 0 and not args.force:
@@ -243,20 +294,14 @@ def main() -> int:
             f"only exporting missing items (EBX={counts['ebx_missing']}, ANT={counts['ant_missing']}, TEX={counts['tex_missing']})."
         )
 
-    with tempfile.TemporaryDirectory() as td:
-        td_p = Path(td)
-        exe = td_p / "BaseAssetDump.exe"
-        manifest = td_p / "manifest.txt"
-        write_manifest(missing_scan, manifest, all_ant=args.all_ant)
-
-        subprocess.run(
-            [str(csc), "-nologo", "-optimize+", "-platform:x64", f"-r:{frosty_sdk}", f"-out:{exe}", str(cs_src)],
-            check=True,
-        )
-        cmd = [str(exe), str(args.frosty), str(args.game), str(manifest), str(args.out)]
-        if args.force:
-            cmd.append("--force")
-        subprocess.run(cmd, check=True)
+    run_dump(
+        missing_scan,
+        args.out,
+        args.frosty,
+        args.game,
+        all_ant=args.all_ant,
+        force=args.force,
+    )
 
     print(f"\nBase reference directory ready: {args.out}")
     print("Tip: keep this directory and pass the same --out path next time to avoid re-exporting gigabytes of base assets.")

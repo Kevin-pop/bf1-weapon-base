@@ -2166,6 +2166,49 @@ class FuseModsTests(unittest.TestCase):
             self.assertTrue(any(r["name"] == "gameplay/kits/assaultspec" and r["handler"] == split_mod.H_TABLE for r in c_recs))
             self.assertFalse(any(r["name"] == "gameplay/kits/assaultspec" for r in w_recs))
 
+    def test_fuse_mods_handles_empty_first_mod(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            mod_empty = td / "EmptyFirst.fbmod"
+            mod_wep = td / "SecondWeapon.fbmod"
+            _write_fbmod(mod_empty, [
+                {"kind": "ebx", "name": "gameplay/rules/only_feature", "payload": _make_cas_raw(b"FEAT"), "size": 4, "flags": 0},
+            ], title="EmptyFirst")
+            _write_fbmod(mod_wep, [
+                {"kind": "ebx", "name": "gameplay/weapons/custom_carbine", "payload": _make_cas_raw(b"CARB"), "size": 4, "flags": 0x08},
+            ], title="SecondWeapon")
+
+            rep = split_mod.fuse_mods(
+                [mod_empty, mod_wep],
+                base_dir,
+                td / "out",
+                modules=["weapons"],
+                fuse_name="FusedTest",
+                no_features=True,
+            )
+            self.assertTrue(any(m["bucket"] == "weapons" for m in rep["modules_output"]))
+            self.assertTrue((td / "out" / "FusedTest_1_Weapons.fbmod").exists())
+
+    def test_prebuilt_loc_in_pure_map_mod_stays_in_maps(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            loc_patch = split_mod.build_loc_reg([(0x5678, "MapLabel")])
+            mod_p = td / "PureMapLoc.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "levels/mp/mp_amiens/prop_custom", "payload": _make_cas_raw(b"PROP"), "size": 4, "flags": 0x08},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": loc_patch, "size": len(loc_patch), "handler": split_mod.H_TEXT},
+            ], title="PureMapLoc")
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,2", no_features=True)
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertEqual(set(outs.keys()), {"maps"})
+            m_names = {r["name"] for r in split_mod.FbmodReader(Path(outs["maps"]["output"])).records}
+            self.assertIn("localization/fs_zh_loc", m_names)
+
 
 if __name__ == "__main__":
     unittest.main()

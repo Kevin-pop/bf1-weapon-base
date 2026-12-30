@@ -103,7 +103,7 @@ if defined USE_PY (
     "%PYTHON_EXE%" -B "%SCRIPT%" %*
 )
 if errorlevel 1 (
-    set "RC=%errorlevel%"
+    set "RC=!errorlevel!"
     echo.
     echo [ERROR] Process exited with code !RC!.
     pause

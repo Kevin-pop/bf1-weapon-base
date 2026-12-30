@@ -3545,7 +3545,8 @@ def fuse_mods(
         # Stage 3A: Fuse all non-conflicting sources by category bucket
         if fused_sources:
             fused_names_short = "、".join(s["title"] for s in fused_sources)
-            profile = fused_sources[0]["readers_by_bucket"][next(iter(fused_sources[0]["readers_by_bucket"]))].profile if any(s["readers_by_bucket"] for s in fused_sources) else "bf1"
+            first_rdr = next((r for s in fused_sources for r in s["readers_by_bucket"].values()), None)
+            profile = first_rdr.profile if first_rdr is not None else "bf1"
             head = max((r.head for s in fused_sources for r in s["readers_by_bucket"].values()), default=0)
 
             for bkt in bucket_order:
@@ -4488,6 +4489,10 @@ def _split_mod_multi(
         elif r["kind"] == "res" and r.get("res_type") == H_ANT:
             if _keep_bucket(ant_bucket):
                 bucket_specs[ant_bucket].append(slice_spec(r))
+        elif is_loc_ebx(nc):
+            tb = _pick_populated_bucket([weapons_bucket, characters_bucket, vehicles_bucket, maps_assets_bucket, maps_cfg_bucket, ui_bucket])
+            if _keep_bucket(tb):
+                bucket_specs[tb].append(slice_spec(r))
         else:
             if nc.startswith("gameplay/kits/") and nc.endswith("spec"):
                 tb = characters_bucket if characters_bucket != "features" else "features"
