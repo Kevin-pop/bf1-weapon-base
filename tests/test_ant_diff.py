@@ -136,7 +136,7 @@ class AntDiffTests(unittest.TestCase):
         g_a = bytes([2]) * 16
         g_b = bytes([3]) * 16
 
-        # Vanilla: 2 records (0x80002 chooser with [0x80003, 0x80003], 0x80003 target)
+        # Base: 2 records (0x80002 chooser with [0x80003, 0x80003], 0x80003 target)
         v_bank = _make_bank(rf, [
             _make_chooser_rec(F + 0, [F + 1, F + 1]),
             _make_chooser_rec(F + 1, []),
@@ -201,7 +201,7 @@ class Program {
 
             m = out.read_bytes()
             m_exp, _, _, m_spans = split_mod._parse_ant_bank(m)
-            # Vanilla 2 + ModA 1 + ModB 2 = 5 records
+            # Base 2 + ModA 1 + ModB 2 = 5 records
             self.assertEqual(len(m_spans), 5)
             # Exports: g_stock, g_a -> F+2, g_b -> F+4
             self.assertEqual(m_exp[g_a], F + 2)

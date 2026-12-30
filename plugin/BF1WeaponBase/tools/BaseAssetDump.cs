@@ -6,7 +6,7 @@ using FrostySdk;
 using FrostySdk.IO;
 using FrostySdk.Managers;
 
-class VanillaDump {
+class BaseAssetDump {
     static string FrostyDir;
 
     static Assembly Resolve(object sender, ResolveEventArgs e) {
@@ -25,7 +25,7 @@ class VanillaDump {
 
     static int Main(string[] args) {
         if (args.Length < 4) {
-            Console.Error.WriteLine("Usage: VanillaDump <FrostyEditorDir> <GameDir> <ManifestPath> <OutDir> [--force]");
+            Console.Error.WriteLine("Usage: BaseAssetDump <FrostyEditorDir> <GameDir> <ManifestPath> <OutDir> [--force]");
             return 2;
         }
         FrostyDir = Path.GetFullPath(args[0]);
@@ -100,6 +100,7 @@ class VanillaDump {
         am.Initialize(false);
 
         int nEbx = 0, nLoc = 0, nAnt = 0, nTex = 0;
+        var locGuids = new HashSet<Guid>();
 
         // 1. EBX + localization chunks
         foreach (var name in ebxList) {
@@ -119,6 +120,8 @@ class VanillaDump {
                 dynamic root = am.GetEbx(e).RootObject;
                 Guid strGuid = root.BinaryChunk;
                 Guid histGuid = root.HistogramChunk;
+                locGuids.Add(strGuid);
+                locGuids.Add(histGuid);
                 string strDest = Path.Combine(locDir, strGuid.ToString().ToLowerInvariant() + ".chunk");
                 string histDest = Path.Combine(locDir, histGuid.ToString().ToLowerInvariant() + ".chunk");
                 if (force || !File.Exists(strDest)) {
@@ -171,6 +174,7 @@ class VanillaDump {
         if (texList.Count > 0) {
             var needOwner = new Dictionary<Guid, byte[]>();
             foreach (var g in texList) {
+                if (locGuids.Contains(g)) continue;
                 string gStr = g.ToString().ToLowerInvariant();
                 string chunkDest = Path.Combine(texDir, gStr + ".chunk");
                 string metaDest = Path.Combine(texDir, gStr + ".json");

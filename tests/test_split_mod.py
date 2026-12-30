@@ -13,6 +13,7 @@ TOOLS = PLUGIN / "tools"
 SRC = PLUGIN / "src"
 
 sys.path.insert(0, str(TOOLS))
+import export_base_assets
 import split_mod
 
 
@@ -144,7 +145,7 @@ def _make_ui_ebx(rows: list[tuple[str, bytes]], sub_types: tuple[int, int, int] 
         arrays.append((0, 0, sub_types[2]))
         struct.pack_into("<I", row, 116, a2)
         objs += row
-    # Keep cls=2 as last class to match vanilla UIWeaponMetaData layout (instCount=3).
+    # Keep cls=2 as last class to match base game UIWeaponMetaData layout (instCount=3).
     return _build_ebx(
         imports=[],
         fields=[],
@@ -277,7 +278,7 @@ class SplitModTests(unittest.TestCase):
         import uuid
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
-            vdir = td / "vanilla"
+            vdir = td / "base_assets"
             (vdir / "ebx").mkdir(parents=True)
             (vdir / "loc").mkdir(parents=True)
 
@@ -292,7 +293,7 @@ class SplitModTests(unittest.TestCase):
             g_mat = bytes([0x40]) * 32
 
             v_kit = _make_kit([g_stock_a, g_stock_b], [0], [])
-            # Mod1 adds g_mod1_w1 to arr0 AND reuses vanilla g_stock_b in previously-empty arr1!
+            # Mod1 adds g_mod1_w1 to arr0 AND reuses base g_stock_b in previously-empty arr1!
             m1_kit = _make_kit([g_stock_a, g_stock_b, g_mod1_w1], [0, 2], [1])
             # Mod2 adds g_mod2_w1 to arr0 AND also adds g_stock_b to arr1 (overlap across mods!).
             m2_kit = _make_kit([g_stock_a, g_stock_b, g_mod2_w1], [0, 2], [1])
@@ -361,7 +362,7 @@ class SplitModTests(unittest.TestCase):
             self.assertEqual({x["name"] for x in f1.records}, {"gameplay/vehicles/tank_tweak", "systems/shaderprogramdb"})
             self.assertFalse(any(x["kind"] == "chunk" for x in w1.records))
             self.assertIn("ID_MOD1", next(w1.read_stored(x) for x in w1.records if x["name"] == "ui/metadata/uiweaponmetadata").decode())
-            # Verify remapped sub-array types match vanilla (6, 8, 4), not mod1's (5, 7, 7)
+            # Verify remapped sub-array types match base game (6, 8, 4), not mod1's (5, 7, 7)
             ui1_reg = next(w1.read_stored(x) for x in w1.records if x["name"] == "ui/metadata/uiweaponmetadata").decode()
             self.assertIn(";0/6/4/", ui1_reg)
             self.assertIn(";112/8/8/", ui1_reg)
@@ -444,11 +445,11 @@ class Program {
     def test_retag_frosty_loc_bfteamdata_merge_layout_and_overlap_audit(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
-            vdir = td / "vanilla"
+            vdir = td / "base_assets"
             (vdir / "ebx").mkdir(parents=True)
             (vdir / "loc").mkdir(parents=True)
 
-            # Build vanilla BFTeamData with two arrays: arr[0] (kits), arr[1] (vehicles)
+            # Build base BFTeamData with two arrays: arr[0] (kits), arr[1] (vehicles)
             g_s0 = bytes([0x01]) * 32
             g_kit = bytes([0x11]) * 32
             g_veh = bytes([0x22]) * 32
@@ -698,14 +699,14 @@ class Program {
     def test_tex_patch_split_merge_and_conflict_detection(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
-            vdir = td / "vanilla"
+            vdir = td / "base_assets"
             (vdir / "tex").mkdir(parents=True)
             chunk_guid = "e19eafe8-9625-accd-40e9-bc5026c243ff"
             size = 64 * 1024
-            vanilla = bytes([0xAA]) * size
-            mod_a = bytearray(vanilla)
-            mod_b = bytearray(vanilla)
-            mod_c = bytearray(vanilla)
+            base = bytes([0xAA]) * size
+            mod_a = bytearray(base)
+            mod_b = bytearray(base)
+            mod_c = bytearray(base)
             # Disjoint edits on 16B blocks
             mod_a[16:48] = bytes([0x11]) * 32
             mod_b[1024:1056] = bytes([0x22]) * 32
@@ -715,7 +716,7 @@ class Program {
             mod_b_same = bytearray(mod_b)
             mod_b_same[16:32] = bytes([0x11]) * 16
 
-            (vdir / "tex" / f"{chunk_guid}.chunk").write_bytes(vanilla)
+            (vdir / "tex" / f"{chunk_guid}.chunk").write_bytes(base)
             import json
             (vdir / "tex" / f"{chunk_guid}.json").write_text(json.dumps({
                 "res_name": "ui/static/lineartstatictextureswin32",
@@ -743,12 +744,12 @@ class Program {
             reader_b = split_mod.FbmodReader(Path(rb["weapons_output"]))
             patch_a = reader_a.read_stored(next(x for x in reader_a.records if x["handler"] == split_mod.H_TEX))
             patch_b = reader_b.read_stored(next(x for x in reader_b.records if x["handler"] == split_mod.H_TEX))
-            patch_b_same, _ = split_mod.diff_tex_chunk(vanilla, bytes(mod_b_same), chunk_guid, "ModB")
-            patch_c, _ = split_mod.diff_tex_chunk(vanilla, bytes(mod_c), chunk_guid, "ModC")
+            patch_b_same, _ = split_mod.diff_tex_chunk(base, bytes(mod_b_same), chunk_guid, "ModB")
+            patch_c, _ = split_mod.diff_tex_chunk(base, bytes(mod_c), chunk_guid, "ModC")
 
             csc = _find_csc()
             if csc:
-                (td / "v.bin").write_bytes(vanilla)
+                (td / "v.bin").write_bytes(base)
                 (td / "pa.bin").write_bytes(patch_a)
                 (td / "pb.bin").write_bytes(patch_b)
                 (td / "pbs.bin").write_bytes(patch_b_same)
@@ -787,8 +788,8 @@ class Program {
                 self.assertEqual(merged[0:16], bytes([0xAA]) * 16)
                 self.assertEqual(merged[48:1024], bytes([0xAA]) * (1024 - 48))
 
-    def test_dump_vanilla_scan_mods_and_dry_run(self):
-        import dump_vanilla
+    def test_export_base_assets_scan_mods_and_dry_run(self):
+        import export_base_assets
         import json
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -809,7 +810,7 @@ class Program {
                 {"kind": "chunk", "name": shared_diff, "payload": b"TEX_B", "size": 5, "extra_bytes": b"\0" * 24},
                 {"kind": "chunk", "name": shared_same, "payload": b"SAME!", "size": 5, "extra_bytes": b"\0" * 24},
             ], title="ModB")
-            scan = dump_vanilla.scan_mods([p_a, p_b])
+            scan = export_base_assets.scan_mods([p_a, p_b])
             self.assertEqual(scan["ebx"], [
                 "gameplay/kits/ahuassault",
                 "gameplay/teams/bfteamdata_ahu",
@@ -820,7 +821,7 @@ class Program {
             self.assertEqual(scan["tex"], [shared_diff])  # identical chunk excluded
 
             res = subprocess.run(
-                [sys.executable, "-B", str(TOOLS / "dump_vanilla.py"),
+                [sys.executable, "-B", str(TOOLS / "export_base_assets.py"),
                  "--mods", str(p_a), str(p_b), "--out", str(td / "out"), "--dry-run"],
                 check=True, capture_output=True, text=True,
             )
@@ -829,13 +830,13 @@ class Program {
             self.assertEqual(data["ant_count"], 1)
             self.assertEqual(data["tex_chunks"], [shared_diff])
 
-    def test_dump_vanilla_reuses_existing_directory(self):
-        import dump_vanilla
+    def test_export_base_assets_reuses_existing_directory(self):
+        import export_base_assets
         import json
         import uuid
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
-            out_dir = td / "vanilla"
+            out_dir = td / "base_assets"
             (out_dir / "ebx").mkdir(parents=True)
             (out_dir / "loc").mkdir(parents=True)
             (out_dir / "ant" / "mp_amiens").mkdir(parents=True)
@@ -863,9 +864,9 @@ class Program {
                 {"kind": "chunk", "name": tex_g, "payload": b"TEX_B", "size": 5, "extra_bytes": b"\0" * 24},
             ], title="ModB")
 
-            scan = dump_vanilla.scan_mods([p_a, p_b])
+            scan = export_base_assets.scan_mods([p_a, p_b])
             # Without loc chunks, fs_us_loc must be treated as missing
-            miss, counts = dump_vanilla.filter_missing(scan, out_dir)
+            miss, counts = export_base_assets.filter_missing(scan, out_dir)
             self.assertEqual(miss["ebx"], ["localization/fs_us_loc"])
             self.assertEqual(miss["ant"], [])
             self.assertEqual(miss["tex"], [])
@@ -875,7 +876,7 @@ class Program {
             (out_dir / "loc" / f"{bin_g}.chunk").write_bytes(b"STR")
             (out_dir / "loc" / f"{hist_g}.chunk").write_bytes(b"HIST")
             res = subprocess.run(
-                [sys.executable, "-B", str(TOOLS / "dump_vanilla.py"),
+                [sys.executable, "-B", str(TOOLS / "export_base_assets.py"),
                  "--mods", str(p_a), str(p_b), "--out", str(out_dir)],
                 check=True, capture_output=True, text=True,
             )
@@ -884,6 +885,1286 @@ class Program {
             summary = json.loads(res.stdout.split("\n\n")[0])
             self.assertEqual(summary["missing"], {"ebx": 0, "ant": 0, "tex": 0})
             self.assertEqual(summary["existing"], {"ebx": 2, "ant": 1, "tex": 1})
+
+
+def _build_ebx_with_guid(
+    file_guid: bytes,
+    imports: list[bytes],
+    fields: list[tuple[int, int, int, int]],
+    classes: list[tuple[int, int, int]],
+    insts: list[tuple[int, int]],
+    arrays: list[tuple[int, int, int]],
+    strings: bytes,
+    objs: bytes,
+    body: bytes,
+    exported: int = 1,
+) -> bytes:
+    raw = bytearray(_build_ebx(imports, fields, classes, insts, arrays, strings, objs, body, exported))
+    assert len(file_guid) == 16
+    raw[40:56] = file_guid
+    return bytes(raw)
+
+
+def _make_simple_level_desc(pool_val: int) -> bytes:
+    name_tbl = b"MemoryLevelDescriptionComponent\0TextureStreamingPoolSize\0"
+    h_cls = _djb2("MemoryLevelDescriptionComponent")
+    h_fld = _djb2("TextureStreamingPoolSize")
+    hdr = bytearray(64)
+    # 1 field (offset 0), 1 class (sz=48, align=4), 1 exported inst
+    des = bytearray(name_tbl)
+    des += struct.pack("<IHHII", h_fld, 0, 0, 0, 0)
+    des += struct.pack("<IIBBHH2s", h_cls, 0, 1, 4, 0, 48, b"\0\0")
+    # Fix class header: key(4), first(4), cnt(1), align(1), typ(2), sz(2), pad(2)
+    class_off = len(name_tbl) + 16
+    struct.pack_into("<IIBBHH2s", des, class_off, h_cls, 0, 1, 4, 0, 48, b"\0\0")
+    des += struct.pack("<HH", 0, 1)
+    _pad16(des)
+    pre = hdr + des
+    _pad16(pre)
+    strs = bytearray(b"\0")
+    _pad16(strs)
+    objs = bytearray(64)
+    # Exported inst: align=4 -> +16 header, fbase=16-8=8, fld_off=0 -> ints at offset 8
+    struct.pack_into("<9i", objs, 8, *([pool_val] * 9))
+    _pad16(objs)
+    body = bytearray()
+    _pad16(body)
+    struct.pack_into("<4I", pre, 0, 0x0FB2D1CE, len(pre), len(strs) + len(objs) + len(body), 0)
+    struct.pack_into("<6H", pre, 16, 1, 1, 0, 1, 1, len(name_tbl))
+    struct.pack_into("<3I", pre, 28, len(strs), 0, len(objs))
+    return bytes(pre + strs + objs + body)
+
+
+class MultiModuleSplitTests(unittest.TestCase):
+    def _build_synthetic_multi_mod(self, td: Path):
+        import uuid
+        base_dir = td / "base"
+        (base_dir / "ebx").mkdir(parents=True)
+        (base_dir / "loc").mkdir(parents=True)
+
+        fg_stock = uuid.UUID("00000001-0000-0000-0000-000000000001").bytes_le
+        fg_wep_new = uuid.UUID("10000001-0000-0000-0000-000000000001").bytes_le
+        fg_wep_mesh = uuid.UUID("10000002-0000-0000-0000-000000000001").bytes_le
+        fg_char_new = uuid.UUID("20000001-0000-0000-0000-000000000001").bytes_le
+        fg_voice_new = uuid.UUID("30000001-0000-0000-0000-000000000001").bytes_le
+        fg_veh_new = uuid.UUID("40000001-0000-0000-0000-000000000001").bytes_le
+        fg_shared = uuid.UUID("50000001-0000-0000-0000-000000000001").bytes_le
+        fg_mat = uuid.UUID("60000001-0000-0000-0000-000000000001").bytes_le
+
+        imp_stock = fg_stock + b"\x01" * 16
+        imp_wep = fg_wep_new + b"\x11" * 16
+        imp_wep_mesh = fg_wep_mesh + b"\x12" * 16
+        imp_char = fg_char_new + b"\x21" * 16
+        imp_voice_new = fg_voice_new + b"\x31" * 16
+        imp_veh = fg_veh_new + b"\x41" * 16
+        imp_shared = fg_shared + b"\x51" * 16
+        imp_mat = fg_mat + b"\x61" * 16
+
+        shared_chunk_uuid = uuid.UUID("aaaa0001-0000-0000-0000-000000000001")
+        voice_chunk_uuid = uuid.UUID("bbbb0001-0000-0000-0000-000000000001")
+
+        # EBX payloads
+        shared_ebx = _build_ebx_with_guid(fg_shared, [], [], [("S", 0, 0)], [(0, 1)], [], b"\0", shared_chunk_uuid.bytes_le + b"\0" * 16, b"")
+        voice_new_ebx = _build_ebx_with_guid(fg_voice_new, [], [], [("V", 0, 0)], [(0, 1)], [], b"\0", voice_chunk_uuid.bytes_le + b"\0" * 16, b"")
+        wep_new_ebx = _build_ebx_with_guid(fg_wep_new, [imp_shared], [], [("W", 0, 0)], [(0, 1)], [], b"\0ID_NEW_WEP\0", b"\0" * 16, b"")
+        wep_mesh_ebx = _build_ebx_with_guid(fg_wep_mesh, [], [], [("M", 0, 0)], [(0, 1)], [], b"\0", b"\0" * 16, b"")
+        veh_new_ebx = _build_ebx_with_guid(fg_veh_new, [imp_shared], [], [("Veh", 0, 0)], [(0, 1)], [], b"\0ID_NEW_VEH\0", b"\0" * 16, b"")
+        char_new_ebx = _build_ebx_with_guid(fg_char_new, [imp_voice_new], [], [("C", 0, 0)], [(0, 1)], [], b"\0ID_NEW_CHAR\0", b"\0" * 16, b"")
+
+        # Base tables
+        v_kit = _make_kit([imp_stock], [0], [])
+        m_kit = _make_kit([imp_stock, imp_wep, imp_char], [0, 1, 2], [])
+        v_mvdb = _make_mvdb([imp_mat], [(0, 0x100, [(0, -1)])])
+        m_mvdb = _make_mvdb([imp_mat, imp_wep_mesh, imp_char], [(0, 0x100, [(0, -1)]), (1, 0x200, [(0, -1)]), (2, 0x300, [(0, -1)])])
+
+        bin_guid = uuid.UUID("11111111-2222-3333-4444-555555555555").bytes_le
+        hist_guid = uuid.UUID("66666666-7777-8888-9999-aaaaaaaaaaaa").bytes_le
+        v_loc_ebx = _make_loc_ebx(bin_guid, hist_guid)
+        sid_wep = split_mod._fb_hash_string("ID_NEW_WEP")
+        sid_char = split_mod._fb_hash_string("ID_NEW_CHAR")
+        sid_misc = split_mod._fb_hash_string("ID_MISC_ONLY")
+        v_str, v_hist = _make_loc_chunks({0x10: "Stock"})
+        m_str, m_hist = _make_loc_chunks({0x10: "Stock", sid_wep: "NewWep", sid_char: "NewChar", sid_misc: "Misc"})
+
+        v_lvl = _make_simple_level_desc(1000)
+        m_lvl = _make_simple_level_desc(2500)
+
+        (base_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(v_kit)
+        (base_dir / "ebx" / "gameplay__weapons__bundling__weaponsbundlecommon__meshvariationdb_win32.ebx").write_bytes(v_mvdb)
+        (base_dir / "ebx" / "localization__fs_us_loc.ebx").write_bytes(v_loc_ebx)
+        (base_dir / "loc" / "11111111-2222-3333-4444-555555555555.chunk").write_bytes(v_str)
+        (base_dir / "loc" / "66666666-7777-8888-9999-aaaaaaaaaaaa.chunk").write_bytes(v_hist)
+        (base_dir / "ebx" / "levels__mp__mp_amiens__description.ebx").write_bytes(v_lvl)
+
+        mod_path = td / "mega_pack.fbmod"
+        _write_fbmod(mod_path, [
+            {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(m_kit), "size": len(m_kit)},
+            {"kind": "ebx", "name": "gameplay/weapons/bundling/weaponsbundlecommon/meshvariationdb_win32", "payload": _make_cas_raw(m_mvdb), "size": len(m_mvdb)},
+            {"kind": "ebx", "name": "localization/fs_us_loc", "payload": _make_cas_raw(v_loc_ebx), "size": len(v_loc_ebx)},
+            {"kind": "chunk", "name": "11111111-2222-3333-4444-555555555555", "payload": _make_cas_raw(m_str), "size": len(m_str), "extra_bytes": bytes(24)},
+            {"kind": "chunk", "name": "66666666-7777-8888-9999-aaaaaaaaaaaa", "payload": _make_cas_raw(m_hist), "size": len(m_hist), "extra_bytes": bytes(24)},
+            {"kind": "ebx", "name": "levels/mp/mp_amiens/description", "payload": _make_cas_raw(m_lvl), "size": len(m_lvl)},
+            # 1. Weapons (new + modified)
+            {"kind": "ebx", "name": "gameplay/weapons/custom/new_rifle", "payload": _make_cas_raw(wep_new_ebx), "size": len(wep_new_ebx), "flags": 0x08},
+            {"kind": "ebx", "name": "gameplay/weapons/custom/new_rifle_mesh", "payload": _make_cas_raw(wep_mesh_ebx), "size": len(wep_mesh_ebx), "flags": 0x08},
+            {"kind": "ebx", "name": "gameplay/weapons/existing/stock_rifle", "payload": _make_cas_raw(b"TWEAK-STOCK-RIFLE"), "size": 17, "flags": 0},
+            # 2. Maps assets
+            {"kind": "ebx", "name": "levels/mp/mp_amiens/terrain_prop", "payload": _make_cas_raw(b"MAP-PROP"), "size": 8, "flags": 0},
+            # 3. Characters (new + modified)
+            {"kind": "ebx", "name": "characters/heroes/new_hero", "payload": _make_cas_raw(char_new_ebx), "size": len(char_new_ebx), "flags": 0x08},
+            {"kind": "ebx", "name": "characters/soldiers/existing_soldier", "payload": _make_cas_raw(b"MOD-SOLDIER"), "size": 11, "flags": 0},
+            # 4. Voices (new hard-coupled + modified existing voice)
+            {"kind": "ebx", "name": "sound/vo/heroes/new_hero_vo", "payload": _make_cas_raw(voice_new_ebx), "size": len(voice_new_ebx), "flags": 0x08},
+            {"kind": "ebx", "name": "sound/vo/stock/german_call", "payload": _make_cas_raw(b"STOCK-VO-REPL"), "size": 13, "flags": 0},
+            {"kind": "chunk", "name": str(voice_chunk_uuid), "payload": _make_cas_raw(b"VOICE-AUDIO-BYTES"), "size": 17, "extra_bytes": bytes(24)},
+            # 5. Vehicles (new)
+            {"kind": "ebx", "name": "vehicles/tanks/new_tank", "payload": _make_cas_raw(veh_new_ebx), "size": len(veh_new_ebx), "flags": 0x08},
+            # 6. Audio BGM & UI Icons
+            {"kind": "ebx", "name": "sound/music/menu_theme", "payload": _make_cas_raw(b"BGM"), "size": 3, "flags": 0},
+            {"kind": "ebx", "name": "ui/icons/custom_icon", "payload": _make_cas_raw(b"ICON"), "size": 4, "flags": 0x08},
+            # 7. Shared read-only asset & Misc feature
+            {"kind": "ebx", "name": "shared/common_mat", "payload": _make_cas_raw(shared_ebx), "size": len(shared_ebx), "flags": 0x08},
+            {"kind": "chunk", "name": str(shared_chunk_uuid), "payload": _make_cas_raw(b"SHARED-TEX-CHUNK"), "size": 16, "extra_bytes": bytes(24)},
+            {"kind": "ebx", "name": "gameplay/rules/global_balance", "payload": _make_cas_raw(b"GLOBAL-RULE"), "size": 11, "flags": 0},
+        ], title="MegaPack")
+        return mod_path, base_dir, str(shared_chunk_uuid), str(voice_chunk_uuid)
+
+    def test_inspect_mod_reports_all_categories(self):
+        with tempfile.TemporaryDirectory() as td:
+            mod_path, _, _, _ = self._build_synthetic_multi_mod(Path(td))
+            info = split_mod.inspect_mod(mod_path)
+            by_key = {m["key"]: m for m in info["modules"]}
+            self.assertEqual(by_key["weapons"]["new_count"], 2)
+            self.assertEqual(by_key["weapons"]["modified_count"], 1)
+            self.assertEqual(by_key["characters"]["new_count"], 1)
+            self.assertEqual(by_key["characters"]["modified_count"], 1)
+            self.assertEqual(by_key["voices"]["new_count"], 1)
+            self.assertEqual(by_key["voices"]["modified_count"], 1)
+            self.assertEqual(by_key["vehicles"]["new_count"], 1)
+            self.assertEqual(by_key["audio_ui"]["count"], 2)
+            self.assertTrue(any(
+                hc["from_module"] == "characters" and hc["to_module"] == "voices"
+                for hc in info["hard_coupled_dependencies"]
+            ))
+
+    def test_selective_modules_title_suffix_and_reminder(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            res = split_mod.split_mod(mod_path, base_dir, td / "out", modules="1,4")
+            outs = {m["bucket"]: m for m in res["modules_output"]}
+            self.assertEqual(set(outs.keys()), {"weapons", "voices", "features"})
+            self.assertIn("post_split_reminder", res)
+            self.assertIn("移除或取消勾选原始 Mod", res["post_split_reminder"])
+            # Verify internal ModTitle suffixes inside exported .fbmod archives
+            w_rdr = split_mod.FbmodReader(Path(outs["weapons"]["output"]))
+            self.assertIn("1_Weapons", w_rdr.details[0])
+            f_rdr = split_mod.FbmodReader(Path(outs["features"]["output"]))
+            self.assertIn("7_Features", f_rdr.details[0])
+            self.assertEqual(res["internal_overlap_summary"]["conflict_count"], 0)
+
+    def test_weapons_subtags_new_vs_modified(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            res = split_mod.split_mod(mod_path, base_dir, td / "out", modules="weapons.new,weapons.modified")
+            outs = {m["bucket"]: m for m in res["modules_output"]}
+            self.assertIn("weapons.new", outs)
+            self.assertIn("weapons.modified", outs)
+            w_new = {r["name"] for r in split_mod.FbmodReader(Path(outs["weapons.new"]["output"])).records}
+            w_mod = {r["name"] for r in split_mod.FbmodReader(Path(outs["weapons.modified"]["output"])).records}
+            self.assertIn("gameplay/weapons/custom/new_rifle", w_new)
+            self.assertNotIn("gameplay/weapons/existing/stock_rifle", w_new)
+            self.assertIn("gameplay/weapons/existing/stock_rifle", w_mod)
+            self.assertEqual(res["internal_overlap_summary"]["conflict_count"], 0)
+
+    def test_independent_character_module_keeps_coupled_voice_and_pool(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, voice_chunk = self._build_synthetic_multi_mod(td)
+            res = split_mod.split_mod(mod_path, base_dir, td / "out", modules="3", no_features=True)
+            self.assertEqual([m["bucket"] for m in res["modules_output"]], ["characters"])
+            self.assertIsNone(res["features_output"])
+            c_rdr = split_mod.FbmodReader(Path(res["modules_output"][0]["output"]))
+            names = {r["name"] for r in c_rdr.records}
+            self.assertIn("characters/heroes/new_hero", names)
+            # Hard-coupled new voice + audio chunk MUST be included
+            self.assertIn("sound/vo/heroes/new_hero_vo", names)
+            self.assertIn(voice_chunk, names)
+            # Unrelated existing voice replacement MUST NOT be pulled
+            self.assertNotIn("sound/vo/stock/german_call", names)
+            # max_i32 memory pool raise MUST be included for standalone safety
+            lvl_rec = next(r for r in c_rdr.records if r["name"] == "levels/mp/mp_amiens/description")
+            self.assertEqual(lvl_rec["handler"], split_mod.H_TABLE)
+            self.assertIn("max_i32=", c_rdr.read_stored(lvl_rec).decode("utf-8"))
+
+    def test_shared_policy_duplicate_shared_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, shared_chunk, _ = self._build_synthetic_multi_mod(td)
+
+            # duplicate
+            r_dup = split_mod.split_mod(mod_path, base_dir, td / "dup", modules="1,5", shared_policy="duplicate")
+            self.assertGreater(r_dup["duplicated_bytes"], 0)
+            self.assertEqual(r_dup["shared_record_count"], 2)  # common_mat ebx + shared chunk
+            dup_outs = {m["bucket"]: m for m in r_dup["modules_output"]}
+            self.assertIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(dup_outs["weapons"]["output"])).records})
+            self.assertIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(dup_outs["vehicles"]["output"])).records})
+
+            # shared
+            r_sh = split_mod.split_mod(mod_path, base_dir, td / "sh", modules="1,5", shared_policy="shared")
+            sh_outs = {m["bucket"]: m for m in r_sh["modules_output"]}
+            self.assertIn("shared", sh_outs)
+            self.assertIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(sh_outs["shared"]["output"])).records})
+            self.assertNotIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(sh_outs["weapons"]["output"])).records})
+
+            # fallback
+            r_fb = split_mod.split_mod(mod_path, base_dir, td / "fb", modules="1,5", shared_policy="fallback")
+            fb_outs = {m["bucket"]: m for m in r_fb["modules_output"]}
+            self.assertIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(fb_outs["features"]["output"])).records})
+            self.assertNotIn(shared_chunk, {r["name"] for r in split_mod.FbmodReader(Path(fb_outs["weapons"]["output"])).records})
+
+    def test_handler_slicing_kits_mvdb_loc(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            res = split_mod.split_mod(mod_path, base_dir, td / "out", modules="1,3")
+            outs = {m["bucket"]: m for m in res["modules_output"]}
+            w_rdr = split_mod.FbmodReader(Path(outs["weapons"]["output"]))
+            c_rdr = split_mod.FbmodReader(Path(outs["characters"]["output"]))
+            f_rdr = split_mod.FbmodReader(Path(outs["features"]["output"]))
+
+            # Kits sliced: weapons and characters each get their own TableHandler entry
+            import uuid
+            w_hex = uuid.UUID("10000001-0000-0000-0000-000000000001").bytes_le.hex()
+            c_hex = uuid.UUID("20000001-0000-0000-0000-000000000001").bytes_le.hex()
+            w_kit = w_rdr.read_stored(next(r for r in w_rdr.records if r["name"] == "gameplay/kits/ahuassault")).decode()
+            c_kit = c_rdr.read_stored(next(r for r in c_rdr.records if r["name"] == "gameplay/kits/ahuassault")).decode()
+            self.assertIn(w_hex, w_kit)
+            self.assertNotIn(c_hex, w_kit)
+            self.assertIn(c_hex, c_kit)
+            self.assertNotIn(w_hex, c_kit)
+
+            # Localization sliced: ID_NEW_WEP -> weapons, ID_NEW_CHAR -> characters, ID_MISC_ONLY -> features
+            def loc_texts(rdr):
+                rec = next(r for r in rdr.records if r["name"] == "localization/fs_us_loc")
+                raw = rdr.read_stored(rec)
+                sep = raw.index(0)
+                _, _, cnt = struct.unpack_from("<HHI", raw, sep + 1)
+                pos = sep + 9
+                txts = set()
+                for _ in range(cnt):
+                    pos += 4
+                    end = pos
+                    while raw[end:end + 2] != b"\0\0":
+                        end += 2
+                    txts.add(raw[pos:end].decode("utf-16-le"))
+                    pos = end + 2
+                return txts
+
+            self.assertEqual(loc_texts(w_rdr), {"NewWep"})
+            self.assertEqual(loc_texts(c_rdr), {"NewChar"})
+            self.assertEqual(loc_texts(f_rdr), {"Misc"})
+            self.assertEqual(res["internal_overlap_summary"]["conflict_count"], 0)
+
+    def test_manager_list_default_pack_and_conflict_precheck(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mgr_dir = td / "FMM"
+            mods_dir = mgr_dir / "Mods" / "bf1"
+            other_dir = td / "other"
+            mods_dir.mkdir(parents=True)
+            other_dir.mkdir(parents=True)
+
+            mod_a = mods_dir / "Alpha.fbmod"
+            mod_b = mods_dir / "Beta.fbmod"
+            mod_clean = td / "CleanNew.fbmod"
+            mod_conf = td / "ConflictNew.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/gun_a", "payload": _make_cas_raw(b"AAA"), "size": 3},
+            ], title="Alpha Title")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/gun_b", "payload": _make_cas_raw(b"BBB"), "size": 3},
+            ], title="Beta Title")
+            _write_fbmod(mod_clean, [
+                {"kind": "ebx", "name": "gameplay/weapons/custom/brand_new", "payload": _make_cas_raw(b"NEW"), "size": 3, "flags": 0x08},
+            ], title="Clean Gun")
+            _write_fbmod(mod_conf, [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/gun_b", "payload": _make_cas_raw(b"CCC"), "size": 3},
+            ], title="Conflict Gun")
+            _write_fbmod(other_dir / "Other.fbmod", [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/gun_b", "payload": _make_cas_raw(b"ZZZ"), "size": 3},
+            ], title="Other Dir Mod")
+
+            (mgr_dir / "ModManagerConfig.json").write_text(json.dumps({
+                "Games": {"bf1": {"Packs": {"Default": ["Alpha.fbmod:True", "Beta.fbmod:False"]}}}
+            }), encoding="utf-8")
+
+            listed = split_mod.list_manager_mods(mods_dir, manager_dir=mgr_dir)
+            self.assertEqual([m["display"] for m in listed], ["Alpha.fbmod (Alpha Title)", "Beta.fbmod (Beta Title)"])
+            self.assertTrue(listed[0]["enabled_default"])
+            self.assertFalse(listed[1]["enabled_default"])
+
+            # Mode 1: all -> conflicts with Beta
+            t_all = split_mod.resolve_compare_targets("all", mods_dir=mods_dir, manager_dir=mgr_dir)
+            r_all = split_mod.check_mod_conflicts(mod_conf, t_all)
+            self.assertFalse(r_all["is_clean"])
+            self.assertEqual(r_all["direct_overlap_count"], 1)
+
+            # Mode 2: default -> only Alpha enabled -> clean!
+            t_def = split_mod.resolve_compare_targets("default", mods_dir=mods_dir, manager_dir=mgr_dir)
+            r_def = split_mod.check_mod_conflicts(mod_conf, t_def)
+            self.assertTrue(r_def["is_clean"])
+
+            # Mode 3: custom dir -> conflicts with Other.fbmod
+            t_cust = split_mod.resolve_compare_targets("custom", compare_dir=other_dir)
+            r_cust = split_mod.check_mod_conflicts(mod_conf, t_cust)
+            self.assertFalse(r_cust["is_clean"])
+
+            # Mode 4: selected -> only Beta.fbmod -> conflicts
+            t_sel = split_mod.resolve_compare_targets("selected", mods_dir=mods_dir, compare_files=["Beta.fbmod"])
+            r_sel = split_mod.check_mod_conflicts(mod_conf, t_sel)
+            self.assertFalse(r_sel["is_clean"])
+
+            # Clean mod with --copy-if-clean copies into mods_dir
+            subprocess.run(
+                [sys.executable, "-B", str(TOOLS / "split_mod.py"),
+                 "--check-conflicts", "--copy-if-clean",
+                 "--input", str(mod_clean), "--manager-dir", str(mgr_dir)],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertTrue((mods_dir / "CleanNew.fbmod").exists())
+
+    def test_gui_http_api_end_to_end(self):
+        import json
+        import threading
+        import time
+        import urllib.request
+        import split_mod_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            mgr_dir = td / "FMM"
+            mods_dir = mgr_dir / "Mods" / "bf1"
+            mods_dir.mkdir(parents=True)
+            _write_fbmod(mods_dir / "Existing.fbmod", [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/other_gun", "payload": _make_cas_raw(b"X"), "size": 1},
+            ], title="Existing Mod")
+
+            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{port}"
+
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def post(ep, data):
+                req = urllib.request.Request(
+                    base_url + ep,
+                    data=json.dumps(data).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            try:
+                with opener.open(base_url + "/", timeout=5) as resp:
+                    html = resp.read().decode("utf-8")
+                    self.assertIn("战地 1 Mod 冲突体检与多模块拆包工具", html)
+                    self.assertIn("selectAllCompareMods(true)", html)
+                    self.assertIn("selectAllCompareMods(false)", html)
+                    self.assertIn("全选", html)
+                    self.assertIn("全不选", html)
+                    self.assertNotIn("base.new", html.lower())
+
+                _, lm = post("/api/list_mods", {"mods_dir": str(mods_dir), "manager_dir": str(mgr_dir)})
+                self.assertEqual(lm["mods"][0]["display"], "Existing.fbmod (Existing Mod)")
+
+                _, cc = post("/api/check_conflicts", {
+                    "input": str(mod_path), "mods_dir": str(mods_dir), "manager_dir": str(mgr_dir), "compare_mode": "all"
+                })
+                self.assertTrue(cc["is_clean"])
+
+                _, ins = post("/api/inspect", {"input": str(mod_path)})
+                self.assertEqual(ins["filename"], "mega_pack.fbmod")
+
+                code, sp = post("/api/split", {
+                    "input": str(mod_path),
+                    "base_dir": str(base_dir),
+                    "out_dir": str(td / "gui_out"),
+                    "modules": ["1", "3"],
+                    "shared_policy": "duplicate",
+                    "no_features": False,
+                })
+                self.assertEqual(code, 202)
+                self.assertEqual(sp["status"], "started")
+
+                for _ in range(50):
+                    with opener.open(base_url + "/api/status", timeout=5) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    if not st["running"]:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(st["status"], "done")
+                self.assertIn("移除或取消勾选原始 Mod", st["report"]["post_split_reminder"])
+                self.assertTrue((td / "gui_out" / "mega_pack-1_Weapons.fbmod").exists())
+
+                _, cp = post("/api/copy_to_manager", {"input": str(mod_path), "mods_dir": str(mods_dir)})
+                self.assertTrue(Path(cp["dest"]).exists())
+
+                # Built-in Chinese picker endpoints
+                _, fl = post("/api/fs_list", {"path": str(td), "kind": "file"})
+                self.assertIn("mega_pack.fbmod", [f["name"] for f in fl["files"]])
+                _, mk = post("/api/fs_mkdir", {"parent": str(td), "name": "新建中文目录"})
+                self.assertTrue(Path(mk["path"]).is_dir())
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def _write_synthetic_fbproject(self, path: Path, title: str, ebx_entries: list[tuple[str, bool]]):
+        buf = bytearray(b"FROSTY\0\0")
+        buf += struct.pack("<I", 14)
+        buf += b"bf1\0"
+        buf += struct.pack("<qqI", 0, 0, 1386013)
+        for s in (title, "Author", "Weapon", "1.0", "Project desc"):
+            buf += s.encode("utf-8") + b"\0"
+        # 5 empty image blobs (icon + 4 screenshots)
+        buf += struct.pack("<5i", 0, 0, 0, 0, 0)
+        # 0 custom bundles
+        buf += struct.pack("<i", 0)
+        # ebx entries: count + (name\0, is_added)
+        buf += struct.pack("<i", len(ebx_entries))
+        for name, is_added in ebx_entries:
+            buf += name.encode("utf-8") + b"\0" + struct.pack("<B", 1 if is_added else 0)
+        path.write_bytes(bytes(buf))
+
+    def test_fbproject_reader_list_inspect_and_conflict_check(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            in_dir = td / "inputs"
+            sub_dir = in_dir / "sub"
+            mods_dir = td / "mods"
+            sub_dir.mkdir(parents=True)
+            mods_dir.mkdir(parents=True)
+
+            mod_a = in_dir / "ModA.fbmod"
+            proj_b = sub_dir / "ProjB.fbproject"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "gameplay/weapons/custom/g1", "payload": _make_cas_raw(b"1"), "size": 1, "flags": 0x08},
+            ], title="ModA Title")
+            self._write_synthetic_fbproject(proj_b, "ProjB Title", [
+                ("gameplay/weapons/custom/p_new", True),
+                ("gameplay/weapons/existing/shared_gun", False),
+            ])
+            _write_fbmod(mods_dir / "Existing.fbmod", [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/shared_gun", "payload": _make_cas_raw(b"ORIG"), "size": 4},
+            ], title="Existing Gun")
+
+            flat = split_mod.list_input_files(in_dir, recursive=False)
+            self.assertEqual([x["filename"] for x in flat], ["ModA.fbmod"])
+            rec = split_mod.list_input_files(in_dir, recursive=True)
+            self.assertEqual([(x["filename"], x["file_type"]) for x in rec], [("ModA.fbmod", "fbmod"), ("ProjB.fbproject", "fbproject")])
+            self.assertIn("ProjB Title", rec[1]["display"])
+
+            info = split_mod.inspect_mod(proj_b)
+            self.assertEqual(info["file_type"], "fbproject")
+            by_key = {m["key"]: m for m in info["modules"]}
+            self.assertEqual(by_key["weapons"]["new_count"], 1)
+            self.assertEqual(by_key["weapons"]["modified_count"], 1)
+
+            cc = split_mod.check_mod_conflicts(proj_b, [mods_dir / "Existing.fbmod"])
+            self.assertFalse(cc["is_clean"])
+            self.assertEqual(cc["file_type"], "fbproject")
+            self.assertEqual(cc["direct_overlap_count"], 1)
+
+    def test_output_readme_and_file_descriptions(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            out_dir = td / "out"
+            res = split_mod.split_mod(mod_path, base_dir, out_dir, modules="1,3")
+            readme_p = Path(res["readme_output"])
+            self.assertTrue(readme_p.exists())
+            readme = readme_p.read_text(encoding="utf-8")
+            self.assertIn("移除或取消勾选", readme)
+            for m in res["modules_output"]:
+                self.assertTrue(m["description"])
+                self.assertIn(m["filename"], readme)
+                self.assertIn(m["title"], readme)
+                self.assertIn(m["description"], readme)
+                rdr = split_mod.FbmodReader(Path(m["output"]))
+                self.assertIn(m["description"], rdr.details[4])
+
+    def test_gui_batch_folder_fbmod_and_fbproject(self):
+        import json
+        import threading
+        import time
+        import urllib.request
+        import split_mod_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            in_dir = td / "batch_in"
+            in_dir.mkdir(parents=True)
+            mod_path, base_dir, _, _ = self._build_synthetic_multi_mod(td)
+            batch_mod = in_dir / "mega_pack.fbmod"
+            batch_mod.write_bytes(mod_path.read_bytes())
+            proj_path = in_dir / "sample.fbproject"
+            self._write_synthetic_fbproject(proj_path, "Sample Project", [
+                ("gameplay/weapons/custom/proj_gun", True),
+            ])
+            mods_dir = td / "mods"
+            mods_dir.mkdir(parents=True)
+
+            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{port}"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+            def post(ep, data):
+                req = urllib.request.Request(
+                    base_url + ep,
+                    data=json.dumps(data).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            try:
+                _, li = post("/api/list_inputs", {"input_dir": str(in_dir), "recursive": True})
+                self.assertEqual(len(li["files"]), 2)
+
+                _, cc = post("/api/check_conflicts", {
+                    "inputs": [str(batch_mod), str(proj_path)],
+                    "mods_dir": str(mods_dir),
+                    "compare_mode": "all",
+                })
+                self.assertTrue(cc["is_clean"])
+                self.assertEqual(len(cc["results"]), 2)
+
+                _, ins = post("/api/inspect", {"inputs": [str(batch_mod), str(proj_path)]})
+                self.assertEqual(ins["item_count"], 2)
+
+                _, cp = post("/api/copy_to_manager", {
+                    "inputs": [str(batch_mod), str(proj_path)],
+                    "mods_dir": str(mods_dir),
+                })
+                self.assertEqual(len(cp["copied"]), 1)
+                self.assertEqual(cp["skipped_projects"], ["sample.fbproject"])
+
+                out_dir = td / "batch_out"
+                code, _ = post("/api/split", {
+                    "inputs": [str(batch_mod), str(proj_path)],
+                    "base_dir": str(base_dir),
+                    "out_dir": str(out_dir),
+                    "modules": ["1"],
+                })
+                self.assertEqual(code, 202)
+                for _ in range(50):
+                    with opener.open(base_url + "/api/status", timeout=5) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    if not st["running"]:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(st["status"], "done")
+                self.assertEqual(st["report"]["skipped_projects"], ["sample.fbproject"])
+                self.assertTrue((out_dir / "README.md").exists())
+                self.assertIn("mega_pack-1_Weapons.fbmod", (out_dir / "README.md").read_text(encoding="utf-8"))
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_moddata_packs_and_preset_resolution(self):
+        import json
+        import threading
+        import urllib.request
+        import split_mod_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mgr_dir = td / "FMM"
+            mods_dir = mgr_dir / "Mods" / "bf1"
+            moddata_dir = td / "Battlefield 1" / "ModData"
+            custom_pack_dir = moddata_dir / "CustomPack"
+            (custom_pack_dir / "Data").mkdir(parents=True)
+            (moddata_dir / "Editor" / "patch").mkdir(parents=True)
+            mods_dir.mkdir(parents=True)
+
+            _write_fbmod(mods_dir / "Alpha.fbmod", [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/g_a", "payload": _make_cas_raw(b"A"), "size": 1},
+            ], title="Alpha")
+            _write_fbmod(mods_dir / "Beta.fbmod", [
+                {"kind": "ebx", "name": "gameplay/weapons/existing/g_b", "payload": _make_cas_raw(b"B"), "size": 1},
+            ], title="Beta")
+            (mgr_dir / "ModManagerConfig.json").write_text(json.dumps({
+                "Games": {
+                    "bf1": {
+                        "Packs": {
+                            "Default": ["Alpha.fbmod:True", "Beta.fbmod:False"],
+                            "CustomPack": ["Alpha.fbmod:False", "Beta.fbmod:True"],
+                        }
+                    }
+                }
+            }), encoding="utf-8")
+
+            packs = split_mod.list_frosty_packs(manager_dir=mgr_dir, moddata_dir=moddata_dir)
+            self.assertEqual(packs[0], "Default")
+            self.assertIn("CustomPack", packs)
+            self.assertIn("Editor", packs)
+
+            # Resolving ModData\CustomPack (no .fbmod inside) maps to Packs["CustomPack"] -> Beta.fbmod
+            targets = split_mod.resolve_compare_targets(
+                "custom",
+                mods_dir=mods_dir,
+                manager_dir=mgr_dir,
+                compare_dir=custom_pack_dir,
+                moddata_dir=moddata_dir,
+            )
+            self.assertEqual([p.name for p in targets], ["Beta.fbmod"])
+
+            # Verify GUI endpoints /api/list_packs and /api/list_mods with pack="CustomPack"
+            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base_url = f"http://127.0.0.1:{port}"
+
+            def post(ep, data):
+                req = urllib.request.Request(
+                    base_url + ep,
+                    data=json.dumps(data).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+
+            try:
+                lp = post("/api/list_packs", {"manager_dir": str(mgr_dir), "moddata_dir": str(moddata_dir)})
+                self.assertIn("CustomPack", lp["packs"])
+                lm = post("/api/list_mods", {"manager_dir": str(mgr_dir), "pack": "CustomPack"})
+                by_name = {m["filename"]: m for m in lm["mods"]}
+                self.assertFalse(by_name["Alpha.fbmod"]["enabled_pack"])
+                self.assertTrue(by_name["Beta.fbmod"]["enabled_pack"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_gui_export_base_api_reuses_existing(self):
+        import json
+        import threading
+        import time
+        import urllib.request
+        import split_mod_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base_cache"
+            (base_dir / "ebx").mkdir(parents=True)
+            (base_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(b"EBX")
+            mod_p = td / "m.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": b"K1", "size": 2},
+            ], title="ModA")
+
+            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base_url = f"http://127.0.0.1:{port}"
+            try:
+                req = urllib.request.Request(
+                    base_url + "/api/export_base",
+                    data=json.dumps({"inputs": [str(mod_p)], "base_dir": str(base_dir)}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 202)
+                for _ in range(50):
+                    with opener.open(base_url + "/api/status", timeout=5) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    if not st["running"]:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(st["status"], "done")
+                self.assertEqual(st["report"]["action"], "export_base")
+                self.assertTrue(st["report"]["reused_all"])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+class FuseModsTests(unittest.TestCase):
+    def _make_bwt1(self, guid_le: bytes, chunk_size: int, spans: list[tuple[int, bytes]], owner: str) -> bytes:
+        import zlib
+        body = bytearray(guid_le)
+        body += struct.pack("<II", chunk_size, len(spans))
+        for off, data in spans:
+            body += struct.pack("<II", off, len(data)) + data
+        comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+        zbody = comp.compress(bytes(body)) + comp.flush()
+        return f"format=1\nname={owner}\n\0".encode("utf-8") + struct.pack("<I", split_mod.TEX_PATCH_MAGIC) + zbody
+
+    def _make_bwl8(
+        self,
+        n_van: int,
+        exports: list[tuple[bytes, int]],
+        mod_stocks: list[tuple[int, int, object]],
+        added_recs: list[tuple[bytes, list[int]]],
+        owner: str,
+        new_refl: bytes | None = None,
+    ) -> bytes:
+        import zlib
+        body = bytearray()
+        body += struct.pack("<IIII", n_van, len(added_recs), len(exports), len(mod_stocks))
+        for guid, target in exports:
+            body += guid + struct.pack("<I", target)
+        for stock_idx, mode, payload in mod_stocks:
+            body += struct.pack("<IB", stock_idx, mode)
+            if mode == 0:
+                rb, relocs = payload
+                body += struct.pack("<i", len(relocs))
+                if relocs:
+                    body += struct.pack(f"<{len(relocs)}i", *relocs)
+                body += struct.pack("<i", len(rb)) + rb
+            else:
+                body += struct.pack("<iiI", payload["field_off"], payload["elem_size"], payload["base_count"])
+                ip = payload["in_place"]
+                body += struct.pack("<i", len(ip))
+                for slot, eb, erel in ip:
+                    body += struct.pack("<I", slot) + eb + struct.pack("<i", len(erel))
+                    if erel:
+                        body += struct.pack(f"<{len(erel)}i", *erel)
+                ap = payload["appends"]
+                body += struct.pack("<i", len(ap))
+                for eb, erel in ap:
+                    body += eb + struct.pack("<i", len(erel))
+                    if erel:
+                        body += struct.pack(f"<{len(erel)}i", *erel)
+        for rb, relocs in added_recs:
+            body += struct.pack("<i", len(relocs))
+            if relocs:
+                body += struct.pack(f"<{len(relocs)}i", *relocs)
+            body += struct.pack("<i", len(rb)) + rb
+        if new_refl is not None:
+            body += struct.pack("<i", len(new_refl)) + new_refl
+        comp = zlib.compressobj(6, zlib.DEFLATED, -15)
+        zbody = comp.compress(bytes(body)) + comp.flush()
+        return f"format=8\nabi=1\nname={owner}\n\0".encode("utf-8") + struct.pack("<I", split_mod.ANT_DIFF_MAGIC) + zbody
+
+    def test_merge_text_handler_payloads_table_and_mvdb(self):
+        p1 = b"format=1\nname=A\nmax_i32=MemoryLevelDescriptionComponent.Pool+0,2048\nrow=1\nrow=2\n"
+        p2 = b"format=1\nname=B\nmax_i32=MemoryLevelDescriptionComponent.Pool+0,4096\nrow=2\nrow=3\n"
+        merged = split_mod.merge_text_handler_payloads(split_mod.H_TABLE, [p1, p2], "Fused_W").decode("utf-8")
+        self.assertIn("name=Fused_W\n", merged)
+        self.assertIn("max_i32=MemoryLevelDescriptionComponent.Pool+0,4096\n", merged)
+        self.assertNotIn("2048", merged)
+        self.assertEqual(merged.count("row=2"), 1)
+        self.assertIn("row=3", merged)
+
+        m1 = b"format=1\nname=A\nentry=aa\nentry=bb\n"
+        m2 = b"format=1\nname=B\nentry=bb\nentry=cc\n"
+        mm = split_mod.merge_text_handler_payloads(split_mod.H_MVDB, [m1, m2], "Fused_M").decode("utf-8")
+        self.assertEqual(mm.splitlines(), ["format=1", "name=Fused_M", "entry=aa", "entry=bb", "entry=cc"])
+
+    def test_merge_loc_handler_payloads_binary(self):
+        p1 = split_mod.build_loc_reg([(0x11, "Hello"), (0x22, "Old")])
+        p2 = split_mod.build_loc_reg([(0x22, "New"), (0x33, "World")])
+        merged = split_mod.merge_loc_handler_payloads([p1, p2])
+        self.assertIsNotNone(merged)
+        self.assertTrue(merged.startswith(split_mod.LOC_PREFIX))
+        # Re-check count and strings
+        pos = len(split_mod.LOC_PREFIX)
+        ver, marker, cnt = struct.unpack_from("<HHI", merged, pos)
+        self.assertEqual((ver, marker, cnt), (1, 0xABCD, 3))
+        self.assertIn("New".encode("utf-16-le"), merged)
+        self.assertNotIn("Old".encode("utf-16-le"), merged)
+        self.assertIsNone(split_mod.merge_loc_handler_payloads([b"BAD_LOC_DATA"]))
+
+    def test_merge_tex_patch_payloads_bwt1(self):
+        g = b"\x01" * 16
+        p1 = self._make_bwt1(g, 64, [(0, b"AAAA"), (16, b"BBBB")], "A")
+        p2 = self._make_bwt1(g, 64, [(4, b"CCCC"), (18, b"DD")], "B")
+        merged, overlaps = split_mod.merge_tex_patch_payloads([p1, p2], "Fused_T")
+        self.assertIsNotNone(merged)
+        self.assertEqual(overlaps, 2)
+        parsed = split_mod._parse_tex_patch_payload(merged)
+        self.assertIsNotNone(parsed)
+        mg, msz, mspans = parsed
+        self.assertEqual((mg, msz), (g, 64))
+        self.assertEqual(mspans, [(0, b"AAAACCCC"), (16, b"BBDD")])
+
+        bad = self._make_bwt1(g, 128, [(0, b"AAAA")], "C")
+        m_bad, _ = split_mod.merge_tex_patch_payloads([p1, bad], "Fused_T")
+        self.assertIsNone(m_bad)
+
+    def test_merge_ant_diff_payloads_bwl8_rebase_and_conflict(self):
+        loc0 = split_mod.ANT_LOCAL
+        rec0 = struct.pack(">I", loc0) + b"\0" * 12
+        rec1 = struct.pack(">I", loc0) + b"\x11" * 12
+        p1 = self._make_bwl8(
+            n_van=10,
+            exports=[(b"\xAA" * 16, loc0)],
+            mod_stocks=[(2, 1, {"field_off": 48, "elem_size": 16, "base_count": 1, "in_place": [], "appends": [(rec0, [0])]})],
+            added_recs=[(rec0, [0])],
+            owner="A",
+        )
+        p2 = self._make_bwl8(
+            n_van=10,
+            exports=[(b"\xBB" * 16, loc0)],
+            mod_stocks=[(2, 1, {"field_off": 48, "elem_size": 16, "base_count": 1, "in_place": [], "appends": [(rec1, [0])]})],
+            added_recs=[(rec1, [0])],
+            owner="B",
+        )
+        merged, stats = split_mod.merge_ant_diff_payloads([p1, p2], "Fused_ANT")
+        self.assertIsNotNone(merged)
+        self.assertEqual(stats["added"], 2)
+        self.assertEqual(stats["exports"], 2)
+        parsed = split_mod._parse_ant_diff_payload(merged)
+        self.assertEqual(dict(parsed["exports"])[b"\xAA" * 16], loc0)
+        self.assertEqual(dict(parsed["exports"])[b"\xBB" * 16], loc0 + 1)
+        self.assertEqual(struct.unpack_from(">I", parsed["added_recs"][1][0], 0)[0], loc0 + 1)
+        self.assertEqual(len(parsed["mod_stocks"][0][2]["appends"]), 2)
+        self.assertEqual(struct.unpack_from(">I", parsed["mod_stocks"][0][2]["appends"][1][0], 0)[0], loc0 + 1)
+
+        # Incompatible mode=0 stock edits must return None so fuse_mods isolates those mods
+        c1 = self._make_bwl8(10, [], [(3, 0, (b"AAAA", []))], [], "A")
+        c2 = self._make_bwl8(10, [], [(3, 0, (b"BBBB", []))], [], "B")
+        mc, ms = split_mod.merge_ant_diff_payloads([c1, c2], "Fused_ANT")
+        self.assertIsNone(mc)
+        self.assertEqual(ms["status"], "stock_conflict")
+
+        # Differing new_refl blobs must return refl_conflict instead of silently overwriting
+        r1 = self._make_bwl8(10, [], [], [], "A", new_refl=b"REFL_ONE")
+        r2 = self._make_bwl8(10, [], [], [], "B", new_refl=b"REFL_TWO")
+        mr, mrs = split_mod.merge_ant_diff_payloads([r1, r2], "Fused_ANT")
+        self.assertIsNone(mr)
+        self.assertEqual(mrs["status"], "refl_conflict")
+
+    def test_fuse_mods_clean_fusion_and_whole_mod_conflict_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+            base_kit = _make_kit([b"\x10" * 32], [], [])
+            (base_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(base_kit)
+
+            kit_a = _make_kit([b"\x10" * 32, b"\xAA" * 32], [1], [])
+            kit_b = _make_kit([b"\x10" * 32, b"\xBB" * 32], [1], [])
+
+            mod_a = td / "ModA.fbmod"
+            mod_b = td / "ModB.fbmod"
+            mod_c = td / "ModC.fbmod"
+            mod_d = td / "ModD.fbmod"
+
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(kit_a), "size": len(kit_a)},
+                {"kind": "ebx", "name": "weapons/a_only/rifle", "payload": _make_cas_raw(b"WEP_A"), "size": 5, "flags": 0x08},
+            ], title="ModA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(kit_b), "size": len(kit_b)},
+                {"kind": "ebx", "name": "weapons/b_only/rifle", "payload": _make_cas_raw(b"WEP_B"), "size": 5, "flags": 0x08},
+            ], title="ModB")
+            _write_fbmod(mod_c, [
+                {"kind": "ebx", "name": "weapons/c_only/unique", "payload": _make_cas_raw(b"WEP_C"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/shared/conflict_rule", "payload": _make_cas_raw(b"RULE_C"), "size": 6},
+            ], title="ModC")
+            _write_fbmod(mod_d, [
+                {"kind": "ebx", "name": "weapons/d_only/unique", "payload": _make_cas_raw(b"WEP_D"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/shared/conflict_rule", "payload": _make_cas_raw(b"RULE_D"), "size": 6},
+            ], title="ModD")
+
+            out_dir = td / "fused_out"
+            rep = split_mod.fuse_mods(
+                input_paths=[mod_a, mod_b, mod_c, mod_d],
+                base_dir=base_dir,
+                out_dir=out_dir,
+                modules=["weapons"],
+                fuse_name="Fused",
+            )
+            self.assertEqual(len(rep["fused_sources"]), 2)
+            self.assertEqual(len(rep["conflicting_sources"]), 2)
+            self.assertEqual(len(rep["fuse_conflicts"]), 1)
+            self.assertEqual(rep["fuse_conflicts"][0]["name"], "gameplay/shared/conflict_rule")
+            self.assertIn("直接覆盖冲突", rep["fuse_conflicts"][0]["reason_label"])
+
+            fused_w = out_dir / "Fused_1_Weapons.fbmod"
+            self.assertTrue(fused_w.exists())
+            fw_rdr = split_mod.FbmodReader(fused_w)
+            fw_names = {r["name"].casefold() for r in fw_rdr.records if r["kind"] == "ebx"}
+            # ModA + ModB fused, handler merged
+            self.assertIn("weapons/a_only/rifle", fw_names)
+            self.assertIn("weapons/b_only/rifle", fw_names)
+            self.assertIn("gameplay/kits/ahuassault", fw_names)
+            kit_rec = next(r for r in fw_rdr.records if r["name"].casefold() == "gameplay/kits/ahuassault")
+            self.assertEqual(kit_rec["handler"], split_mod.H_TABLE)
+            kit_txt = fw_rdr.read_stored(kit_rec).decode("utf-8")
+            self.assertIn(("aa" * 16), kit_txt)
+            self.assertIn(("bb" * 16), kit_txt)
+            # NONE of ModC or ModD's records leaked into Fused_*
+            self.assertNotIn("weapons/c_only/unique", fw_names)
+            self.assertNotIn("weapons/d_only/unique", fw_names)
+            self.assertNotIn("gameplay/shared/conflict_rule", fw_names)
+
+            # Conflict packs emitted standalone with is_conflict_pack=True
+            c_packs = [m for m in rep["modules_output"] if m.get("is_conflict_pack")]
+            self.assertTrue(any("ModC-" in m["filename"] for m in c_packs))
+            self.assertTrue(any("ModD-" in m["filename"] for m in c_packs))
+            self.assertTrue(all("冲突独立包" in m["title"] for m in c_packs))
+
+            # README clearly reports clean fused mods AND conflicting mods + exact asset path
+            readme = (out_dir / "README.md").read_text(encoding="utf-8")
+            self.assertIn("无冲突与冲突隔离清单", readme)
+            self.assertIn("ModA.fbmod", readme)
+            self.assertIn("ModB.fbmod", readme)
+            self.assertIn("ModC.fbmod", readme)
+            self.assertIn("ModD.fbmod", readme)
+            self.assertIn("gameplay/shared/conflict_rule", readme)
+            self.assertIn("直接覆盖冲突", readme)
+
+    def test_fuse_mods_size_sharding(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            big_a = _make_cas_raw(os.urandom(700 * 1024))
+            big_b = _make_cas_raw(os.urandom(700 * 1024))
+            mod_a = td / "BigA.fbmod"
+            mod_b = td / "BigB.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "weapons/big/a", "payload": big_a, "size": 700 * 1024, "flags": 0x08},
+            ], title="BigA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "weapons/big/b", "payload": big_b, "size": 700 * 1024, "flags": 0x08},
+            ], title="BigB")
+            out_dir = td / "out"
+            rep = split_mod.fuse_mods(
+                input_paths=[mod_a, mod_b],
+                base_dir=base_dir,
+                out_dir=out_dir,
+                modules=["weapons"],
+                fuse_name="Shard",
+                max_part_mb=1,
+            )
+            names = [m["filename"] for m in rep["modules_output"]]
+            self.assertEqual(names, ["Shard_1_Weapons_1.fbmod", "Shard_1_Weapons_2.fbmod"])
+            titles = [m["title"] for m in rep["modules_output"]]
+            self.assertIn("1/2", titles[0])
+            self.assertIn("2/2", titles[1])
+
+    def test_gui_split_fuse_mode_end_to_end(self):
+        import json
+        import threading
+        import time
+        import urllib.request
+        import split_mod_gui
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            out_dir = td / "out"
+            mod_a = td / "MA.fbmod"
+            mod_b = td / "MB.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "weapons/ma/one", "payload": _make_cas_raw(b"111"), "size": 3, "flags": 0x08},
+            ], title="MA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "weapons/mb/two", "payload": _make_cas_raw(b"222"), "size": 3, "flags": 0x08},
+            ], title="MB")
+
+            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base_url = f"http://127.0.0.1:{port}"
+            try:
+                req = urllib.request.Request(
+                    base_url + "/api/split",
+                    data=json.dumps({
+                        "inputs": [str(mod_a), str(mod_b)],
+                        "base_dir": str(base_dir),
+                        "out_dir": str(out_dir),
+                        "modules": ["weapons"],
+                        "output_mode": "fuse",
+                        "fuse_name": "Pack",
+                        "max_part_mb": 0,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 202)
+                for _ in range(80):
+                    with opener.open(base_url + "/api/status", timeout=5) as resp:
+                        st = json.loads(resp.read().decode("utf-8"))
+                    if not st["running"]:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(st["status"], "done", st.get("error"))
+                self.assertEqual(st["report"]["mode"], "fuse")
+                self.assertTrue((out_dir / "Pack_1_Weapons.fbmod").exists())
+                self.assertTrue((out_dir / "README.md").exists())
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_new_kit_slot_routed_to_characters_module(self):
+        rec = {"kind": "ebx", "name": "gameplay/kits/custom_hero", "flags": 0x08}
+        self.assertEqual(split_mod.classify_record_tag(rec), "characters.new")
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            mod_p = td / "HeroMod.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/kits/custom_hero", "payload": _make_cas_raw(b"HERO_KIT"), "size": 8, "flags": 0x08},
+            ], title="HeroMod")
+
+            info = split_mod.inspect_mod(mod_p)
+            by_key = {m["key"]: m for m in info["modules"]}
+            self.assertEqual(by_key["characters"]["count"], 1)
+            self.assertEqual(by_key["characters"]["new_count"], 1)
+            self.assertEqual(info["convertible_tables"]["kits_netreg"], 0)
+
+            out_dir = td / "out"
+            rep = split_mod.split_mod(mod_p, base_dir, out_dir, modules=["characters"])
+            c_out = next(m for m in rep["modules_output"] if m["bucket"] == "characters")
+            self.assertEqual(c_out["non_embed_records"], 1)
+            self.assertIsNone(rep.get("features_output"))
+
+    def test_filter_missing_skips_loc_chunks_in_tex(self):
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            (out_dir / "loc").mkdir(parents=True)
+            (out_dir / "tex").mkdir(parents=True)
+
+            loc_guid = "05e57fc6-05d1-c7e7-c263-7ae362c90559"
+            tex_guid = "e19eafe8-9625-accd-40e9-bc5026c243ff"
+
+            (out_dir / "loc" / f"{loc_guid}.chunk").write_bytes(b"LOC")
+            (out_dir / "tex" / f"{tex_guid}.chunk").write_bytes(b"TEX")
+            (out_dir / "tex" / f"{tex_guid}.json").write_text("{}", encoding="utf-8")
+
+            scan = {
+                "ebx": [],
+                "ant": [],
+                "tex": [loc_guid, tex_guid],
+            }
+            missing, counts = export_base_assets.filter_missing(scan, out_dir)
+            self.assertEqual(missing["tex"], [])
+            self.assertEqual(counts["tex_missing"], 0)
+            self.assertEqual(counts["tex_existing"], 1)
+            self.assertEqual(counts["tex_skipped_loc"], 1)
+            self.assertEqual(counts["tex_filtered"], [tex_guid])
+
+    def test_subject_first_path_classification(self):
+        cases = [
+            ({"kind": "ebx", "name": "ui/icons/weapons/reflex_icon", "flags": 0x08}, "weapons.new"),
+            ({"kind": "ebx", "name": "ui/textures/optics/red_dot", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "sound/weapons/custom_fire", "flags": 0x08}, "weapons.new"),
+            ({"kind": "ebx", "name": "ui/icons/vehicles/tank", "flags": 0x08}, "vehicles.new"),
+            ({"kind": "ebx", "name": "ui/icons/characters/hero", "flags": 0x08}, "characters.new"),
+            ({"kind": "ebx", "name": "ui/icons/kits/medic", "flags": 0}, "characters.modified"),
+            ({"kind": "ebx", "name": "ui/icons/menu_logo", "flags": 0x08}, "ui.icons"),
+        ]
+        for rec, expected in cases:
+            with self.subTest(name=rec["name"], flags=rec["flags"]):
+                self.assertEqual(split_mod.classify_record_tag(rec), expected)
+
+    def test_exclusive_dep_absorption_keeps_custom_icon_in_weapons(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+
+            fg_wep = uuid.UUID("a1000001-0000-0000-0000-000000000001").bytes_le
+            fg_icon = uuid.UUID("a2000001-0000-0000-0000-000000000001").bytes_le
+            imp_icon = fg_icon + b"\x11" * 16
+
+            icon_ebx = _build_ebx_with_guid(fg_icon, [], [], [("I", 0, 0)], [(0, 1)], [], b"\0", b"\0" * 16, b"")
+            wep_ebx = _build_ebx_with_guid(fg_wep, [imp_icon], [], [("W", 0, 0)], [(0, 1)], [], b"\0", b"\0" * 16, b"")
+
+            mod_p = td / "ReflexMod.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/weapons/custom_reflex", "payload": _make_cas_raw(wep_ebx), "size": len(wep_ebx), "flags": 0x08},
+                {"kind": "ebx", "name": "ui/icons/my_custom_sight", "payload": _make_cas_raw(icon_ebx), "size": len(icon_ebx), "flags": 0x08},
+            ], title="ReflexMod")
+
+            info = split_mod.inspect_mod(mod_p)
+            by_key = {m["key"]: m for m in info["modules"]}
+            self.assertEqual(by_key["weapons"]["count"], 2)
+            self.assertEqual(by_key["audio_ui"]["count"], 0)
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,6")
+            self.assertEqual(rep["shared_record_count"], 0)
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertEqual(set(outs.keys()), {"weapons"})
+            w_names = {r["name"] for r in split_mod.FbmodReader(Path(outs["weapons"]["output"])).records}
+            self.assertIn("ui/icons/my_custom_sight", w_names)
+
+    def test_bwt1_tex_patch_routed_by_res_name(self):
+        import json
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "tex").mkdir(parents=True)
+            chunk_guid = str(uuid.UUID("c1000001-0000-0000-0000-000000000001"))
+            base_data = b"\x00" * 64
+            mod_data = b"\x00" * 16 + b"\xFF" * 16 + b"\x00" * 32
+            (base_dir / "tex" / f"{chunk_guid}.chunk").write_bytes(base_data)
+            (base_dir / "tex" / f"{chunk_guid}.json").write_text(
+                json.dumps({
+                    "res_name": "ui/art/weapons/custom_atlas",
+                    "res_type": split_mod.H_TEX,
+                    "res_rid": 12345,
+                    "res_meta_hex": "",
+                }),
+                encoding="utf-8",
+            )
+
+            mod_p = td / "AtlasMod.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "chunk", "name": chunk_guid, "payload": _make_cas_raw(mod_data), "size": len(mod_data), "extra_bytes": bytes(24)},
+            ], title="AtlasMod")
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,6")
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertIn("weapons", outs)
+            self.assertNotIn("audio_ui", outs)
+            w_recs = split_mod.FbmodReader(Path(outs["weapons"]["output"])).records
+            self.assertTrue(any(r["handler"] == split_mod.H_TEX and r["name"] == "ui/art/weapons/custom_atlas" for r in w_recs))
+
+    def test_kits_fallback_prefers_populated_bucket(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+
+            fg_stock = uuid.UUID("d0000001-0000-0000-0000-000000000001").bytes_le
+            fg_unmatched = uuid.UUID("d0000002-0000-0000-0000-000000000001").bytes_le
+            imp_stock = fg_stock + b"\x01" * 16
+            imp_unmatched = fg_unmatched + b"\x02" * 16
+            v_kit = _make_kit([imp_stock], [0], [])
+            m_kit = _make_kit([imp_stock, imp_unmatched], [0, 1], [])
+            (base_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(v_kit)
+
+            mod_p = td / "CharOnly.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(m_kit), "size": len(m_kit)},
+                {"kind": "ebx", "name": "characters/heroes/only_hero", "payload": _make_cas_raw(b"HERO"), "size": 4, "flags": 0x08},
+            ], title="CharOnly")
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,3")
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertIn("characters", outs)
+            self.assertNotIn("weapons", outs)
+            c_recs = split_mod.FbmodReader(Path(outs["characters"]["output"])).records
+            self.assertTrue(any(r["name"] == "gameplay/kits/ahuassault" and r["handler"] == split_mod.H_TABLE for r in c_recs))
+
+    def test_expanded_subject_path_rules(self):
+        self.assertEqual(split_mod.MODULE_DEFS["weapons"]["label"], "武器与配备相关")
+        cases = [
+            ({"kind": "ebx", "name": "gameplay/gadgets/assault/breechgun", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "gadgets/medic/medicalcrate_mesh", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "objects/props/medicalcrate_custom", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "ui/textures/persistence/gadgets/lineart/as_m320_he", "flags": 0x08}, "weapons.new"),
+            ({"kind": "ebx", "name": "ui/ingame/customization/logic/weaponsocketsconfiguration", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "ui/metadata/uibattlepackskinmetadata", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "ui/metadata/uiweaponaccessorymetadata", "flags": 0}, "weapons.modified"),
+            ({"kind": "ebx", "name": "ui/hud/vehiclehud/vhud_custom_tank", "flags": 0x08}, "vehicles.new"),
+            ({"kind": "ebx", "name": "gameplay/vehiclespawnerprefabs/spawnerprefab_tanker", "flags": 0}, "vehicles.modified"),
+            ({"kind": "ebx", "name": "gameplay/blueprintbundles/vehicles_spawnable_all", "flags": 0}, "vehicles.modified"),
+            ({"kind": "ebx", "name": "gameplay/blueprintbundles/vehicle_custom_tank", "flags": 0x08}, "vehicles.new"),
+            ({"kind": "ebx", "name": "ui/metadata/uivehiclemetadata", "flags": 0}, "vehicles.modified"),
+            ({"kind": "ebx", "name": "ui/metadata/uivehicleaccessorymetadata", "flags": 0}, "vehicles.modified"),
+            ({"kind": "ebx", "name": "gameplay/gamemodes/teams/teams_rusvsauh", "flags": 0}, "characters.modified"),
+            ({"kind": "ebx", "name": "gameplay/specializations/flak", "flags": 0}, "characters.modified"),
+            ({"kind": "ebx", "name": "persistence/unlocks/specializations/slink", "flags": 0x08}, "characters.new"),
+            ({"kind": "ebx", "name": "ui/icons/specializations/flak", "flags": 0}, "characters.modified"),
+            ({"kind": "ebx", "name": "fx/soldier/fx_camera_arditimask", "flags": 0}, "characters.modified"),
+            ({"kind": "ebx", "name": "ui/ingame/hud/widgets/soldierstatushealthindicator", "flags": 0}, "ui.icons"),
+        ]
+        for rec, expected in cases:
+            with self.subTest(name=rec["name"], flags=rec["flags"]):
+                self.assertEqual(split_mod.classify_record_tag(rec), expected)
+
+    def test_prebuilt_incremental_handlers_stay_with_subject(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            kit_patch = b"format=1\nname=TestMod\nappend_ref=00:00000000000000000000000000000000\n"
+            inv_patch = b"format=1\nname=TestMod\nappend_ref=00:00000000000000000000000000000000\n"
+            loc_patch = split_mod.build_loc_reg([(0x1234, "CustomName")])
+            pool_patch = b"format=1\nname=TestMod_pool\nmax_i32=0:0=2048\n"
+
+            mod_p = td / "PrebuiltWeapon.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/weapons/custom_smg", "payload": _make_cas_raw(b"SMG"), "size": 3, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": kit_patch, "size": len(kit_patch), "handler": split_mod.H_TABLE},
+                {"kind": "ebx", "name": "persistence/inventory/inventory", "payload": inv_patch, "size": len(inv_patch), "handler": split_mod.H_TABLE},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": loc_patch, "size": len(loc_patch), "handler": split_mod.H_TEXT},
+                {"kind": "ebx", "name": "levels/mp/mp_amiens/description", "payload": pool_patch, "size": len(pool_patch), "handler": split_mod.H_TABLE},
+            ], title="PrebuiltWeapon")
+
+            info = split_mod.inspect_mod(mod_p)
+            by_key = {m["key"]: m for m in info["modules"]}
+            self.assertEqual(by_key["weapons"]["count"], 1)
+            self.assertEqual(by_key["maps"]["count"], 0)
+            self.assertEqual(by_key["features"]["count"], 0)
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,2,3,4,5,6", no_features=True)
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertEqual(set(outs.keys()), {"weapons"})
+            w_names = {r["name"] for r in split_mod.FbmodReader(Path(outs["weapons"]["output"])).records}
+            self.assertIn("gameplay/weapons/custom_smg", w_names)
+            self.assertIn("gameplay/kits/ahuassault", w_names)
+            self.assertIn("persistence/inventory/inventory", w_names)
+            self.assertIn("localization/fs_zh_loc", w_names)
+            self.assertIn("levels/mp/mp_amiens/description", w_names)
+
+    def test_specialization_kit_spec_routed_to_characters(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+
+            fg_stock = uuid.UUID("e0000001-0000-0000-0000-000000000001").bytes_le
+            fg_spec = uuid.UUID("e0000002-0000-0000-0000-000000000001").bytes_le
+            imp_stock = fg_stock + b"\x01" * 16
+            imp_spec = fg_spec + b"\x02" * 16
+            v_spec = _make_kit([imp_stock], [0], [])
+            m_spec = _make_kit([imp_stock, imp_spec], [0, 1], [])
+            (base_dir / "ebx" / "gameplay__kits__assaultspec.ebx").write_bytes(v_spec)
+
+            mod_p = td / "SpecAndWeapon.fbmod"
+            _write_fbmod(mod_p, [
+                {"kind": "ebx", "name": "gameplay/kits/assaultspec", "payload": _make_cas_raw(m_spec), "size": len(m_spec)},
+                {"kind": "ebx", "name": "gameplay/weapons/custom_pistol", "payload": _make_cas_raw(b"PISTOL"), "size": 6, "flags": 0x08},
+            ], title="SpecAndWeapon")
+
+            rep = split_mod.split_mod(mod_p, base_dir, td / "out", modules="1,3")
+            outs = {m["bucket"]: m for m in rep["modules_output"]}
+            self.assertIn("characters", outs)
+            self.assertIn("weapons", outs)
+            c_recs = split_mod.FbmodReader(Path(outs["characters"]["output"])).records
+            w_recs = split_mod.FbmodReader(Path(outs["weapons"]["output"])).records
+            self.assertTrue(any(r["name"] == "gameplay/kits/assaultspec" and r["handler"] == split_mod.H_TABLE for r in c_recs))
+            self.assertFalse(any(r["name"] == "gameplay/kits/assaultspec" for r in w_recs))
 
 
 if __name__ == "__main__":

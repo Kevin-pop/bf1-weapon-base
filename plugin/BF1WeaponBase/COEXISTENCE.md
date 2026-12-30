@@ -16,7 +16,7 @@
 1. **运行环境**：
    - Windows 10/11 + Windows PowerShell（自带 `.NET Framework 4` 编译器 `csc.exe`）
    - Python 3.10+（拆包与导原版脚本仅依赖标准库；如输入包含 LZ4 压缩块，安装 `pip install lz4` 可显著提速）
-   - 本地 Frosty Mod Manager `1.0.6.3`（安装插件与运行）与 Frosty Editor（`dump_vanilla.py` 需要其中的 `FrostySdk.dll` 和 `Profiles\BF1SDK.dll`）
+   - 本地 Frosty Mod Manager `1.0.6.3`（安装插件与运行）与 Frosty Editor（`export_base_assets.py` 需要其中的 `FrostySdk.dll` 和 `Profiles\BF1SDK.dll`）
 2. **编译并安装插件**：
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\plugin\BF1WeaponBase\build.ps1 `
@@ -45,7 +45,7 @@ U7 按目标动画库 SHA-256 寻址。如需单个 U7 包同时支持原版和�
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\package7.py `
   .\source.fbmod .\output-u7.fbmod `
-  .\compiled_vanilla\weapon .\stock_targets.json `
+  .\compiled_base\weapon .\stock_targets.json `
   --extra-units .\compiled_target\weapon --extra-inventory .\target_targets.json
 ```
 
@@ -55,30 +55,30 @@ python -B .\plugin\BF1WeaponBase\tools\package7.py `
 
 当需要同时启用多个大型整包时，按下面 4 步操作即可。
 
-### 步骤 1：一键导出原版参考目录（`dump_vanilla.py`）
+### 步骤 1：一键导出游戏基准资产目录（`export_base_assets.py`）
 
-> **避免重复导出提示**：如果你之前已经导出过原版参考目录（例如 `D:\bf1_vanilla_1386013`），**请直接把 `--out`（以及后续 `split_mod.py` 的 `--vanilla-dir`）指向那个已有目录**，不要每次新建空目录重复导出数 GB 的原版数据。工具会自动扫描已有 `ebx/`、`loc/`、`ant/`、`tex/`：全部已齐时直接跳过 Frosty 启动秒级复用；若新 Mod 需要额外原版文件，只会增量补导缺失项（除非显式加 `--force`）。
+> **避免重复导出提示**：如果你之前已经导出过基准资产参考目录（例如 `D:\bf1_base_assets_1386013`），**请直接把 `--out`（以及后续 `split_mod.py` 的 `--base-dir`）指向那个已有目录**，不要每次新建空目录重复导出数 GB 的基准数据。工具会自动扫描已有 `ebx/`、`loc/`、`ant/`、`tex/`：全部已齐时直接跳过 Frosty 启动秒级复用；若新 Mod 需要额外基准文件，只会增量补导缺失项（除非显式加 `--force`）。
 
-先用 `--dry-run` 预检需要哪些原版资产（只读包头，10 GB 大包也能在数秒内完成）：
+先用 `--dry-run` 预检需要哪些基准资产（只读包头，10 GB 大包也能在数秒内完成）：
 
 ```powershell
-python -B .\plugin\BF1WeaponBase\tools\dump_vanilla.py `
+python -B .\plugin\BF1WeaponBase\tools\export_base_assets.py `
   --mods ".\ModA.fbmod" ".\ModB.fbmod" ".\ModC.fbmod" `
-  --out ".\vanilla_1386013" `
+  --out ".\base_assets_1386013" `
   --dry-run
 ```
 
 确认无误后，传入 Frosty Editor 目录与《战地 1》游戏目录执行导出：
 
 ```powershell
-python -B .\plugin\BF1WeaponBase\tools\dump_vanilla.py `
+python -B .\plugin\BF1WeaponBase\tools\export_base_assets.py `
   --mods ".\ModA.fbmod" ".\ModB.fbmod" ".\ModC.fbmod" `
   --frosty "D:\FrostyTool\FrostyEditor" `
   --game "D:\Program Files (x86)\Steam\steamapps\common\Battlefield 1" `
-  --out ".\vanilla_1386013"
+  --out ".\base_assets_1386013"
 ```
 
-#### `dump_vanilla.py` 参数说明
+#### `export_base_assets.py` 参数说明
 | 参数 | 说明 |
 | --- | --- |
 | `--mods <文件...>` | 必填。列出所有准备一起拆分的原始 `.fbmod`（同时传入多个时，会自动找出内容不同的共享贴图图集 chunk） |
@@ -92,7 +92,7 @@ python -B .\plugin\BF1WeaponBase\tools\dump_vanilla.py `
 
 导出的目录结构如下：
 ```text
-vanilla_1386013/
+base_assets_1386013/
 ├─ ebx/   原版共享 EBX（兵种表、网络注册表、队伍表、菜单元数据、材质变体表、本地化 EBX、关卡描述/关卡数据）
 ├─ loc/   fs_*_loc 对应的原版 BinaryChunk 与 HistogramChunk
 ├─ ant/   <地图名>/main.bin 原版动画银行（用于提取 format=8 差量）
@@ -106,7 +106,7 @@ vanilla_1386013/
 ```powershell
 python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
   --input ".\ModA.fbmod" `
-  --vanilla-dir ".\vanilla_1386013" `
+  --base-dir ".\base_assets_1386013" `
   --out-dir ".\split_out" `
   --report ".\split_out\ModA_report.json"
 ```
@@ -116,8 +116,8 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
   - 将兵种表、网络注册表、`BFTeamData`、`UIWeaponMetaData` 及关卡 `LevelDescription`/`LevelData` 转为 `TableHandler`（`0x6cb624bf`）
   - 将 `meshvariationdb_win32` 转为 `MvdbHandler`（`0x96dcf822`）
   - 将本地化文本转为 `TextHandler`（`0x9478d67a`）并剔除原整包 loc/histogram chunk
-  - 将 `vanilla_dir/tex/` 中存在的共享贴图图集 chunk 转为 `TexPatchHandler`（`0x6bde20ba`、`BWT1` 块级补丁）
-  - 将 `vanilla_dir/ant/` 中存在的地图动画银行转为通用 `format=8` `AntHandler`（`0x51a3c853`）差量
+  - 将 `base_dir/tex/` 中存在的共享贴图图集 chunk 转为 `TexPatchHandler`（`0x6bde20ba`、`BWT1` 块级补丁）
+  - 将 `base_dir/ant/` 中存在的地图动画银行转为通用 `format=8` `AntHandler`（`0x51a3c853`）差量
   - 保留所有新增武器/载具模型、贴图、Havok 物理（`0x91043f65`）、MeshEmitter（`0xc611f34a`）、AtlasTexture（`0x957c32b1`）与 bundle
 - **`<原名>-Features.fbmod`（功能配套包）**：
   - 保留抽离共享表、关卡与共享图集后的其余专属功能改动，**不是可有可无的残余**，通常需要配合对应的 `-Weapons` 包一起开启：
@@ -131,7 +131,7 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 | 参数 | 说明 |
 | --- | --- |
 | `--input <mod.fbmod>` | 待拆分的原始整包 `.fbmod` |
-| `--vanilla-dir <目录>` | 步骤 1 生成的 `vanilla_1386013` 目录 |
+| `--base-dir <目录>` | 步骤 1 生成的 `base_assets_1386013` 目录 |
 | `--out-dir <目录>` | 输出目录 |
 | `--owner <名称>` | 可选。写入处理器登记的排序/归属键（默认取 Mod 标题清理后的名称） |
 | `--weapons-name <文件名>` | 可选。自定义 `-Weapons.fbmod` 文件名 |
@@ -143,7 +143,7 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 ### 步骤 3：核对报告与多包重叠审计
 
 打开生成的 `report.json`，重点检查以下字段：
-- `missing_vanilla`：应为 `[]`（若有缺失，说明 `vanilla_dir` 不完整，重新跑 `dump_vanilla.py`）
+- `missing_base_assets`：应为 `[]`（若有缺失，说明 `base_dir` 不完整，重新跑 `export_base_assets.py`）
 - `has_antstate`：应为 `false`（表示所有地图动画库都已转为 `format=8` 差量，不再整库覆盖）
 - `uppercase_no_bundle`：记录原包里带大写字符且无 bundle 的条目（Frosty 会静默跳过这类条目，拆分工具已强制将输出的 handler 条目转为全小写）
 - `shuffled_ebx`：应为 `[]`（若非空，说明原包里存在字段表乱序的 EBX，可能引发游戏内异常）
@@ -166,7 +166,7 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 3. **局部微调小 Mod**：不碰共享表的改数值、改准镜、配备等单文件小 Mod 放在 `-Features` 之后，避免被功能包里的原版平衡微调覆盖。
 4. **（可选）至多 1 个未拆包的兵种整包**：放在最底部，由内置 `FbmodOverlay` 自动读取其 `kits/*` 作底表并叠加全部新武器。
 
-> 若后续还会拆其他整包 Mod，建议保留并长期复用这个固定的 `vanilla_1386013` 目录（下次直接把 `--out` 和 `--vanilla-dir` 指向它即可增量复用）；不再需要时可随时删除以释放磁盘空间（拆包产物本身不依赖它）。
+> 若后续还会拆其他整包 Mod，建议保留并长期复用这个固定的 `base_assets_1386013` 目录（下次直接把 `--out` 和 `--base-dir` 指向它即可增量复用）；不再需要时可随时删除以释放磁盘空间（拆包产物本身不依赖它）。
 
 ---
 
@@ -187,7 +187,105 @@ python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
 
 ---
 
-## 五、已知限制与排错速查
+## 六、多模块自由拆包、冲突体检与本地 UI 工具
+
+除经典的“武器 + 功能”二分模式外，工具现已支持**入库前冲突体检 + 1~7 功能模块自由拆包 + 零依赖本地 Web UI**。
+
+### 1. 启动本地可视化界面（推荐）
+- **免安装 Python 自动启动（方案 A）**：直接双击运行 `plugin\BF1WeaponBase\tools\split_mod_gui.bat`。若电脑上已安装 Python（自动跳过 Microsoft Store 占位符）会直接秒开；若未安装 Python，首次运行会自动从官方/镜像源下载约 11 MB 的绿色免安装版 Python `3.12.10` 解压到同级 `_py_embed\` 目录（不写注册表、不修改系统，`_py_embed\` 不会进入 Git 仓库），之后双击即可直接启动。
+- **打包独立单文件 EXE（方案 B，适合 Release 分发）**：普通玩家也可直接分发无依赖的 `BF1ModSplitter.exe`，由开发者执行以下命令生成：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\plugin\BF1WeaponBase\tools\build_gui_exe.ps1 -InstallPyInstaller
+  ```
+- **命令行直接启动**：
+  ```powershell
+  python -B .\plugin\BF1WeaponBase\tools\split_mod_gui.py
+  ```
+
+界面会自动在默认浏览器打开（仅依赖 Python 标准库，配置记忆保存在 `%LOCALAPPDATA%\BF1WeaponBase\gui_prefs.json`），提供完整流程：
+1. **路径配置与批量选择**：支持原生文件/目录选择框填写 Frosty Mod Manager 安装目录（自动读取其中的 `Mods\bf1`）、战地 1 `ModData` 目录（例如 `D:\Program Files (x86)\Steam\steamapps\common\Battlefield 1\ModData`）、单个文件或**整个待处理文件夹**（可选包含子目录，批量勾选 `.fbmod` 与 `.fbproject`）、游戏基准资产目录与拆包输出目录。
+   - `.fbproject` **两级支持**：无需 Frosty Editor 即可直接参与冲突体检与 1~7 模块扫描；如另行填写 Frosty Editor 目录与《战地 1》游戏目录，工具会通过 [ProjectExport.cs](tools/ProjectExport.cs) 自动编译导出为 `.fbmod` 并无缝完成直放或拆包。
+2. **Mod Manager 已有模组列表与冲突体检**：支持 4 种比对范围：
+   - Mod Manager 目录下全部 `.fbmod`
+   - `Default` 预设已启用的 `.fbmod`（自动读取 Frosty 配置）
+   - `ModData` 下的其它预设目录（自动列出 `ModData` 子目录与 Frosty 预设名，选中如 `ModData\Editor` 或自定义预设后会自动映射并勾选该预设启用的 `.fbmod`；也支持直接选择含 `.fbmod` 的自定义目录）
+   - 从完整列表（显示 `文件名 (ModTitle)` 及启用状态）中手动勾选比对，提供全选/全不选按钮且切换模式时自动同步勾选状态
+   - **若无冲突**：显示绿色提示并提供「无需拆包，直接复制到 Mod Manager 目录」一键直放按钮。
+3. **模块扫描与自由勾选导出**：展示 1~7 模块内容统计与跨模块硬耦合提醒，支持勾选主模块或展开勾选 `.new` / `.modified` 子标签。
+4. **标题后缀、文件说明、输出 `README.md` 与防冲突提醒**：拆出的每个 `.fbmod` 内部 `ModTitle` 均自动追加 `[模块后缀 - 模块名]`（如 `[1_Weapons - 武器与配备相关]`），内部 `Description` 写入该包的功能与处理器说明；每次拆包同时会在输出目录自动生成 `README.md` 详述所有导出结果，并在界面和终端醒目提醒你**移除或取消勾选原始 Mod**，避免原包与拆分包同时启用导致冲突。
+
+### 2. 1~7 模块分类与子标签
+
+| 编号 | 模块键名 | 名称 | 子标签 | 说明 |
+| :---: | --- | --- | --- | --- |
+| 1 | `weapons` | 武器与配备相关 | `weapons.new` / `weapons.modified` | 新增武器、配备、配件、槽位、皮肤、枪声/专属图标及对已有武器与配备模型/逻辑的改造 |
+| 2 | `maps` | 地图资源相关 | `maps.assets` / `maps.config` | 地图场景资源、地形光照及关卡加载配置 |
+| 3 | `characters` | 兵种与角色模型相关 | `characters.new` / `characters.modified` | 新增角色模型、新建兵种槽位与英雄单位、兵种天赋/专长及对已有角色模型的改造 |
+| 4 | `voices` | 角色语音相关 | `voices` | 士兵喊话、角色台词与播报员语音 |
+| 5 | `vehicles` | 载具与重装备相关 | `vehicles.new` / `vehicles.modified` | 新增载具、重装备及对已有载具的改造 |
+| 6 | `audio_ui` | 背景音与图标/UI | `audio.bgm` / `ui.icons` | 背景音乐、全局音效、图标与界面贴图 |
+| 7 | `features` | 其它功能 | `features` | 未勾选的模块以及全局规则、平衡与杂项（兜底） |
+
+**拆分的两种常见用法**：
+- **只让其中几项生效**：例如只想要某个 Mod 的武器或兵种与角色模型，拆包时只勾选 `1` 或 `3` 并加上 `--no-features`（不生成 `7_Features` 兜底包），导出后在 Mod Manager 仅启用对应子包，其余功能完全不生效。
+- **剔除 1~6 中的某几项功能**：勾选全部 `1~6` 导出后，在 Frosty Mod Manager 中**取消勾选不需要的那几个子包**即可剔除（或拆包时直接不勾对应项并配合 `--no-features`）。
+
+> 跨模块依赖默认使用 `--shared-policy duplicate`（每个模块独立自洽，并自动广播幂等的 `max_i32` 显存/图集池提升，保证在 Mod Manager 中只启用任意单个拆分包、不启用 `7_Features` 也能正常运行）；若检测到重复体积超过 100 MB，会提示可切换为 `--shared-policy shared`（抽离 `0_Shared.fbmod`）。硬耦合的新增依赖（例如新增角色硬引用的新增语音）会在单选源模块时自动保留，同时**不会**拉入其它模块对已有资产的修改。
+
+### 3. 新增 CLI 参数速查
+
+```powershell
+# 透视整包模块构成与跨模块硬耦合依赖
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py --inspect --input ".\ModA.fbmod"
+
+# 列出 Mod Manager 目录下所有文件名 + (ModTitle) 与 Default 启用状态
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py --list-mods --manager-dir "D:\FrostyTool\FrostyModManager"
+
+# 入库前冲突体检（无冲突时自动直接复制进 Mods\bf1）
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
+  --check-conflicts --copy-if-clean `
+  --input ".\NewMod.fbmod" `
+  --manager-dir "D:\FrostyTool\FrostyModManager" `
+  --compare-mode default
+
+# 多模块自由拆包（示例：只导出纯新增武器与角色语音，其余归入 7_Features）
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
+  --input ".\ModA.fbmod" `
+  --base-dir ".\base_1386013" `
+  --out-dir ".\split_out" `
+  --modules "weapons.new,voices" `
+  --shared-policy duplicate
+
+# 多包融合（无冲突 Mod 融合成 7 类包；冲突 Mod 整包隔离单独输出；超 2 GB 自动分片 _1 / _2）
+python -B .\plugin\BF1WeaponBase\tools\split_mod.py `
+  --fuse --inputs ".\ModA.fbmod" ".\ModB.fbmod" ".\ModC.fbmod" `
+  --base-dir ".\base_1386013" `
+  --out-dir ".\fused_out" `
+  --fuse-name Fused `
+  --max-part-mb 2048
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--base-dir` | 游戏基准资产目录 |
+| `--inspect` | 只读扫描模块 1~7 分布与硬耦合依赖 |
+| `--modules <列表>` | 逗号分隔的编号/模块键名/子标签或 `all`；不传则保持经典二分模式 |
+| `--no-features` | 不输出 `7_Features.fbmod` 兜底包 |
+| `--shared-policy <策略>` | 跨模块共享只读资产策略：`duplicate`（默认）/ `shared` / `fallback` |
+| `--fuse` / `--inputs` | 多包融合模式 / 指定多个输入 `.fbmod`；自动无损合并 `H_TABLE`/`H_MVDB`/`H_TEXT`/`BWT1`/`BWL8`，遇到不可合并冲突则将该 Mod **整包隔离**（其全部功能不进入融合包，单独输出为「冲突独立包」） |
+| `--fuse-name` | `--fuse` 模式的输出文件名前缀（默认 `Fused`） |
+| `--max-part-mb` | `--fuse` 模式的单包体积上限（MB，`0` 为不限制；超限时自动拆分为 `_1.fbmod`、`_2.fbmod` ...，`bundle` 与合并处理器保留在第 1 片） |
+| `--manager-dir` / `--mods-dir` | Frosty Mod Manager 安装目录 / 《战地 1》模组目录 |
+| `--compare-mode` | 冲突比对范围：`all` / `default` / `custom` / `selected` |
+| `--compare-dir` / `--compare-files` | `custom` 模式的自定义目录 / `selected` 模式的指定文件 |
+| `--check-conflicts` / `--copy-if-clean` | 冲突体检 / 无冲突时直接复制到模组目录 |
+| `--list-mods` | 列出模组目录下所有 `文件名 (ModTitle)` 及启用状态 |
+
+> **输出说明文件**：每次拆包或融合都会在 `--out-dir` 自动生成 `README.md`。融合模式下会明确列出「✅ 无冲突已融合」与「⚠️ 存在冲突已整包隔离」两份名单，并附带完整冲突位置明细表（资源类型、路径、中文冲突原因、涉及 Mod），Web UI 结果区也会同步展示。
+
+---
+
+## 七、已知限制与排错速查
 
 | 现象 / 报错 | 原因与处理 |
 | --- | --- |

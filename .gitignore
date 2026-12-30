@@ -25,6 +25,8 @@
 !/plugin/BF1WeaponBase/src/*.cs
 !/plugin/BF1WeaponBase/tools/*.cs
 !/plugin/BF1WeaponBase/tools/*.py
+!/plugin/BF1WeaponBase/tools/split_mod_gui.bat
+!/plugin/BF1WeaponBase/tools/build_gui_exe.ps1
 !/tests/test_registration.py
 !/plugin/BF1WeaponBase/REGISTRATION.md
 !/plugin/BF1WeaponBase/COEXISTENCE.md
