@@ -49,6 +49,11 @@ class ClassifyRecordTagTests(unittest.TestCase):
     def test_elite_deploy_emotes_and_ui_loading_rules(self):
         self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "bf1bot/elitedeploy/antitank", flags=0x08)), "characters.new")
         self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "sound/core/soldier/emotes/deathscreams/mp_3p")), "voices")
+        self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "sound/core/soldier/events/soldier_event_breathcontrol")), "voices")
+        self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "lodgroups/vegetation_foresttree")), "maps.assets")
+        self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "ui/ingame/deploy/deployfactiontextures")), "ui.icons")
+        self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "webbrowser/fonts/futuramaxibook-tc-origin")), "ui.icons")
+        self.assertEqual(split_mod.classify_record_tag(_rec("res", "gameplay/emblems/decals_sp")), "ui.icons")
         self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "ui/ingame/customization/lightrigs/mp_forest/rig")), "ui.icons")
         self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "ui/shared/logic/uioperationfactionstrings_brusilov")), "ui.icons")
         self.assertEqual(split_mod.classify_record_tag(_rec("ebx", "ui/r33_solo6/loadinghints_alps_r33")), "ui.icons")

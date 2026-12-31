@@ -1663,7 +1663,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
     is_new = _is_added_record(rec, added_ebx_names)
 
     # 1. Voices (kept separately selectable by design)
-    if any(p in nc for p in ("sound/vo/", "/vo/", "audio/vo/", "voiceover", "/dialogue/", "/chatter/", "/announcer/", "sound/core/soldier/emotes/")):
+    if any(p in nc for p in ("sound/vo/", "/vo/", "audio/vo/", "voiceover", "/dialogue/", "/chatter/", "/announcer/", "sound/core/soldier/emotes/", "sound/core/soldier/events/")):
         return "voices"
 
     # 2. Weapons (including weapon/optics/accessory audio, gadgets & UI icons)
@@ -1753,7 +1753,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
     if is_level_description(nc) or is_level_data(nc):
         return "maps.config"
     if (
-        nc.startswith(("levels/", "terrain/", "props/", "architecture/", "environments/", "sky/", "lighting/", "artassets/"))
+        nc.startswith(("levels/", "terrain/", "props/", "architecture/", "environments/", "sky/", "lighting/", "artassets/", "lodgroups/vegetation_"))
         or "/levels/" in nc
         or "/artassets/" in nc
     ):
@@ -1778,8 +1778,11 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
                 "ui/frontend/",
                 "ui/images/",
                 "ui/ingame/customization/lightrigs/",
+                "ui/ingame/deploy/",
                 "ui/shared/logic/uioperationfactionstrings_",
                 "/loadinghints_",
+                "webbrowser/fonts/",
+                "gameplay/emblems/",
             )
         )
         or (kind == "res" and rec.get("res_type") == 0x957C32B1 and nc.startswith("ui/"))
