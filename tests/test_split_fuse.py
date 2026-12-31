@@ -1224,6 +1224,269 @@ class FuseModsTests(unittest.TestCase):
         self.assertEqual(ref_v, 0x80000000 | 2)
         self.assertEqual(mag_v, 20)
 
+    def _make_material_grid_ebx(
+        self,
+        *,
+        mim: list[int],
+        n_mats: int,
+        imports: list[bytes],
+        extra_insts: list[tuple[int, int]] | None = None,
+        mprop_ptrs: dict[int, list[int]] | None = None,
+        grid_ptrs: dict[tuple[int, int], list[int]] | None = None,
+    ) -> bytes:
+        """Build a minimal Frosty EBX v2 MaterialGridData asset for 3-way merge testing."""
+        extra_insts = extra_insts or []
+        mprop_ptrs = mprop_ptrs or {}
+        grid_ptrs = grid_ptrs or {}
+
+        names_list = [
+            "MaterialGridData", "DefaultMaterial", "DefaultMaterialIndex",
+            "MaterialPairs", "MaterialIndexMap", "MaterialProperties", "InteractionGrid",
+            "MatDecl", "Val",
+            "MaterialRelationPropertyPair", "PhysicsPropertyProperties", "PhysicsMaterialProperties",
+            "MaterialInteractionGridRow", "Items",
+            "MaterialRelationPropertyData", "Tag", "Ref",
+            "array", "member",
+        ]
+        names_blob = b"\0".join(n.encode("ascii") for n in names_list) + b"\0"
+
+        # Class indices:
+        # 0: MaterialGridData (sz=36: +8 DefaultMaterial(4), +12 DefaultMaterialIndex(4),
+        #                      +16 MaterialPairs(4), +20 MaterialIndexMap(4),
+        #                      +24 MaterialProperties(4), +28 InteractionGrid(4), pad 4)
+        # 1: MatDecl (struct, sz=4)
+        # 2: MaterialPropertyPair (struct, sz=8)
+        # 3: MaterialInteractionGridRow (struct, sz=4)
+        # 4: MaterialRelationPropertyData (internal inst, sz=16: +8 Tag(4), +12 Ref(4))
+        # 5: array<uint32>
+        # 6: array<ptr>
+        # 7: array<MaterialPropertyPair>
+        # 8: array<MaterialInteractionGridRow>
+        fields = [
+            # MaterialGridData (0..5)
+            (_djb2("DefaultMaterial"), 2 << 4, 1, 8),
+            (_djb2("DefaultMaterialIndex"), 16 << 4, 0, 12),
+            (_djb2("MaterialPairs"), 4 << 4, 5, 16),
+            (_djb2("MaterialIndexMap"), 4 << 4, 5, 20),
+            (_djb2("MaterialProperties"), 4 << 4, 7, 24),
+            (_djb2("InteractionGrid"), 4 << 4, 8, 28),
+            # MatDecl (6)
+            (_djb2("Val"), 16 << 4, 0, 0),
+            # MaterialPropertyPair (7..8)
+            (_djb2("PhysicsPropertyProperties"), 4 << 4, 6, 0),
+            (_djb2("PhysicsMaterialProperties"), 4 << 4, 6, 4),
+            # MaterialInteractionGridRow (9)
+            (_djb2("Items"), 4 << 4, 7, 0),
+            # MaterialRelationPropertyData (10..11)
+            (_djb2("Tag"), 15 << 4, 0, 8),
+            (_djb2("Ref"), 3 << 4, 0, 12),
+            # array<uint32> (12)
+            (_djb2("member"), 16 << 4, 0, 0),
+            # array<ptr> (13)
+            (_djb2("member"), 3 << 4, 0, 0),
+            # array<MaterialPropertyPair> (14)
+            (_djb2("member"), 2 << 4, 2, 0),
+            # array<MaterialInteractionGridRow> (15)
+            (_djb2("member"), 2 << 4, 3, 0),
+        ]
+        classes = [
+            ("MaterialGridData", 0, 6, 4, 0, 36),
+            ("MatDecl", 6, 1, 4, 0, 4),
+            ("MaterialRelationPropertyPair", 7, 2, 4, 0, 8),
+            ("MaterialInteractionGridRow", 9, 1, 4, 0, 4),
+            ("MaterialRelationPropertyData", 10, 2, 4, 0, 16),
+            ("array", 12, 1, 4, 0, 4),
+            ("array", 13, 1, 4, 0, 4),
+            ("array", 14, 1, 4, 0, 4),
+            ("array", 15, 1, 4, 0, 4),
+        ]
+
+        body = bytearray()
+        arrays: list[tuple[int, int, int]] = [(0, 0, 0)]
+
+        def _add_arr(raw: bytes, cnt: int, cls_idx: int) -> int:
+            if cnt == 0:
+                return 0
+            # Pad so data starts at 16B boundary with 4B count prefix at ao - 4
+            pad = (16 - ((len(body) + 4) % 16)) % 16
+            body.extend(b"\0" * pad)
+            body.extend(struct.pack("<I", cnt))
+            ao = len(body)
+            body.extend(raw)
+            arrays.append((ao, cnt, cls_idx))
+            return len(arrays) - 1
+
+        mim_ai = _add_arr(struct.pack(f"<{len(mim)}I", *mim), len(mim), 5)
+
+        mp_entries = bytearray()
+        for i in range(n_mats):
+            ptrs = mprop_ptrs.get(i, [])
+            p_ai = _add_arr(struct.pack(f"<{len(ptrs)}I", *ptrs), len(ptrs), 6) if ptrs else 0
+            mp_entries.extend(struct.pack("<II", p_ai, 0))
+        mp_ai = _add_arr(bytes(mp_entries), n_mats, 7)
+
+        row_ais: list[int] = []
+        for r in range(n_mats):
+            row_buf = bytearray()
+            for c in range(n_mats):
+                ptrs = grid_ptrs.get((r, c), [])
+                c_ai = _add_arr(struct.pack(f"<{len(ptrs)}I", *ptrs), len(ptrs), 6) if ptrs else 0
+                row_buf.extend(struct.pack("<II", c_ai, 0))
+            row_ais.append(_add_arr(bytes(row_buf), n_mats, 7))
+        ig_ai = _add_arr(struct.pack(f"<{len(row_ais)}I", *row_ais), n_mats, 8)
+        _pad16(body)
+
+        # Instances: 1 exported MaterialGridData + 1 stock internal + extra internal
+        n_internal = 1 + len(extra_insts)
+        insts = [(0, 1), (4, n_internal)]
+        objs = bytearray()
+        # Exported MaterialGridData: 16B GUID + (36-8)=28B payload
+        objs.extend(b"\xCC" * 16)
+        objs.extend(struct.pack("<IIIIIII", 1, 0, 0, mim_ai, mp_ai, ig_ai, 0))
+        # Stock internal instance (index 2, 1-based): (16-8)=8B payload
+        objs.extend(struct.pack("<iI", 100, 0x80000000 | 0))
+        for tag, ref_ptr in extra_insts:
+            objs.extend(struct.pack("<iI", tag, ref_ptr))
+        _pad16(objs)
+
+        des = bytearray(names_blob)
+        for fh, ft, fcls, foff in fields:
+            des.extend(struct.pack("<IHHII", fh, ft, fcls, foff, 0))
+        for cname, fs, fc, align, typ, sz in classes:
+            des.extend(struct.pack("<IIBBHHH", _djb2(cname), fs, fc, align, typ, sz, 0))
+        for cidx, cnt in insts:
+            des.extend(struct.pack("<HH", cidx, cnt))
+        _pad16(des)
+
+        arr_tbl = bytearray()
+        for off, cnt, typ in arrays:
+            arr_tbl.extend(struct.pack("<III", off, cnt, typ))
+        _pad16(arr_tbl)
+
+        pre = bytearray(64)
+        for im in imports:
+            pre.extend(im)
+        pre.extend(des)
+        pre.extend(arr_tbl)
+        _pad16(pre)
+
+        strs = bytearray(b"\0")
+        _pad16(strs)
+
+        struct.pack_into("<4I", pre, 0, 0x0FB2D1CE, len(pre), len(strs) + len(objs) + len(body), len(imports))
+        struct.pack_into("<6H", pre, 16, len(insts), 1, 0, len(classes), len(fields), len(names_blob))
+        struct.pack_into("<3I", pre, 28, len(strs), len(arrays), len(objs))
+        return bytes(pre + strs + objs + body)
+
+    def test_material_grid_three_way_merge_and_collision(self) -> None:
+        imp0 = b"\x10" * 32
+        imp_a = b"\xA0" * 32
+        imp_b = b"\xB0" * 32
+
+        stock = self._make_material_grid_ebx(
+            mim=[0, 1, 0, 0],
+            n_mats=2,
+            imports=[imp0],
+            mprop_ptrs={1: [2]},
+            grid_ptrs={(0, 1): [2]},
+        )
+        # Mod A adds material 2 at MaterialIndexMap[2] + 1 internal instance (ptr=3) + imp_a
+        mod_a = self._make_material_grid_ebx(
+            mim=[0, 1, 2, 0],
+            n_mats=3,
+            imports=[imp0, imp_a],
+            extra_insts=[(201, 0x80000000 | 1)],
+            mprop_ptrs={1: [2], 2: [3]},
+            grid_ptrs={(0, 1): [2], (2, 0): [3]},
+        )
+        # Mod B adds material 2 at MaterialIndexMap[3] + 1 internal instance (ptr=3) + imp_b
+        mod_b = self._make_material_grid_ebx(
+            mim=[0, 1, 0, 2],
+            n_mats=3,
+            imports=[imp0, imp_b],
+            extra_insts=[(301, 0x80000000 | 1)],
+            mprop_ptrs={1: [2], 2: [3]},
+            grid_ptrs={(0, 1): [2], (0, 2): [3]},
+        )
+        # Mod C collides on MaterialIndexMap[2]
+        mod_c = self._make_material_grid_ebx(
+            mim=[0, 1, 2, 0],
+            n_mats=3,
+            imports=[imp0, imp_b],
+            extra_insts=[(401, 0x80000000 | 1)],
+            mprop_ptrs={1: [2], 2: [3]},
+            grid_ptrs={(0, 1): [2]},
+        )
+
+        for order in ([mod_a, mod_b], [mod_b, mod_a]):
+            merged, st = split_mod.try_three_way_merge_ebx(stock, order)
+            self.assertIsNotNone(merged, st)
+            self.assertEqual(st["status"], "merged")
+            self.assertEqual(st["mode"], "material_grid")
+            self.assertEqual(st["materials_stock"], 2)
+            self.assertEqual(st["materials_merged"], 4)
+            self.assertEqual(st["instances_added"], 2)
+            p = split_mod.parse_ebx(merged)
+            self.assertEqual(len(p["imports"]), 3)
+            self.assertIn(imp_a, p["imports"])
+            self.assertIn(imp_b, p["imports"])
+            for ao, cnt, _ in p["arrays"]:
+                if cnt > 0:
+                    self.assertEqual(ao % 16, 0)
+                    self.assertEqual(struct.unpack_from("<I", p["body"], ao - 4)[0], cnt)
+
+        # True MaterialIndexMap slot collision must fail cleanly
+        merged_bad, st_bad = split_mod.try_three_way_merge_ebx(stock, [mod_a, mod_c])
+        self.assertIsNone(merged_bad)
+        self.assertEqual(st_bad["status"], "ebx_field_conflict")
+
+    def test_design_patterns_factory_builder_registries(self) -> None:
+        # 1) ModReaderFactory
+        with self.assertRaises(ValueError):
+            split_mod.ModReaderFactory.open(Path("unsupported.xyz"))
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "sample.fbmod"
+            _write_fbmod(p, [{"kind": "ebx", "name": "weapons/x", "payload": _make_cas_raw(b"123"), "size": 3}], title="S")
+            rdr = split_mod.ModReaderFactory.open(p)
+            self.assertIsInstance(rdr, split_mod.FbmodReader)
+            self.assertEqual(len(rdr.records), 1)
+
+        # 2) EbxBinaryBuilder
+        stock = self._make_weapon_ebx(rof=450.0, mag=5, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+        p_stock = split_mod.parse_ebx(stock)
+        c_stock, i_stock = split_mod.walk_ebx_instances(p_stock)
+        builder = split_mod.EbxBinaryBuilder(p_stock, c_stock, i_stock)
+        imp_new = b"\xEE" * 32
+        idx1 = builder.add_import(imp_new)
+        idx2 = builder.add_import(imp_new)
+        self.assertEqual(idx1, idx2)
+        arr_i = builder.append_array(3, 1, struct.pack("<ff", 42.0, 1.5))
+        self.assertGreater(arr_i, 0)
+        rebuilt = builder.build()
+        p_reb = split_mod.parse_ebx(rebuilt)
+        self.assertEqual(len(p_reb["imports"]), 2)
+        ao, cnt, _ = p_reb["arrays"][arr_i]
+        self.assertEqual(cnt, 1)
+        self.assertEqual(ao % 16, 0)
+        self.assertEqual(struct.unpack_from("<I", p_reb["body"], ao - 4)[0], 1)
+
+        # 3) EBX_MERGER_REGISTRY strategy chain ordering & extensibility
+        names = [s.name for s in split_mod.EBX_MERGER_REGISTRY.strategies]
+        self.assertEqual(names, ["material_grid", "inplace_additive", "semantic_fallback"])
+
+        # 4) HANDLER_MERGER_REGISTRY dispatch
+        for h in (split_mod.H_TABLE, split_mod.H_MVDB, split_mod.H_TEXT, split_mod.H_FROSTY_LOC, split_mod.H_TEX, split_mod.H_ANT):
+            self.assertIsNotNone(split_mod.HANDLER_MERGER_REGISTRY.get(h))
+        res_none, st_unk = split_mod.HANDLER_MERGER_REGISTRY.merge_group(0xDEADBEEF, [b"a", b"b"], "owner")
+        self.assertIsNone(res_none)
+        self.assertEqual(st_unk["status"], "unknown_handler")
+
+        # 5) CONFLICT_POLICY_REGISTRY
+        self.assertIsInstance(split_mod.CONFLICT_POLICY_REGISTRY.resolve("asset"), split_mod.AssetConflictPolicy)
+        self.assertIsInstance(split_mod.CONFLICT_POLICY_REGISTRY.resolve("whole_mod"), split_mod.WholeModConflictPolicy)
+        with self.assertRaises(ValueError):
+            split_mod.CONFLICT_POLICY_REGISTRY.resolve("invalid_policy")
+
 
 if __name__ == "__main__":
     unittest.main()

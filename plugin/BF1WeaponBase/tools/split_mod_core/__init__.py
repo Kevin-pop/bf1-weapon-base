@@ -1,0 +1,23 @@
+"""Modular core package for BF1 Frosty .fbmod/.fbproject splitting, conflict checking, and fusion.
+
+Architecture & Design Patterns:
+  - `constants.py`  : Shared Frosty hashes, magic numbers, and 7-module taxonomy.
+  - `binary_io.py`  : CAS/LZ4 codecs, readers, streaming writer, and `ModReaderFactory`.
+  - `ebx_codec.py`  : EBX v2 parser/walker and `EbxBinaryBuilder` (Builder pattern).
+  - `ebx_merger.py` : `EbxMergeStrategy` + `EbxMergerRegistry` (Strategy + Chain of Responsibility).
+  - `handlers.py`   : Custom handler differs + `HandlerMergerRegistry` (Factory + Registry).
+  - `classifier.py` : Record classifier and dependency graph analyzer.
+  - `conflicts.py`  : Mod inspector, Frosty Manager integration, and conflict checker.
+  - `fuser.py`      : Multi-mod fusion engine + `ConflictPolicyRegistry` (Strategy pattern).
+  - `splitter.py`   : Single-mod splitter and README generator.
+"""
+from .constants import *  # noqa: F401, F403
+from .binary_io import *  # noqa: F401, F403
+from .ebx_codec import *  # noqa: F401, F403
+from .ebx_merger import *  # noqa: F401, F403
+from .handlers import *  # noqa: F401, F403
+from .classifier import *  # noqa: F401, F403
+from .conflicts import *  # noqa: F401, F403
+from .packaging import *  # noqa: F401, F403
+from .fuser import *  # noqa: F401, F403
+from .splitter import *  # noqa: F401, F403
