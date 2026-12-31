@@ -2442,6 +2442,8 @@ PREF_KEYS.forEach(id => {
   document.getElementById(id).addEventListener("input", scheduleSavePrefs);
 });
 
+let prefsLoaded = false;
+
 async function loadPrefs() {
   try {
     const p = await api("/api/prefs");
@@ -2474,10 +2476,13 @@ async function loadPrefs() {
     updateEnvSummary();
     updateSharedPolicyHint();
     switchView("split", true);
+  } finally {
+    prefsLoaded = true;
   }
 }
 
 async function savePrefs() {
+  if (!prefsLoaded) return;
   updateEnvSummary();
   updateViewUI();
   const body = {};
