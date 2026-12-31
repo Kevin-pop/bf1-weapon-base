@@ -1109,6 +1109,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .footer-scope { font-size: 12px; font-weight: 600; color: var(--text-strong); white-space: nowrap; }
   .footer-opts { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #475569; }
   .footer-opts label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  .shared-box {
+    margin: 9px 0 2px; padding: 9px 12px; border-radius: 8px;
+    background: #fffbeb; border: 1.5px solid #f59e0b;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px;
+  }
+  .shared-box-main { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .shared-box-desc { flex-basis: 100%; font-size: 12px; color: #78350f; line-height: 1.55; }
   .footer-shared-note {
     font-size: 11.5px; color: var(--warn-text);
     background: var(--warn-bg); border: 1px solid var(--warn-border);
@@ -1624,6 +1631,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div id="modules_hint_line" class="hint-line">
         先点「分析包含内容」查看分类：勾选大项（如 [3]）导出合并包（-3_Characters）；改勾下方子项（如 3a / 3b）则单独拆出 -3a_CharactersNew / -3b_CharactersModified，其余内容自动归入 -7_Features。
       </div>
+      <div id="footer_split_opts" class="shared-box">
+        <label class="shared-box-main">
+          <input type="checkbox" id="use_shared_base" />
+          <strong>启用 0_Shared 共享底座</strong> <span class="badge-opt">可选</span>
+        </label>
+        <button type="button" class="btn-help" title="查看 0_Shared 说明" onclick="openGuideModal()">?</button>
+        <div class="shared-box-desc">
+          勾选后，几个子包共用的新增资产只存一份在 <code>0_Shared.fbmod</code>，各子包合计体积更小；启用任意子包都<strong>必须同时启用</strong> <code>0_Shared.fbmod</code>。不勾选则每个子包各自带全，可任意单独启用但总体积更大。
+          下方各分类的条数/体积是分析总量，拆分后的实际包大小以输出结果为准。
+        </div>
+        <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
+      </div>
       <div class="toolbar">
         <button id="btn_inspect" type="button" class="btn-primary" style="min-width:112px;" onclick="inspectMod()">分析包含内容</button>
         <button type="button" onclick="selectAllPrimary(true)">全选 1~6</button>
@@ -1667,13 +1686,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <input type="hidden" id="output_mode" value="split" />
     <div class="footer-left">
       <span id="footer_scope_text" class="footer-scope"></span>
-      <div id="footer_split_opts" class="footer-opts">
-        <label>
-          <input type="checkbox" id="use_shared_base" /> 启用 0_Shared 共享底座 <span class="badge-opt">可选</span>
-        </label>
-        <button type="button" class="btn-help" title="查看 0_Shared 说明" onclick="openGuideModal()">?</button>
-        <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
-      </div>
     </div>
     <div class="footer-right">
       <button type="button" onclick="openOutDir()">打开保存目录</button>
