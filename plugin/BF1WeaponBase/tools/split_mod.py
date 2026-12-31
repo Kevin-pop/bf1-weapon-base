@@ -1663,7 +1663,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
     is_new = _is_added_record(rec, added_ebx_names)
 
     # 1. Voices (kept separately selectable by design)
-    if any(p in nc for p in ("sound/vo/", "/vo/", "audio/vo/", "voiceover", "/dialogue/", "/chatter/", "/announcer/")):
+    if any(p in nc for p in ("sound/vo/", "/vo/", "audio/vo/", "voiceover", "/dialogue/", "/chatter/", "/announcer/", "sound/core/soldier/emotes/")):
         return "voices"
 
     # 2. Weapons (including weapon/optics/accessory audio, gadgets & UI icons)
@@ -1724,6 +1724,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
                 "vehicle_custom_",
                 "vehiclecategories",
                 "inputconcepts_tank",
+                "gameplay/blueprintbundles/vehicle_",
             )
         )
     ):
@@ -1731,7 +1732,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
 
     # 4. Characters, soldier models, teams, specializations & new kit/hero slots (including character/kit UI icons)
     if (
-        nc.startswith(("characters/", "gameplay/characters/", "soldiers/", "gameplay/soldiers/", "gameplay/teams/", "gameplay/gamemodes/teams/", "gameplay/specializations/", "gameplay/perks/", "gameplay/traits/", "fx/soldier/"))
+        nc.startswith(("characters/", "gameplay/characters/", "soldiers/", "gameplay/soldiers/", "gameplay/teams/", "gameplay/gamemodes/teams/", "gameplay/specializations/", "gameplay/perks/", "gameplay/traits/", "fx/soldier/", "bf1bot/elitedeploy/"))
         or nc.startswith("gameplay/kits/")
         or (is_new and "/kits/" in nc)
         or (nc.startswith("ui/") and "/kits/" in nc)
@@ -1743,8 +1744,9 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
     if is_level_description(nc) or is_level_data(nc):
         return "maps.config"
     if (
-        nc.startswith(("levels/", "terrain/", "props/", "architecture/", "environments/", "sky/", "lighting/"))
+        nc.startswith(("levels/", "terrain/", "props/", "architecture/", "environments/", "sky/", "lighting/", "artassets/"))
         or "/levels/" in nc
+        or "/artassets/" in nc
     ):
         return "maps.assets"
 
@@ -1766,6 +1768,9 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
                 "ui/loading/",
                 "ui/frontend/",
                 "ui/images/",
+                "ui/ingame/customization/lightrigs/",
+                "ui/shared/logic/uioperationfactionstrings_",
+                "/loadinghints_",
             )
         )
         or (kind == "res" and rec.get("res_type") == 0x957C32B1 and nc.startswith("ui/"))
