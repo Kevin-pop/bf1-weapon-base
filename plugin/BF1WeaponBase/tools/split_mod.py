@@ -160,6 +160,25 @@ def decode_cas(raw: bytes, expected_size: int | None = None) -> bytes:
     return bytes(out)
 
 
+def encode_cas(data: bytes) -> bytes:
+    """Pack raw bytes into Frostbite CAS blocks (zlib kind=2 / uncompressed kind=0)."""
+    if not data:
+        return b""
+    out = bytearray()
+    block_size = 0x10000
+    for pos in range(0, len(data), block_size):
+        chunk = data[pos:pos + block_size]
+        unc = len(chunk)
+        z = zlib.compress(chunk, 6)
+        if len(z) < unc and len(z) <= 0xFFFFF:
+            out += struct.pack(">IBBH", unc, 2, 0x70 | (len(z) >> 16), len(z) & 0xFFFF)
+            out += z
+        else:
+            out += struct.pack(">IBBH", unc, 0, 0x70, 0)
+            out += chunk
+    return bytes(out)
+
+
 # ---------------------------------------------------------------------------
 # Streaming Frosty v5 .fbmod reader & writer
 # ---------------------------------------------------------------------------
@@ -3703,6 +3722,488 @@ def _shard_bucket_specs(
     return final_parts
 
 
+_EBX_SAFE_VALUE_WIDTHS: dict[int, int] = {
+    6: 32,   # Fixed String
+    8: 4,    # Enum
+    10: 1,   # Boolean
+    11: 1,   # Int8
+    12: 1,   # UInt8
+    13: 2,   # Int16
+    14: 2,   # UInt16
+    15: 4,   # Int32
+    16: 4,   # UInt32
+    17: 8,   # Int64
+    18: 8,   # UInt64
+    19: 4,   # Float32
+    20: 8,   # Float64
+    21: 16,  # Guid
+    22: 20,  # Sha1
+    23: 8,   # ResourceRef
+}
+
+_EBX_ELEM_WIDTH: dict[int, int] = {
+    **_EBX_SAFE_VALUE_WIDTHS,
+    3: 4,    # Pointer
+    4: 4,    # Array
+    7: 4,    # CString
+    9: 8,    # FileRef
+}
+
+
+def _ebx_inst_guid(ebx: dict, classes: list[dict], inst: tuple[int, int, str, int, int, bool]) -> bytes | None:
+    _, cidx, _, fbase, _, is_exp = inst
+    if not is_exp:
+        return None
+    align = max(classes[cidx]["align"], 1)
+    guid_off = fbase - (16 if align != 4 else 8)
+    if guid_off < 0 or guid_off + 16 > len(ebx["objs"]):
+        return None
+    return ebx["objs"][guid_off:guid_off + 16]
+
+
+def _ebx_is_inplace_variant(
+    stock: dict,
+    s_classes: list[dict],
+    s_insts: list[tuple[int, int, str, int, int, bool]],
+    s_guids: list[bytes | None],
+    mod: dict,
+    m_classes: list[dict],
+    m_insts: list[tuple[int, int, str, int, int, bool]],
+) -> bool:
+    if (
+        mod["rep"] != stock["rep"]
+        or mod["exp"] != stock["exp"]
+        or len(mod["objs"]) != len(stock["objs"])
+        or len(mod["body"]) != len(stock["body"])
+        or mod["arrays"] != stock["arrays"]
+        or mod["imports"] != stock["imports"]
+        or mod["strs"] != stock["strs"]
+        or m_insts != s_insts
+    ):
+        return False
+    for idx, inst in enumerate(m_insts):
+        if inst[5] and _ebx_inst_guid(mod, m_classes, inst) != s_guids[idx]:
+            return False
+    return True
+
+
+def _ebx_map_stock_to_base(
+    stock: dict,
+    s_classes: list[dict],
+    s_insts: list[tuple[int, int, str, int, int, bool]],
+    s_guids: list[bytes | None],
+    base: dict,
+    b_insts: list[tuple[int, int, str, int, int, bool]],
+) -> dict[int, int]:
+    """Map stock instance indices to base instance indices via GUIDs, pointer propagation, and 1-to-1 class counts."""
+    if base is stock:
+        return {i: i for i in range(len(s_insts))}
+
+    s_to_b: dict[int, int] = {}
+    claimed_b: set[int] = set()
+
+    # 1. Exact exported instance matching by (class_idx, 16-byte GUID)
+    b_exp_by_key: dict[tuple[int, bytes], int | None] = {}
+    for b_idx, inst in enumerate(b_insts):
+        if not inst[5]:
+            continue
+        g = _ebx_inst_guid(base, s_classes, inst)
+        if g is None:
+            continue
+        key = (inst[1], g)
+        if key in b_exp_by_key:
+            b_exp_by_key[key] = None  # ambiguous duplicate
+        else:
+            b_exp_by_key[key] = b_idx
+
+    queue: collections.deque[tuple[int, int]] = collections.deque()
+    for s_idx, inst in enumerate(s_insts):
+        if not inst[5]:
+            continue
+        g = s_guids[s_idx]
+        if g is None:
+            continue
+        b_idx = b_exp_by_key.get((inst[1], g))
+        if b_idx is not None and b_idx not in claimed_b:
+            s_to_b[s_idx] = b_idx
+            claimed_b.add(b_idx)
+            queue.append((s_idx, b_idx))
+
+    # 2. Propagate matches along internal pointer fields & pointer arrays
+    def _propagate_fields(cidx: int, s_buf: bytes, b_buf: bytes, s_base: int, b_base: int, depth: int = 0) -> None:
+        if depth > 32 or cidx < 0 or cidx >= len(s_classes):
+            return
+        for fname, ft, fcls, fdo in s_classes[cidx]["fields"]:
+            ftype = (ft >> 4) & 31
+            if fname == "$":
+                _propagate_fields(fcls, s_buf, b_buf, s_base, b_base, depth + 1)
+            elif ftype == 2:
+                _propagate_fields(fcls, s_buf, b_buf, s_base + fdo, b_base + fdo, depth + 1)
+            elif ftype == 3:
+                so = s_base + fdo
+                bo = b_base + fdo
+                if 0 <= so <= len(s_buf) - 4 and 0 <= bo <= len(b_buf) - 4:
+                    sp = struct.unpack_from("<I", s_buf, so)[0]
+                    bp = struct.unpack_from("<I", b_buf, bo)[0]
+                    if 1 <= sp <= len(s_insts) and 1 <= bp <= len(b_insts):
+                        st = sp - 1
+                        bt = bp - 1
+                        if s_insts[st][1] == b_insts[bt][1] and st not in s_to_b and bt not in claimed_b:
+                            s_to_b[st] = bt
+                            claimed_b.add(bt)
+                            queue.append((st, bt))
+            elif ftype == 4:
+                so = s_base + fdo
+                bo = b_base + fdo
+                if 0 <= so <= len(s_buf) - 4 and 0 <= bo <= len(b_buf) - 4:
+                    sai = struct.unpack_from("<I", s_buf, so)[0]
+                    bai = struct.unpack_from("<I", b_buf, bo)[0]
+                    if 0 < sai < len(stock["arrays"]) and 0 < bai < len(base["arrays"]):
+                        sao, sac, sacls = stock["arrays"][sai]
+                        bao, bac, bacls = base["arrays"][bai]
+                        if sao and bao and sac > 0 and bac >= sac and sacls == bacls and sacls < len(s_classes):
+                            af = s_classes[sacls]["fields"]
+                            if len(af) == 1:
+                                _, eft, efcls, _ = af[0]
+                                etype = (eft >> 4) & 31
+                                if etype == 3:
+                                    for k in range(sac):
+                                        p_s = sao + k * 4
+                                        p_b = bao + k * 4
+                                        if p_s + 4 <= len(stock["body"]) and p_b + 4 <= len(base["body"]):
+                                            sp = struct.unpack_from("<I", stock["body"], p_s)[0]
+                                            bp = struct.unpack_from("<I", base["body"], p_b)[0]
+                                            if 1 <= sp <= len(s_insts) and 1 <= bp <= len(b_insts):
+                                                st = sp - 1
+                                                bt = bp - 1
+                                                if s_insts[st][1] == b_insts[bt][1] and st not in s_to_b and bt not in claimed_b:
+                                                    s_to_b[st] = bt
+                                                    claimed_b.add(bt)
+                                                    queue.append((st, bt))
+                                elif etype == 2 and efcls < len(s_classes):
+                                    step = s_classes[efcls]["sz"]
+                                    if step > 0 and sao + sac * step <= len(stock["body"]) and bao + sac * step <= len(base["body"]):
+                                        for k in range(sac):
+                                            _propagate_fields(efcls, stock["body"], base["body"], sao + k * step, bao + k * step, depth + 1)
+
+    while queue:
+        s_idx, b_idx = queue.popleft()
+        _, cidx, _, s_fbase, _, _ = s_insts[s_idx]
+        _, _, _, b_fbase, _, _ = b_insts[b_idx]
+        _propagate_fields(cidx, stock["objs"], base["objs"], s_fbase, b_fbase, 0)
+
+    # 3. Fallback 1-to-1 matching for remaining internal instances whose class count matches exactly
+    s_rem: dict[int, list[int]] = collections.defaultdict(list)
+    b_rem: dict[int, list[int]] = collections.defaultdict(list)
+    for s_idx, inst in enumerate(s_insts):
+        if not inst[5] and s_idx not in s_to_b:
+            s_rem[inst[1]].append(s_idx)
+    for b_idx, inst in enumerate(b_insts):
+        if not inst[5] and b_idx not in claimed_b:
+            b_rem[inst[1]].append(b_idx)
+    for cidx, s_list in s_rem.items():
+        b_list = b_rem.get(cidx, [])
+        if len(s_list) == len(b_list):
+            for si, bi in zip(s_list, b_list):
+                s_to_b[si] = bi
+                claimed_b.add(bi)
+
+    return s_to_b
+
+
+def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[bytes | None, dict]:
+    """3-way merge 2+ modified EBX payloads against a stock EBX reference.
+
+    Supports:
+      - N in-place field-edit mods on the same stock EBX skeleton.
+      - 1 structurally-additive mod (e.g., adding new sight instances/imports/arrays)
+        plus N in-place field-edit mods (e.g., weapon stats/mag/damage/recoil).
+
+    Returns (merged_raw, stats) on success, or (None, {"status": reason}) on any
+    true field collision or unsafe structural conflict.
+    """
+    if not mod_raws:
+        return None, {"status": "ebx_merge_error"}
+    uniq_raws: list[bytes] = []
+    seen_raw: set[bytes] = set()
+    for r in mod_raws:
+        if r not in seen_raw:
+            seen_raw.add(r)
+            uniq_raws.append(r)
+    if len(uniq_raws) == 1:
+        return uniq_raws[0], {"status": "identical", "edits": 0}
+
+    try:
+        stock = parse_ebx(stock_raw)
+        s_classes, s_insts = walk_ebx_instances(stock)
+        s_guids = [_ebx_inst_guid(stock, s_classes, inst) for inst in s_insts]
+        parsed_mods: list[tuple[dict, list[dict], list[tuple[int, int, str, int, int, bool]]]] = []
+        for raw in uniq_raws:
+            m = parse_ebx(raw)
+            if m["nc"] != stock["nc"] or m["nf"] != stock["nf"]:
+                return None, {"status": "ebx_structural_conflict"}
+            m_classes, m_insts = walk_ebx_instances(m)
+            if m_classes != s_classes:
+                return None, {"status": "ebx_structural_conflict"}
+            parsed_mods.append((m, m_classes, m_insts))
+    except Exception:
+        return None, {"status": "ebx_merge_error"}
+
+    structural_indices: list[int] = []
+    inplace_indices: list[int] = []
+    for idx, (m, m_classes, m_insts) in enumerate(parsed_mods):
+        if _ebx_is_inplace_variant(stock, s_classes, s_insts, s_guids, m, m_classes, m_insts):
+            inplace_indices.append(idx)
+        else:
+            structural_indices.append(idx)
+
+    if len(structural_indices) > 1:
+        return None, {"status": "ebx_structural_conflict"}
+
+    if len(structural_indices) == 1:
+        base, _, b_insts = parsed_mods[structural_indices[0]]
+        merge_mode = "additive+inplace"
+    else:
+        base, b_insts = stock, s_insts
+        merge_mode = "inplace+inplace"
+
+    s_to_b = _ebx_map_stock_to_base(stock, s_classes, s_insts, s_guids, base, b_insts)
+    base_import_idx: dict[bytes, int] = {imp: i for i, imp in enumerate(base["imports"])}
+    same_strs = (base["strs"] == stock["strs"])
+
+    # Collected merged byte edits on base["objs"] and base["body"]
+    byte_edits: dict[tuple[str, int], int] = {}
+    field_edit_count = 0
+
+    for m_idx in inplace_indices:
+        m = parsed_mods[m_idx][0]
+        if m["raw"] == stock["raw"]:
+            continue
+
+        s_objs, m_objs, b_objs = stock["objs"], m["objs"], base["objs"]
+        s_body, m_body, b_body = stock["body"], m["body"], base["body"]
+        diff_objs = {i for i in range(len(s_objs)) if m_objs[i] != s_objs[i]}
+        diff_body = {i for i in range(len(s_body)) if m_body[i] != s_body[i]}
+        if not diff_objs and not diff_body:
+            continue
+
+        explained_objs: set[int] = set()
+        explained_body: set[int] = set()
+        mod_edits: list[tuple[str, int, bytes]] = []
+        abort_reason: str | None = None
+
+        def _record_edit(sec: str, s_off: int, b_off: int, new_bytes: bytes) -> None:
+            w = len(new_bytes)
+            if sec == "objs":
+                explained_objs.update(range(s_off, s_off + w))
+            else:
+                explained_body.update(range(s_off, s_off + w))
+            mod_edits.append((sec, b_off, new_bytes))
+
+        def _walk_field(
+            sec: str,
+            fname: str,
+            ft: int,
+            fcls: int,
+            s_off: int,
+            b_off: int | None,
+            depth: int,
+        ) -> None:
+            nonlocal abort_reason
+            if abort_reason is not None or depth > 32:
+                return
+            s_buf = s_objs if sec == "objs" else s_body
+            m_buf = m_objs if sec == "objs" else m_body
+            b_buf = b_objs if sec == "objs" else b_body
+            ftype = (ft >> 4) & 31
+
+            if fname == "$":
+                _walk_struct(sec, fcls, s_off, b_off, depth + 1)
+                return
+            if ftype == 2:
+                _walk_struct(sec, fcls, s_off, b_off, depth + 1)
+                return
+
+            if ftype in _EBX_SAFE_VALUE_WIDTHS:
+                w = _EBX_SAFE_VALUE_WIDTHS[ftype]
+                if s_off < 0 or s_off + w > len(s_buf):
+                    return
+                sv = s_buf[s_off:s_off + w]
+                mv = m_buf[s_off:s_off + w]
+                if mv == sv:
+                    return
+                if b_off is None or b_off < 0 or b_off + w > len(b_buf):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                bv = b_buf[b_off:b_off + w]
+                if bv != sv and bv != mv:
+                    abort_reason = "ebx_field_conflict"
+                    return
+                _record_edit(sec, s_off, b_off, mv)
+                return
+
+            if ftype == 3:  # Pointer (4B)
+                if s_off < 0 or s_off + 4 > len(s_buf):
+                    return
+                sp = struct.unpack_from("<I", s_buf, s_off)[0]
+                mp = struct.unpack_from("<I", m_buf, s_off)[0]
+                if mp == sp:
+                    return
+                if b_off is None or b_off < 0 or b_off + 4 > len(b_buf):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                # Only allow null or external-import pointer edits from in-place mods
+                if mp != 0 and not (mp & 0x80000000):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                bp = struct.unpack_from("<I", b_buf, b_off)[0]
+
+                def _same_ptr_s_b() -> bool:
+                    if sp == 0 and bp == 0:
+                        return True
+                    if (sp & 0x80000000) and (bp & 0x80000000):
+                        si = sp & 0x7FFFFFFF
+                        bi = bp & 0x7FFFFFFF
+                        return si < len(stock["imports"]) and bi < len(base["imports"]) and stock["imports"][si] == base["imports"][bi]
+                    if 1 <= sp <= len(s_insts) and 1 <= bp <= len(b_insts):
+                        return s_to_b.get(sp - 1) == (bp - 1)
+                    return False
+
+                if mp == 0:
+                    new_bp = 0
+                    b_matches_m = (bp == 0)
+                else:
+                    mi = mp & 0x7FFFFFFF
+                    if mi >= len(stock["imports"]):
+                        abort_reason = "ebx_structural_conflict"
+                        return
+                    imp32 = stock["imports"][mi]
+                    bi_target = base_import_idx.get(imp32)
+                    if bi_target is None:
+                        abort_reason = "ebx_structural_conflict"
+                        return
+                    new_bp = 0x80000000 | bi_target
+                    b_matches_m = (bp == new_bp)
+
+                if not _same_ptr_s_b() and not b_matches_m:
+                    abort_reason = "ebx_field_conflict"
+                    return
+                _record_edit(sec, s_off, b_off, struct.pack("<I", new_bp))
+                return
+
+            if ftype in (7, 9):  # CString (4B) / FileRef (8B)
+                w = 4 if ftype == 7 else 8
+                if s_off < 0 or s_off + w > len(s_buf):
+                    return
+                sv = s_buf[s_off:s_off + w]
+                mv = m_buf[s_off:s_off + w]
+                if mv == sv:
+                    return
+                if not same_strs or b_off is None or b_off < 0 or b_off + w > len(b_buf):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                bv = b_buf[b_off:b_off + w]
+                if bv != sv and bv != mv:
+                    abort_reason = "ebx_field_conflict"
+                    return
+                _record_edit(sec, s_off, b_off, mv)
+                return
+
+            if ftype == 4:  # Array (4B index)
+                if s_off < 0 or s_off + 4 > len(s_buf):
+                    return
+                sai = struct.unpack_from("<I", s_buf, s_off)[0]
+                mai = struct.unpack_from("<I", m_buf, s_off)[0]
+                if mai != sai:
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                if sai == 0 or sai >= len(stock["arrays"]):
+                    return
+                sao, sac, sacls = stock["arrays"][sai]
+                if sao == 0 or sac == 0 or sacls >= len(s_classes):
+                    return
+                af = s_classes[sacls]["fields"]
+                if len(af) != 1:
+                    return
+                e_name, e_ft, e_fcls, _ = af[0]
+                e_type = (e_ft >> 4) & 31
+                step = s_classes[e_fcls]["sz"] if (e_type == 2 and e_fcls < len(s_classes)) else _EBX_ELEM_WIDTH.get(e_type, 0)
+                if step <= 0 or sao + sac * step > len(s_body):
+                    return
+                if m_body[sao:sao + sac * step] == s_body[sao:sao + sac * step]:
+                    return
+                if b_off is None or b_off < 0 or b_off + 4 > len(b_buf):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                bai = struct.unpack_from("<I", b_buf, b_off)[0]
+                if bai == 0 or bai >= len(base["arrays"]):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                bao, bac, bacls = base["arrays"][bai]
+                if bao == 0 or bac < sac or bacls != sacls or bao + sac * step > len(b_body):
+                    abort_reason = "ebx_structural_conflict"
+                    return
+                for k in range(sac):
+                    _walk_field("body", e_name, e_ft, e_fcls, sao + k * step, bao + k * step, depth + 1)
+                    if abort_reason is not None:
+                        return
+
+        def _walk_struct(sec: str, cidx: int, s_base: int, b_base: int | None, depth: int) -> None:
+            if abort_reason is not None or depth > 32 or cidx < 0 or cidx >= len(s_classes):
+                return
+            for fname, ft, fcls, fdo in s_classes[cidx]["fields"]:
+                if fname == "$":
+                    _walk_struct(sec, fcls, s_base, b_base, depth + 1)
+                else:
+                    _walk_field(sec, fname, ft, fcls, s_base + fdo, (b_base + fdo) if b_base is not None else None, depth)
+                if abort_reason is not None:
+                    return
+
+        for s_idx, inst in enumerate(s_insts):
+            _, cidx, _, s_fbase, _, _ = inst
+            b_idx = s_to_b.get(s_idx)
+            b_fbase = b_insts[b_idx][3] if b_idx is not None else None
+            _walk_struct("objs", cidx, s_fbase, b_fbase, 0)
+            if abort_reason is not None:
+                return None, {"status": abort_reason}
+
+        # Strict completeness check: refuse to silently drop any unexplained byte change
+        if not diff_objs.issubset(explained_objs) or not diff_body.issubset(explained_body):
+            return None, {"status": "ebx_structural_conflict"}
+
+        for sec, b_off, new_bytes in mod_edits:
+            field_edit_count += 1
+            for i, bv in enumerate(new_bytes):
+                key = (sec, b_off + i)
+                prev = byte_edits.get(key)
+                if prev is not None and prev != bv:
+                    return None, {"status": "ebx_field_conflict"}
+                byte_edits[key] = bv
+
+    merged_objs = bytearray(base["objs"])
+    merged_body = bytearray(base["body"])
+    for (sec, pos), bv in byte_edits.items():
+        if sec == "objs":
+            merged_objs[pos] = bv
+        else:
+            merged_body[pos] = bv
+
+    start = struct.unpack_from("<I", base["raw"], 4)[0]
+    objs_start = start + len(base["strs"])
+    merged_raw = base["raw"][:objs_start] + bytes(merged_objs) + bytes(merged_body)
+    try:
+        parse_ebx(merged_raw)
+    except Exception:
+        return None, {"status": "ebx_merge_error"}
+
+    return merged_raw, {
+        "status": "merged",
+        "mode": merge_mode,
+        "edits": field_edit_count,
+        "bytes_patched": len(byte_edits),
+    }
+
+
 _FUSE_CONFLICT_REASON_ZH = {
     "direct_override": "直接覆盖冲突（同名资源内容不同）",
     "handler_mismatch": "处理器类型不一致",
@@ -3712,6 +4213,10 @@ _FUSE_CONFLICT_REASON_ZH = {
     "tex_incompatible": "贴图块尺寸或 GUID 不一致",
     "loc_incompatible": "本地化处理器格式不兼容",
     "unknown_handler": "未知处理器冲突",
+    "ebx_base_missing": "直接覆盖冲突（缺少原版 EBX 对照，请先导出原版资产后再融合）",
+    "ebx_field_conflict": "同名 EBX 同一字段数值冲突（双方修改了相同参数）",
+    "ebx_structural_conflict": "同名 EBX 结构冲突（双方均修改了实例/数组结构，无法自动合并）",
+    "ebx_merge_error": "同名 EBX 解析或三方合并失败",
 }
 
 
@@ -3799,6 +4304,7 @@ def fuse_mods(
         conflicting_indices: set[int] = set()
         conflicts_by_src: dict[int, list[dict]] = collections.defaultdict(list)
         fuse_conflicts: list[dict] = []
+        merged_regular_ebx: dict[tuple[str, str], dict] = {}
 
         for (kind, name_cf), per_src in by_key.items():
             if len(per_src) < 2:
@@ -3816,8 +4322,42 @@ def fuse_mods(
                 is_conflict = True
                 reason = "handler_mismatch"
             elif 0 in handlers:
-                is_conflict = True
-                reason = "direct_override"
+                if kind == "ebx" and not any(r["flags"] & 0x08 for r in all_recs):
+                    stock_path = find_base_ebx(base_dir, all_recs[0]["name"])
+                    if stock_path is not None:
+                        try:
+                            stock_raw = stock_path.read_bytes()
+                            uniq_raws: list[bytes] = []
+                            seen_s: set[bytes] = set()
+                            for sid in src_ids:
+                                rdr, rec = per_src[sid][0]
+                                if rec["sha1"] not in seen_s:
+                                    seen_s.add(rec["sha1"])
+                                    uniq_raws.append(rdr.read_unpacked(rec))
+                            merged_raw, mstats = try_three_way_merge_ebx(stock_raw, uniq_raws)
+                        except Exception:
+                            merged_raw, mstats = None, {"status": "ebx_merge_error"}
+                        if merged_raw is not None:
+                            merged_regular_ebx[(kind, name_cf)] = {
+                                "src_ids": list(src_ids),
+                                "stock_path": stock_path,
+                                "payload_bytes": encode_cas(merged_raw),
+                                "size": len(merged_raw),
+                                "stats": mstats,
+                            }
+                            _log(
+                                f"  [EBX三方合并] {all_recs[0]['name']}"
+                                f"（合并 {len(src_ids)} 个来源，{mstats.get('edits', 0)} 处字段修改）"
+                            )
+                        else:
+                            is_conflict = True
+                            reason = mstats.get("status", "direct_override")
+                    else:
+                        is_conflict = True
+                        reason = "ebx_base_missing"
+                else:
+                    is_conflict = True
+                    reason = "direct_override"
             else:
                 handler_id = next(iter(handlers))
                 payloads: list[bytes] = []
@@ -3848,13 +4388,16 @@ def fuse_mods(
 
         fused_sources = [s for s in staged_sources if s["idx"] not in conflicting_indices]
         conflict_sources = [s for s in staged_sources if s["idx"] in conflicting_indices]
+        fused_id_set = {s["idx"] for s in fused_sources}
         _log(
             f"冲突检测完成：可融合 {len(fused_sources)} 个 Mod，需单独隔离 {len(conflict_sources)} 个冲突 Mod"
-            f"（共 {len(fuse_conflicts)} 处非合并冲突）。"
+            f"（共 {len(fuse_conflicts)} 处非合并冲突，已自动三方合并 {len(merged_regular_ebx)} 处同名 EBX）。"
         )
 
         modules_output: list[dict] = []
         handler_merged_total = 0
+        ebx_merged_total = 0
+        emitted_merged_ebx: set[tuple[str, str]] = set()
 
         # Stage 3A: Fuse all non-conflicting sources by category bucket
         if fused_sources:
@@ -3932,8 +4475,54 @@ def fuse_mods(
                         for s, rdr, rc in items:
                             per_src_handlers[s["idx"]].append((kind, nc, s, rdr, rc))
                     else:
-                        merged_bundles: list[int] = []
-                        seen_b: set[int] = set()
+                        m_info = merged_regular_ebx.get((kind, nc))
+                        if m_info is not None:
+                            if (kind, nc) in emitted_merged_ebx:
+                                continue
+                            emitted_merged_ebx.add((kind, nc))
+                            surv_sids = sorted(sid for sid in by_key[(kind, nc)] if sid in fused_id_set)
+                            surv_pairs = [pair for sid in surv_sids for pair in by_key[(kind, nc)][sid]]
+                            merged_bundles: list[int] = []
+                            seen_b: set[int] = set()
+                            for _, rc in surv_pairs:
+                                for bh in rc["bundles"]:
+                                    if bh not in seen_b:
+                                        seen_b.add(bh)
+                                        merged_bundles.append(bh)
+                            surv_shas = {rc["sha1"] for _, rc in surv_pairs}
+                            if len(surv_shas) > 1:
+                                if surv_sids == m_info["src_ids"]:
+                                    pb = m_info["payload_bytes"]
+                                    sz_out = m_info["size"]
+                                else:
+                                    stock_raw = m_info["stock_path"].read_bytes()
+                                    sub_raws: list[bytes] = []
+                                    seen_sub: set[bytes] = set()
+                                    for sid in surv_sids:
+                                        rdr_s, rc_s = by_key[(kind, nc)][sid][0]
+                                        if rc_s["sha1"] not in seen_sub:
+                                            seen_sub.add(rc_s["sha1"])
+                                            sub_raws.append(rdr_s.read_unpacked(rc_s))
+                                    m_raw_sub, _ = try_three_way_merge_ebx(stock_raw, sub_raws)
+                                    assert m_raw_sub is not None
+                                    pb = encode_cas(m_raw_sub)
+                                    sz_out = len(m_raw_sub)
+                                reg_spec = {
+                                    "kind": first_rec["kind"],
+                                    "name": first_rec["name"],
+                                    "size": sz_out,
+                                    "flags": first_rec["flags"],
+                                    "handler": 0,
+                                    "user_data": first_rec["user_data"],
+                                    "bundles": tuple(merged_bundles),
+                                    "extra_bytes": first_rec["extra_bytes"],
+                                    "payload_bytes": pb,
+                                }
+                                ebx_merged_total += 1
+                                shared_regular_specs.append(reg_spec)
+                                continue
+                        merged_bundles = []
+                        seen_b = set()
                         for _, _, rc in items:
                             for bh in rc["bundles"]:
                                 if bh not in seen_b:
@@ -4225,6 +4814,7 @@ def fuse_mods(
 
     post_reminder = (
         f"融合完成！共融合 {len(fused_sources)} 个不冲突 Mod"
+        + (f"（含 {ebx_merged_total} 处同名 EBX 自动三方合并）" if ebx_merged_total else "")
         + (f"，并整包隔离了 {len(conflict_sources)} 个存在直接覆盖冲突的 Mod（其全部功能均未进入融合包，请按需自行勾选）。" if conflict_sources else "。")
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
@@ -4244,10 +4834,12 @@ def fuse_mods(
         "modules_output": modules_output,
         "fuse_conflicts": fuse_conflicts,
         "handler_merged_count": handler_merged_total,
+        "ebx_merged_count": ebx_merged_total,
         "post_split_reminder": post_reminder,
         "readme_output": None,
         "internal_overlap_summary": {
             "handler_overlap_count": handler_merged_total,
+            "ebx_merged_count": ebx_merged_total,
             "identical_overlap_count": 0,
             "conflict_count": len(fuse_conflicts),
             "conflicts": fuse_conflicts[:50],

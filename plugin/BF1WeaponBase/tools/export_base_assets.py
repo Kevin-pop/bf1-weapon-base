@@ -39,6 +39,7 @@ def scan_mods(mod_paths: list[Path], extra_tex_chunks: list[str] | None = None) 
     """Header-only scan of input .fbmod files for base assets needed by split_mod.py."""
     ebx_needed: set[str] = set()
     ant_needed: set[str] = set()
+    ebx_shas: dict[str, dict[str, set[bytes]]] = collections.defaultdict(lambda: collections.defaultdict(set))
     chunk_shas: dict[str, dict[str, set[bytes]]] = collections.defaultdict(lambda: collections.defaultdict(set))
 
     for mp in mod_paths:
@@ -50,6 +51,7 @@ def scan_mods(mod_paths: list[Path], extra_tex_chunks: list[str] | None = None) 
             kind = rec["kind"]
             nc = rec["name"].casefold()
             if kind == "ebx" and not (rec["flags"] & 0x08) and rec["handler"] == 0:
+                ebx_shas[nc][label].add(rec["sha1"])
                 if (
                     split_mod.is_loc_ebx(nc)
                     or split_mod.is_kit_or_netreg(nc)
@@ -63,6 +65,13 @@ def scan_mods(mod_paths: list[Path], extra_tex_chunks: list[str] | None = None) 
                 ant_needed.add(nc)
             elif kind == "chunk" and rec["handler"] == 0:
                 chunk_shas[nc][label].add(rec["sha1"])
+
+    for nc, by_mod in ebx_shas.items():
+        if len(by_mod) < 2:
+            continue
+        all_shas = set().union(*by_mod.values())
+        if len(all_shas) > 1:
+            ebx_needed.add(nc)
 
     tex_needed: set[str] = {g.casefold() for g in (extra_tex_chunks or [])}
     for guid, by_mod in chunk_shas.items():

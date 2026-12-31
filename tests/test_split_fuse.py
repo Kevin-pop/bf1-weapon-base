@@ -734,6 +734,251 @@ class FuseModsTests(unittest.TestCase):
             )
             self.assertEqual([m["filename"] for m in rep_big["modules_output"]], ["Over_1_Weapons.fbmod"])
 
+    def _make_weapon_ebx(
+        self,
+        *,
+        rof: float = 450.0,
+        mag: int = 5,
+        damage: float = 34.0,
+        reload_time: float = 2.5,
+        zooms: list[tuple[float, float]] | None = None,
+        add_sight_export: bool = False,
+        extra_import: bytes | None = None,
+    ) -> bytes:
+        """Build a realistic BF1 EBX v2 weapon asset with exported root, internal FiringData, and ZoomLevels struct array."""
+        if zooms is None:
+            zooms = [(55.0, 1.0)]
+        names_list = [
+            "WeaponData", "RateOfFire", "MagCapacity", "FiringPtr", "ZoomLevels",
+            "FiringData", "Damage", "ReloadTime",
+            "ZoomEntry", "Fov", "Speed",
+            "array", "member",
+            "SightAsset", "SightId",
+        ]
+        names_blob = b"\0".join(n.encode("ascii") for n in names_list) + b"\0"
+        fields = [
+            # WeaponData (0..3)
+            (_djb2("RateOfFire"), 19 << 4, 0, 8),
+            (_djb2("MagCapacity"), 15 << 4, 0, 12),
+            (_djb2("FiringPtr"), 3 << 4, 1, 16),
+            (_djb2("ZoomLevels"), 4 << 4, 3, 20),
+            # FiringData (4..5)
+            (_djb2("Damage"), 19 << 4, 0, 8),
+            (_djb2("ReloadTime"), 19 << 4, 0, 12),
+            # ZoomEntry (6..7)
+            (_djb2("Fov"), 19 << 4, 0, 0),
+            (_djb2("Speed"), 19 << 4, 0, 4),
+            # array<ZoomEntry> (8)
+            (_djb2("member"), 2 << 4, 2, 0),
+            # SightAsset (9)
+            (_djb2("SightId"), 15 << 4, 0, 8),
+        ]
+        # (name, fstart, fcount, align, typ, sz)
+        classes = [
+            ("WeaponData", 0, 4, 4, 0, 24),
+            ("FiringData", 4, 2, 4, 0, 16),
+            ("ZoomEntry", 6, 2, 4, 0, 8),
+            ("array", 8, 1, 4, 0, 4),
+            ("SightAsset", 9, 1, 4, 0, 12),
+        ]
+
+        imports = [b"\x11" * 32]
+        if extra_import is not None:
+            imports.append(extra_import)
+
+        # Build body with array 0 (dummy empty) and array 1 (ZoomLevels)
+        body = bytearray()
+        arr1_off = 4
+        body += struct.pack("<I", len(zooms))
+        for fov, spd in zooms:
+            body += struct.pack("<ff", fov, spd)
+        _pad16(body)
+        arrays = [(0, 0, 0), (arr1_off, len(zooms), 3)]
+
+        # Build objs: align=4 -> exported inst has 16B GUID + (sz-8)B payload; internal inst has (sz-8)B payload
+        objs = bytearray()
+        wep_guid = b"\xAA" * 16
+        sight_guid = b"\xBB" * 16
+        if add_sight_export:
+            insts = [(0, 1), (4, 1), (1, 1)]
+            exp_groups = 2
+            firing_ptr = 3  # 1-based: 1=WeaponData, 2=SightAsset, 3=FiringData
+            objs += wep_guid + struct.pack("<fiII", rof, mag, firing_ptr, 1)
+            objs += sight_guid + struct.pack("<i", 777)
+            objs += struct.pack("<ff", damage, reload_time)
+        else:
+            insts = [(0, 1), (1, 1)]
+            exp_groups = 1
+            firing_ptr = 2  # 1-based: 1=WeaponData, 2=FiringData
+            objs += wep_guid + struct.pack("<fiII", rof, mag, firing_ptr, 1)
+            objs += struct.pack("<ff", damage, reload_time)
+        _pad16(objs)
+
+        des = bytearray(names_blob)
+        for fh, ft, fcls, foff in fields:
+            des += struct.pack("<IHHII", fh, ft, fcls, foff, 0)
+        for cname, fs, fc, align, typ, sz in classes:
+            des += struct.pack("<IIBBHHH", _djb2(cname), fs, fc, align, typ, sz, 0)
+        for cidx, cnt in insts:
+            des += struct.pack("<HH", cidx, cnt)
+        _pad16(des)
+
+        arr_tbl = bytearray()
+        for off, cnt, typ in arrays:
+            arr_tbl += struct.pack("<III", off, cnt, typ)
+        _pad16(arr_tbl)
+
+        pre = bytearray(64)
+        for im in imports:
+            pre += im
+        pre += des
+        pre += arr_tbl
+        _pad16(pre)
+
+        strs = bytearray(b"\0")
+        _pad16(strs)
+
+        struct.pack_into("<4I", pre, 0, 0x0FB2D1CE, len(pre), len(strs) + len(objs) + len(body), len(imports))
+        struct.pack_into("<6H", pre, 16, len(insts), exp_groups, 0, len(classes), len(fields), len(names_blob))
+        struct.pack_into("<3I", pre, 28, len(strs), len(arrays), len(objs))
+        return bytes(pre + strs + objs + body)
+
+    def test_encode_cas_round_trip(self):
+        for sample in (b"", b"hello world" * 20, os.urandom(128), b"A" * 70000 + os.urandom(2048)):
+            packed = split_mod.encode_cas(sample)
+            self.assertEqual(split_mod.decode_cas(packed, len(sample)), sample)
+
+    def test_export_base_scan_mods_detects_conflicting_weapon_ebx(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mod_a = td / "SightMod.fbmod"
+            mod_b = td / "StatMod.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "gameplay/weapons/shotguns/browninga5/browninga5", "payload": _make_cas_raw(b"AAA1"), "size": 4, "flags": 0},
+                {"kind": "ebx", "name": "gameplay/weapons/only_a", "payload": _make_cas_raw(b"ONLYA"), "size": 5, "flags": 0},
+                {"kind": "ebx", "name": "gameplay/weapons/same_both", "payload": _make_cas_raw(b"SAME"), "size": 4, "flags": 0},
+            ], title="SightMod")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "gameplay/weapons/shotguns/browninga5/browninga5", "payload": _make_cas_raw(b"BBB2"), "size": 4, "flags": 0},
+                {"kind": "ebx", "name": "gameplay/weapons/same_both", "payload": _make_cas_raw(b"SAME"), "size": 4, "flags": 0},
+            ], title="StatMod")
+
+            scan = export_base_assets.scan_mods([mod_a, mod_b])
+            self.assertIn("gameplay/weapons/shotguns/browninga5/browninga5", scan["ebx"])
+            self.assertNotIn("gameplay/weapons/only_a", scan["ebx"])
+            self.assertNotIn("gameplay/weapons/same_both", scan["ebx"])
+
+    def test_try_three_way_merge_ebx_inplace_and_additive(self):
+        stock = self._make_weapon_ebx(rof=450.0, mag=5, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+
+        # 1) In-place + In-place (disjoint fields + array element)
+        mod_rof = self._make_weapon_ebx(rof=600.0, mag=5, damage=34.0, reload_time=2.5, zooms=[(40.0, 1.0)])
+        mod_mag = self._make_weapon_ebx(rof=450.0, mag=10, damage=68.0, reload_time=1.0, zooms=[(55.0, 1.0)])
+        merged_ip, st_ip = split_mod.try_three_way_merge_ebx(stock, [mod_rof, mod_mag])
+        self.assertIsNotNone(merged_ip, st_ip)
+        self.assertEqual(st_ip["mode"], "inplace+inplace")
+        p_ip = split_mod.parse_ebx(merged_ip)
+        rof_v, mag_v = struct.unpack_from("<fi", p_ip["objs"], 16)
+        dmg_v, rel_v = struct.unpack_from("<ff", p_ip["objs"], 32)
+        fov_v, spd_v = struct.unpack_from("<ff", p_ip["body"], 4)
+        self.assertAlmostEqual(rof_v, 600.0)
+        self.assertEqual(mag_v, 10)
+        self.assertAlmostEqual(dmg_v, 68.0)
+        self.assertAlmostEqual(rel_v, 1.0)
+        self.assertAlmostEqual(fov_v, 40.0)
+        self.assertAlmostEqual(spd_v, 1.0)
+
+        # 2) Structurally-additive (adds SightAsset export + import + 2nd ZoomEntry) + In-place numeric buff
+        mod_sight = self._make_weapon_ebx(
+            rof=450.0, mag=5, damage=34.0, reload_time=2.5,
+            zooms=[(55.0, 1.0), (48.0, 1.25)],
+            add_sight_export=True,
+            extra_import=b"\x22" * 32,
+        )
+        merged_add, st_add = split_mod.try_three_way_merge_ebx(stock, [mod_sight, mod_mag])
+        self.assertIsNotNone(merged_add, st_add)
+        self.assertEqual(st_add["mode"], "additive+inplace")
+        p_add = split_mod.parse_ebx(merged_add)
+        self.assertEqual(p_add["exp"], 2)
+        self.assertEqual(len(p_add["imports"]), 2)
+        # WeaponData at 0: GUID(16) + rof(4) + mag(4) + firing_ptr(4) + arr_idx(4)
+        rof_a, mag_a, fptr_a = struct.unpack_from("<fiI", p_add["objs"], 16)
+        # SightAsset at 32: GUID(16) + sight_id(4) = 20 bytes -> FiringData at 52
+        sight_id = struct.unpack_from("<i", p_add["objs"], 48)[0]
+        dmg_a, rel_a = struct.unpack_from("<ff", p_add["objs"], 52)
+        self.assertAlmostEqual(rof_a, 450.0)
+        self.assertEqual(mag_a, 10)
+        self.assertEqual(fptr_a, 3)
+        self.assertEqual(sight_id, 777)
+        self.assertAlmostEqual(dmg_a, 68.0)
+        self.assertAlmostEqual(rel_a, 1.0)
+        # Both zoom entries preserved
+        self.assertEqual(p_add["arrays"][1][1], 2)
+        self.assertAlmostEqual(struct.unpack_from("<f", p_add["body"], 12)[0], 48.0)
+
+        # 3) True same-field conflict -> rejected cleanly
+        mod_mag_alt = self._make_weapon_ebx(rof=450.0, mag=20, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+        merged_bad, st_bad = split_mod.try_three_way_merge_ebx(stock, [mod_mag, mod_mag_alt])
+        self.assertIsNone(merged_bad)
+        self.assertEqual(st_bad["status"], "ebx_field_conflict")
+
+    def test_fuse_mods_three_way_merges_weapon_ebx_and_falls_back_on_conflict(self):
+        stock = self._make_weapon_ebx(rof=450.0, mag=5, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+        mod_sight_raw = self._make_weapon_ebx(
+            rof=450.0, mag=5, damage=34.0, reload_time=2.5,
+            zooms=[(55.0, 1.0), (48.0, 1.25)],
+            add_sight_export=True,
+            extra_import=b"\x22" * 32,
+        )
+        mod_buff_raw = self._make_weapon_ebx(rof=450.0, mag=10, damage=68.0, reload_time=1.0, zooms=[(55.0, 1.0)])
+        mod_buff_conflict_raw = self._make_weapon_ebx(rof=450.0, mag=15, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+            wep_name = "gameplay/weapons/shotguns/browninga5/browninga5"
+
+            mod_sight = td / "SightMod.fbmod"
+            mod_buff = td / "BuffMod.fbmod"
+            mod_buff2 = td / "BuffMod2.fbmod"
+            _write_fbmod(mod_sight, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_sight_raw), "size": len(mod_sight_raw), "flags": 0},
+            ], title="SightMod")
+            _write_fbmod(mod_buff, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_buff_raw), "size": len(mod_buff_raw), "flags": 0},
+            ], title="BuffMod")
+            _write_fbmod(mod_buff2, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_buff_conflict_raw), "size": len(mod_buff_conflict_raw), "flags": 0},
+            ], title="BuffMod2")
+
+            # A) Missing stock EBX -> falls back to conflict isolation with ebx_base_missing
+            rep_miss = split_mod.fuse_mods([mod_sight, mod_buff], base_dir, td / "out_miss", modules=["weapons"], fuse_name="Miss")
+            self.assertEqual(len(rep_miss["fuse_conflicts"]), 1)
+            self.assertEqual(rep_miss["fuse_conflicts"][0]["reason"], "ebx_base_missing")
+            self.assertEqual(rep_miss["ebx_merged_count"], 0)
+
+            # B) Provide stock EBX -> merges cleanly with 0 conflicts
+            (base_dir / "ebx" / "gameplay__weapons__shotguns__browninga5__browninga5.ebx").write_bytes(stock)
+            rep_ok = split_mod.fuse_mods([mod_sight, mod_buff], base_dir, td / "out_ok", modules=["weapons"], fuse_name="Ok")
+            self.assertEqual(len(rep_ok["fuse_conflicts"]), 0)
+            self.assertEqual(rep_ok["ebx_merged_count"], 1)
+            self.assertEqual(len(rep_ok["fused_sources"]), 2)
+            fused_path = Path(rep_ok["modules_output"][0]["output"])
+            rdr = split_mod.FbmodReader(fused_path)
+            wep_rec = next(r for r in rdr.records if r["name"] == wep_name)
+            unpacked = rdr.read_unpacked(wep_rec)
+            p = split_mod.parse_ebx(unpacked)
+            self.assertEqual(p["exp"], 2)
+            self.assertEqual(struct.unpack_from("<i", p["objs"], 20)[0], 10)
+            self.assertAlmostEqual(struct.unpack_from("<f", p["objs"], 52)[0], 68.0)
+
+            # C) True same-field conflict -> falls back to conflict isolation with ebx_field_conflict
+            rep_cf = split_mod.fuse_mods([mod_buff, mod_buff2], base_dir, td / "out_cf", modules=["weapons"], fuse_name="Cf")
+            self.assertEqual(len(rep_cf["fuse_conflicts"]), 1)
+            self.assertEqual(rep_cf["fuse_conflicts"][0]["reason"], "ebx_field_conflict")
+            self.assertEqual(rep_cf["ebx_merged_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
