@@ -3968,6 +3968,346 @@ def _ebx_map_stock_to_base(
     return s_to_b
 
 
+def _ebx_map_by_name(
+    stock: dict,
+    s_classes: list[dict],
+    s_insts: list[tuple[int, int, str, int, int, bool]],
+    s_guids: list[bytes | None],
+    target: dict,
+    t_classes: list[dict],
+    t_insts: list[tuple[int, int, str, int, int, bool]],
+    t_guids: list[bytes | None],
+) -> dict[int, int]:
+    """Map stock instance indices to target instance indices using class/field names.
+
+    Resilient to Frosty Editor reordering class descriptor indices, omitting
+    unused fields, or re-aligning object/body buffers.
+    """
+    s_to_t: dict[int, int] = {}
+    claimed: set[int] = set()
+    t_exp: dict[tuple[str, bytes], int | None] = {}
+    for idx, ins in enumerate(t_insts):
+        if ins[5] and t_guids[idx] is not None:
+            key = (t_classes[ins[1]]["name"], t_guids[idx])  # type: ignore[index]
+            t_exp[key] = None if key in t_exp else idx
+
+    q: collections.deque[tuple[int, int]] = collections.deque()
+    for idx, ins in enumerate(s_insts):
+        if ins[5] and s_guids[idx] is not None:
+            key = (s_classes[ins[1]]["name"], s_guids[idx])  # type: ignore[index]
+            tgt = t_exp.get(key)
+            if tgt is not None and tgt not in claimed:
+                s_to_t[idx] = tgt
+                claimed.add(tgt)
+                q.append((idx, tgt))
+
+    def _prop(sc_idx: int, tc_idx: int, sb: bytes, tb: bytes, s_base: int, t_base: int, depth: int = 0) -> None:
+        if depth > 24 or sc_idx < 0 or sc_idx >= len(s_classes) or tc_idx < 0 or tc_idx >= len(t_classes):
+            return
+        tf_map = {f[0]: f for f in t_classes[tc_idx]["fields"]}
+        for fname, sft, sfcls, sfdo in s_classes[sc_idx]["fields"]:
+            tf = tf_map.get(fname)
+            if tf is None:
+                continue
+            _, tft, tfcls, tfdo = tf
+            st = (sft >> 4) & 31
+            tt = (tft >> 4) & 31
+            if st != tt:
+                continue
+            if fname == "$":
+                _prop(sfcls, tfcls, sb, tb, s_base, t_base, depth + 1)
+            elif st == 2:
+                _prop(sfcls, tfcls, sb, tb, s_base + sfdo, t_base + tfdo, depth + 1)
+            elif st == 3:
+                so, to = s_base + sfdo, t_base + tfdo
+                if 0 <= so <= len(sb) - 4 and 0 <= to <= len(tb) - 4:
+                    sp = struct.unpack_from("<I", sb, so)[0]
+                    tp = struct.unpack_from("<I", tb, to)[0]
+                    if 1 <= sp <= len(s_insts) and 1 <= tp <= len(t_insts):
+                        s_t, t_t = sp - 1, tp - 1
+                        if (
+                            s_classes[s_insts[s_t][1]]["name"] == t_classes[t_insts[t_t][1]]["name"]
+                            and s_t not in s_to_t
+                            and t_t not in claimed
+                        ):
+                            s_to_t[s_t] = t_t
+                            claimed.add(t_t)
+                            q.append((s_t, t_t))
+            elif st == 4:
+                so, to = s_base + sfdo, t_base + tfdo
+                if 0 <= so <= len(sb) - 4 and 0 <= to <= len(tb) - 4:
+                    sai = struct.unpack_from("<I", sb, so)[0]
+                    tai = struct.unpack_from("<I", tb, to)[0]
+                    if 0 < sai < len(stock["arrays"]) and 0 < tai < len(target["arrays"]):
+                        sao, sac, sacls = stock["arrays"][sai]
+                        tao, tac, tacls = target["arrays"][tai]
+                        if sao and tao and sac > 0 and tac >= sac and sacls < len(s_classes) and tacls < len(t_classes):
+                            saf = s_classes[sacls]["fields"]
+                            taf = t_classes[tacls]["fields"]
+                            if len(saf) == 1 and len(taf) == 1:
+                                _, sft2, sfcls2, _ = saf[0]
+                                _, tft2, tfcls2, _ = taf[0]
+                                et = (sft2 >> 4) & 31
+                                if et != ((tft2 >> 4) & 31):
+                                    continue
+                                if et == 3:
+                                    for k in range(sac):
+                                        ps, pt = sao + k * 4, tao + k * 4
+                                        if ps + 4 <= len(stock["body"]) and pt + 4 <= len(target["body"]):
+                                            sp = struct.unpack_from("<I", stock["body"], ps)[0]
+                                            tp = struct.unpack_from("<I", target["body"], pt)[0]
+                                            if 1 <= sp <= len(s_insts) and 1 <= tp <= len(t_insts):
+                                                s_t, t_t = sp - 1, tp - 1
+                                                if (
+                                                    s_classes[s_insts[s_t][1]]["name"] == t_classes[t_insts[t_t][1]]["name"]
+                                                    and s_t not in s_to_t
+                                                    and t_t not in claimed
+                                                ):
+                                                    s_to_t[s_t] = t_t
+                                                    claimed.add(t_t)
+                                                    q.append((s_t, t_t))
+                                elif et == 2 and sfcls2 < len(s_classes) and tfcls2 < len(t_classes):
+                                    sstep, tstep = s_classes[sfcls2]["sz"], t_classes[tfcls2]["sz"]
+                                    if sstep > 0 and tstep > 0:
+                                        for k in range(sac):
+                                            _prop(sfcls2, tfcls2, stock["body"], target["body"], sao + k * sstep, tao + k * tstep, depth + 1)
+
+    while q:
+        sx, tx = q.popleft()
+        _prop(s_insts[sx][1], t_insts[tx][1], stock["objs"], target["objs"], s_insts[sx][3], t_insts[tx][3], 0)
+
+    s_rem: dict[str, list[int]] = collections.defaultdict(list)
+    t_rem: dict[str, list[int]] = collections.defaultdict(list)
+    for idx, ins in enumerate(s_insts):
+        if not ins[5] and idx not in s_to_t:
+            s_rem[s_classes[ins[1]]["name"]].append(idx)
+    for idx, ins in enumerate(t_insts):
+        if not ins[5] and idx not in claimed:
+            t_rem[t_classes[ins[1]]["name"]].append(idx)
+    for cname, sl in s_rem.items():
+        tl = t_rem.get(cname, [])
+        if len(sl) == len(tl):
+            for sx, tx in zip(sl, tl):
+                s_to_t[sx] = tx
+                claimed.add(tx)
+    return s_to_t
+
+
+def _ebx_try_semantic_three_way_merge(
+    stock: dict,
+    s_classes: list[dict],
+    s_insts: list[tuple[int, int, str, int, int, bool]],
+    s_guids: list[bytes | None],
+    uniq_raws: list[bytes],
+) -> tuple[bytes | None, dict]:
+    """Semantic (name-based) 3-way EBX merge for Frosty-resaved assets.
+
+    Handles class descriptor reordering, omitted unused fields, and
+    object/body re-alignment as long as at most one mod expands the
+    exported/instance/array skeleton while the others keep stock counts.
+    """
+    parsed_mods: list[tuple[dict, list[dict], list[tuple[int, int, str, int, int, bool]], list[bytes | None]]] = []
+    try:
+        for raw in uniq_raws:
+            m = parse_ebx(raw)
+            m_classes, m_insts = walk_ebx_instances(m)
+            m_guids = [_ebx_inst_guid(m, m_classes, ins) for ins in m_insts]
+            parsed_mods.append((m, m_classes, m_insts, m_guids))
+    except Exception:
+        return None, {"status": "ebx_merge_error"}
+
+    def _is_expanded(item: tuple[dict, list[dict], list[tuple[int, int, str, int, int, bool]], list[bytes | None]]) -> bool:
+        m, _, m_insts, _ = item
+        return m["exp"] != stock["exp"] or len(m_insts) != len(s_insts) or len(m["arrays"]) != len(stock["arrays"])
+
+    expanded = [i for i, it in enumerate(parsed_mods) if _is_expanded(it)]
+    if len(expanded) > 1:
+        return None, {"status": "ebx_structural_conflict"}
+
+    if len(expanded) == 1:
+        base_idx = expanded[0]
+        base, b_classes, b_insts, b_guids = parsed_mods[base_idx]
+        other_indices = [i for i in range(len(parsed_mods)) if i != base_idx]
+        merge_mode = "semantic:additive+inplace"
+    else:
+        base_idx = 0
+        base, b_classes, b_insts, b_guids = parsed_mods[0]
+        other_indices = list(range(1, len(parsed_mods)))
+        merge_mode = "semantic:inplace+inplace"
+
+    s_to_b = _ebx_map_by_name(stock, s_classes, s_insts, s_guids, base, b_classes, b_insts, b_guids)
+    base_import_idx: dict[bytes, int] = {imp: i for i, imp in enumerate(base["imports"])}
+    byte_edits: dict[tuple[str, int], int] = {}
+    field_edit_count = 0
+
+    for o_idx in other_indices:
+        m, m_classes, m_insts, m_guids = parsed_mods[o_idx]
+        s_to_m = _ebx_map_by_name(stock, s_classes, s_insts, s_guids, m, m_classes, m_insts, m_guids)
+        abort_reason: str | None = None
+        mod_edits: list[tuple[str, int, bytes]] = []
+
+        def _walk(
+            sec: str,
+            sc_idx: int,
+            mc_idx: int,
+            bc_idx: int,
+            s_base: int,
+            m_base: int,
+            b_base: int,
+            depth: int = 0,
+        ) -> None:
+            nonlocal abort_reason
+            if abort_reason is not None or depth > 24:
+                return
+            if sc_idx < 0 or sc_idx >= len(s_classes) or mc_idx < 0 or mc_idx >= len(m_classes) or bc_idx < 0 or bc_idx >= len(b_classes):
+                return
+            s_buf = stock["objs"] if sec == "objs" else stock["body"]
+            m_buf = m["objs"] if sec == "objs" else m["body"]
+            b_buf = base["objs"] if sec == "objs" else base["body"]
+            mf_map = {f[0]: f for f in m_classes[mc_idx]["fields"]}
+            bf_map = {f[0]: f for f in b_classes[bc_idx]["fields"]}
+
+            for fname, sft, sfcls, sfdo in s_classes[sc_idx]["fields"]:
+                if abort_reason is not None:
+                    return
+                mf = mf_map.get(fname)
+                bf = bf_map.get(fname)
+                if mf is None or bf is None:
+                    continue
+                _, mft, mfcls, mfdo = mf
+                _, bft, bfcls, bfdo = bf
+                st, mt, bt = (sft >> 4) & 31, (mft >> 4) & 31, (bft >> 4) & 31
+                if st != mt or st != bt:
+                    continue
+                if fname == "$":
+                    _walk(sec, sfcls, mfcls, bfcls, s_base, m_base, b_base, depth + 1)
+                    continue
+                so, mo, bo = s_base + sfdo, m_base + mfdo, b_base + bfdo
+                if st == 2:
+                    _walk(sec, sfcls, mfcls, bfcls, so, mo, bo, depth + 1)
+                elif st in _EBX_SAFE_VALUE_WIDTHS:
+                    w = _EBX_SAFE_VALUE_WIDTHS[st]
+                    if 0 <= so <= len(s_buf) - w and 0 <= mo <= len(m_buf) - w and 0 <= bo <= len(b_buf) - w:
+                        sv = s_buf[so:so + w]
+                        mv = m_buf[mo:mo + w]
+                        bv = b_buf[bo:bo + w]
+                        if mv != sv:
+                            if bv != sv and bv != mv:
+                                abort_reason = "ebx_field_conflict"
+                                return
+                            mod_edits.append((sec, bo, mv))
+                elif st == 3:
+                    if 0 <= so <= len(s_buf) - 4 and 0 <= mo <= len(m_buf) - 4 and 0 <= bo <= len(b_buf) - 4:
+                        sp = struct.unpack_from("<I", s_buf, so)[0]
+                        mp = struct.unpack_from("<I", m_buf, mo)[0]
+                        bp = struct.unpack_from("<I", b_buf, bo)[0]
+                        # Normalize import pointers by 32-byte import hash
+                        def _norm_imp(ptr: int, imps: list[bytes]) -> bytes | None:
+                            if ptr == 0:
+                                return b""
+                            if ptr & 0x80000000:
+                                idx_i = ptr & 0x7FFFFFFF
+                                return imps[idx_i] if idx_i < len(imps) else None
+                            return None
+
+                        s_imp = _norm_imp(sp, stock["imports"])
+                        m_imp = _norm_imp(mp, m["imports"])
+                        b_imp = _norm_imp(bp, base["imports"])
+                        if s_imp is not None and m_imp is not None and m_imp != s_imp:
+                            if b_imp != s_imp and b_imp != m_imp:
+                                abort_reason = "ebx_field_conflict"
+                                return
+                            if m_imp == b"":
+                                new_bp = 0
+                            else:
+                                bi_t = base_import_idx.get(m_imp)
+                                if bi_t is None:
+                                    abort_reason = "ebx_structural_conflict"
+                                    return
+                                new_bp = 0x80000000 | bi_t
+                            mod_edits.append((sec, bo, struct.pack("<I", new_bp)))
+                elif st == 4:
+                    if 0 <= so <= len(s_buf) - 4 and 0 <= mo <= len(m_buf) - 4 and 0 <= bo <= len(b_buf) - 4:
+                        sai = struct.unpack_from("<I", s_buf, so)[0]
+                        mai = struct.unpack_from("<I", m_buf, mo)[0]
+                        bai = struct.unpack_from("<I", b_buf, bo)[0]
+                        if 0 < sai < len(stock["arrays"]) and 0 < mai < len(m["arrays"]) and 0 < bai < len(base["arrays"]):
+                            sao, sac, sacls = stock["arrays"][sai]
+                            mao, mac, macls = m["arrays"][mai]
+                            bao, bac, bacls = base["arrays"][bai]
+                            if sao and mao and bao and sac == mac and bac >= sac:
+                                if sacls < len(s_classes) and macls < len(m_classes) and bacls < len(b_classes):
+                                    saf = s_classes[sacls]["fields"]
+                                    maf = m_classes[macls]["fields"]
+                                    baf = b_classes[bacls]["fields"]
+                                    if len(saf) == 1 and len(maf) == 1 and len(baf) == 1:
+                                        _, sft2, sfcls2, _ = saf[0]
+                                        _, mft2, mfcls2, _ = maf[0]
+                                        _, bft2, bfcls2, _ = baf[0]
+                                        et = (sft2 >> 4) & 31
+                                        if et == ((mft2 >> 4) & 31) == ((bft2 >> 4) & 31):
+                                            if et == 2 and sfcls2 < len(s_classes) and mfcls2 < len(m_classes) and bfcls2 < len(b_classes):
+                                                ss = s_classes[sfcls2]["sz"]
+                                                ms = m_classes[mfcls2]["sz"]
+                                                bs = b_classes[bfcls2]["sz"]
+                                                if ss > 0 and ms > 0 and bs > 0:
+                                                    for k in range(sac):
+                                                        _walk("body", sfcls2, mfcls2, bfcls2, sao + k * ss, mao + k * ms, bao + k * bs, depth + 1)
+                                            elif et in _EBX_SAFE_VALUE_WIDTHS:
+                                                w = _EBX_SAFE_VALUE_WIDTHS[et]
+                                                for k in range(sac):
+                                                    so_k, mo_k, bo_k = sao + k * w, mao + k * w, bao + k * w
+                                                    if so_k + w <= len(stock["body"]) and mo_k + w <= len(m["body"]) and bo_k + w <= len(base["body"]):
+                                                        sv = stock["body"][so_k:so_k + w]
+                                                        mv = m["body"][mo_k:mo_k + w]
+                                                        bv = base["body"][bo_k:bo_k + w]
+                                                        if mv != sv:
+                                                            if bv != sv and bv != mv:
+                                                                abort_reason = "ebx_field_conflict"
+                                                                return
+                                                            mod_edits.append(("body", bo_k, mv))
+
+        for sx, ins in enumerate(s_insts):
+            mx = s_to_m.get(sx)
+            bx = s_to_b.get(sx)
+            if mx is not None and bx is not None:
+                _walk("objs", ins[1], m_insts[mx][1], b_insts[bx][1], ins[3], m_insts[mx][3], b_insts[bx][3], 0)
+                if abort_reason is not None:
+                    return None, {"status": abort_reason}
+
+        for sec, b_off, new_bytes in mod_edits:
+            field_edit_count += 1
+            for i, bv in enumerate(new_bytes):
+                key = (sec, b_off + i)
+                prev = byte_edits.get(key)
+                if prev is not None and prev != bv:
+                    return None, {"status": "ebx_field_conflict"}
+                byte_edits[key] = bv
+
+    merged_objs = bytearray(base["objs"])
+    merged_body = bytearray(base["body"])
+    for (sec, pos), bv in byte_edits.items():
+        if sec == "objs":
+            merged_objs[pos] = bv
+        else:
+            merged_body[pos] = bv
+
+    start = struct.unpack_from("<I", base["raw"], 4)[0]
+    objs_start = start + len(base["strs"])
+    merged_raw = base["raw"][:objs_start] + bytes(merged_objs) + bytes(merged_body)
+    try:
+        parse_ebx(merged_raw)
+    except Exception:
+        return None, {"status": "ebx_merge_error"}
+
+    return merged_raw, {
+        "status": "merged",
+        "mode": merge_mode,
+        "edits": field_edit_count,
+        "bytes_patched": len(byte_edits),
+    }
+
+
 def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[bytes | None, dict]:
     """3-way merge 2+ modified EBX payloads against a stock EBX reference.
 
@@ -3975,6 +4315,8 @@ def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[by
       - N in-place field-edit mods on the same stock EBX skeleton.
       - 1 structurally-additive mod (e.g., adding new sight instances/imports/arrays)
         plus N in-place field-edit mods (e.g., weapon stats/mag/damage/recoil).
+      - Semantic name-based fallback for Frosty-resaved assets whose class
+        descriptor table was reordered or buffer alignment changed.
 
     Returns (merged_raw, stats) on success, or (None, {"status": reason}) on any
     true field collision or unsafe structural conflict.
@@ -3998,10 +4340,10 @@ def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[by
         for raw in uniq_raws:
             m = parse_ebx(raw)
             if m["nc"] != stock["nc"] or m["nf"] != stock["nf"]:
-                return None, {"status": "ebx_structural_conflict"}
+                return _ebx_try_semantic_three_way_merge(stock, s_classes, s_insts, s_guids, uniq_raws)
             m_classes, m_insts = walk_ebx_instances(m)
             if m_classes != s_classes:
-                return None, {"status": "ebx_structural_conflict"}
+                return _ebx_try_semantic_three_way_merge(stock, s_classes, s_insts, s_guids, uniq_raws)
             parsed_mods.append((m, m_classes, m_insts))
     except Exception:
         return None, {"status": "ebx_merge_error"}
@@ -4015,7 +4357,7 @@ def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[by
             structural_indices.append(idx)
 
     if len(structural_indices) > 1:
-        return None, {"status": "ebx_structural_conflict"}
+        return _ebx_try_semantic_three_way_merge(stock, s_classes, s_insts, s_guids, uniq_raws)
 
     if len(structural_indices) == 1:
         base, _, b_insts = parsed_mods[structural_indices[0]]
