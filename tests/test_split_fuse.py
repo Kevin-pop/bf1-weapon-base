@@ -281,31 +281,19 @@ class FuseModsTests(unittest.TestCase):
                 {"kind": "ebx", "name": "weapons/mb/two", "payload": _make_cas_raw(b"222"), "size": 3, "flags": 0x08},
             ], title="MB")
 
-            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
-            port = server.server_address[1]
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            base_url = f"http://127.0.0.1:{port}"
-            try:
-                req = urllib.request.Request(
-                    base_url + "/api/split",
-                    data=json.dumps({
-                        "inputs": [str(mod_a), str(mod_b)],
-                        "base_dir": str(base_dir),
-                        "out_dir": str(out_dir),
-                        "modules": ["weapons"],
-                        "output_mode": "fuse",
-                        "fuse_name": "Pack",
-                        "max_part_mb": 0,
-                    }).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=10) as resp:
-                    self.assertEqual(resp.status, 202)
+            with _gui_test_server(td) as (base_url, opener, _job, _srv):
+                status, _ = _gui_post_json(opener, base_url + "/api/split", {
+                    "inputs": [str(mod_a), str(mod_b)],
+                    "base_dir": str(base_dir),
+                    "out_dir": str(out_dir),
+                    "modules": ["weapons"],
+                    "output_mode": "fuse",
+                    "fuse_name": "Pack",
+                    "max_part_mb": 0,
+                })
+                self.assertEqual(status, 202)
                 for _ in range(80):
-                    with opener.open(base_url + "/api/status", timeout=5) as resp:
-                        st = json.loads(resp.read().decode("utf-8"))
+                    _, st = _gui_get_json(opener, base_url + "/api/status")
                     if not st["running"]:
                         break
                     time.sleep(0.1)
@@ -313,9 +301,6 @@ class FuseModsTests(unittest.TestCase):
                 self.assertEqual(st["report"]["mode"], "fuse")
                 self.assertTrue((out_dir / "Pack" / "Pack_1_Weapons.fbmod").exists())
                 self.assertTrue((out_dir / "Pack" / "README.md").exists())
-            finally:
-                server.shutdown()
-                server.server_close()
 
     def test_new_kit_slot_routed_to_characters_module(self):
         rec = {"kind": "ebx", "name": "gameplay/kits/custom_hero", "flags": 0x08}
@@ -1030,6 +1015,78 @@ class FuseModsTests(unittest.TestCase):
             self.assertEqual(r_cf["direct_overlap_count"], 1)
             self.assertEqual(r_cf["ebx_mergeable_count"], 0)
             self.assertEqual(r_cf["direct_overlaps"][0]["conflict_reason"], "ebx_field_conflict")
+
+    def test_is_convertible_record_and_all_ebx_manifest(self) -> None:
+        self.assertTrue(split_mod._is_convertible_record({"kind": "ebx", "name": "persistence/inventory/inventory", "flags": 0, "handler": 0}))
+        self.assertTrue(split_mod._is_convertible_record({"kind": "ebx", "name": "ui/metadata/uiweaponaccessorymetadata", "flags": 0, "handler": 0}))
+        self.assertTrue(split_mod._is_convertible_record({"kind": "ebx", "name": "gameplay/weapons/any_table", "flags": 0, "handler": split_mod.H_TABLE}))
+        with tempfile.TemporaryDirectory() as tmp:
+            mf = Path(tmp) / "manifest.txt"
+            export_base_assets.write_manifest({"ebx": ["a/b"], "ant": [], "tex": []}, mf, all_ant=True, all_ebx=True)
+            lines = mf.read_text(encoding="utf-8").splitlines()
+            self.assertIn("EBX a/b", lines)
+            self.assertIn("ALL_ANT", lines)
+            self.assertIn("ALL_EBX", lines)
+
+    def test_semantic_three_way_merge_appends_missing_imports(self) -> None:
+        def _make_ptr_ebx(imp_list: list[bytes], ref_ptr: int, mag: int, add_extra_cls: bool = False) -> bytes:
+            names = bytearray(b"WeaponData\0Ref\0Mag\0")
+            f_ref = (_djb2("Ref"), 0x0030, 0, 8)
+            f_mag = (_djb2("Mag"), 0x00D0, 0, 12)
+            fields = [f_ref, f_mag]
+            classes = [(_djb2("WeaponData"), 0, 2, 4, 0, 24)]
+            insts = [(0, 1)]
+            objs = bytearray(24)
+            objs[0:16] = b"\xaa" * 16
+            struct.pack_into("<Ii", objs, 16, ref_ptr, mag)
+            if add_extra_cls:
+                names += b"SightExtra\0Tag\0"
+                fields.append((_djb2("Tag"), 0x00D0, 0, 8))
+                classes.append((_djb2("SightExtra"), 2, 1, 4, 0, 20))
+                insts.append((1, 1))
+                extra_obj = bytearray(20)
+                extra_obj[0:16] = b"\xbb" * 16
+                struct.pack_into("<i", extra_obj, 16, 42)
+                objs += extra_obj
+            # Build EBX with explicit class/field layout
+            des = bytearray(names)
+            for fh, ft, fc, fo in fields:
+                des += struct.pack("<IHHII", fh, ft, fc, fo, 0)
+            for ch, cf, cnt, al, typ, sz in classes:
+                des += struct.pack("<IIBBHH2s", ch, cf, cnt, al, typ, sz, b"\0\0")
+            for ci, ic in insts:
+                des += struct.pack("<HH", ci, ic)
+            _pad16(des)
+            pre = bytearray(64) + b"".join(imp_list) + des
+            _pad16(pre)
+            strs = bytearray(b"\0")
+            _pad16(strs)
+            _pad16(objs)
+            body = bytearray()
+            _pad16(body)
+            struct.pack_into("<4I", pre, 0, 0x0FB2D1CE, len(pre), len(strs) + len(objs) + len(body), len(imp_list))
+            struct.pack_into("<6H", pre, 16, len(insts), len(insts), 0, len(classes), len(fields), len(names))
+            struct.pack_into("<3I", pre, 28, len(strs), 0, len(objs))
+            return bytes(pre + strs + objs + body)
+
+        imp_stock = b"\x11" * 32
+        imp_a_only = b"\x22" * 32
+        imp_b_only = b"\x33" * 32
+
+        stock = _make_ptr_ebx([imp_stock], 0x80000000 | 0, mag=5)
+        mod_a = _make_ptr_ebx([imp_stock, imp_a_only], 0x80000000 | 0, mag=5, add_extra_cls=True)
+        mod_b = _make_ptr_ebx([imp_stock, imp_b_only], 0x80000000 | 1, mag=20)
+
+        merged, st = split_mod.try_three_way_merge_ebx(stock, [mod_a, mod_b])
+        self.assertIsNotNone(merged, st)
+        self.assertEqual(st["status"], "merged")
+        self.assertEqual(st.get("imports_added"), 1)
+        p = split_mod.parse_ebx(merged)
+        self.assertEqual(len(p["imports"]), 3)
+        self.assertEqual(p["imports"][2], imp_b_only)
+        ref_v, mag_v = struct.unpack_from("<Ii", p["objs"], 16)
+        self.assertEqual(ref_v, 0x80000000 | 2)
+        self.assertEqual(mag_v, 20)
 
 
 if __name__ == "__main__":

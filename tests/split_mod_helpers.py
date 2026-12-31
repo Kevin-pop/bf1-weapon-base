@@ -1,4 +1,5 @@
 """Shared synthetic .fbmod / EBX builders for the split_mod test suite."""
+import contextlib
 import hashlib
 import os
 import struct
@@ -320,6 +321,53 @@ def _make_simple_level_desc(pool_val: int) -> bytes:
     struct.pack_into("<6H", pre, 16, 1, 1, 0, 1, 1, len(name_tbl))
     struct.pack_into("<3I", pre, 28, len(strs), 0, len(objs))
     return bytes(pre + strs + objs + body)
+
+
+@contextlib.contextmanager
+def _gui_test_server(prefs_dir: Path | None = None):
+    """Start an isolated split_mod_gui HTTP server with _prefs_path redirected to a temp dir."""
+    import threading
+    import urllib.request
+    import split_mod_gui
+
+    tmp_ctx = tempfile.TemporaryDirectory() if prefs_dir is None else None
+    pdir = Path(tmp_ctx.name) if tmp_ctx is not None else Path(prefs_dir)
+    orig_prefs_path = split_mod_gui._prefs_path
+    split_mod_gui._prefs_path = lambda: pdir / "test_gui_prefs.json"
+    server, job = split_mod_gui.create_server("127.0.0.1", 0)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        yield base_url, opener, job, server
+    finally:
+        split_mod_gui._prefs_path = orig_prefs_path
+        server.shutdown()
+        server.server_close()
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+def _gui_post_json(opener, url: str, data: dict, timeout: int = 10) -> tuple[int, dict]:
+    import json
+    import urllib.request
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(data).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener.open(req, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def _gui_get_json(opener, url: str, timeout: int = 5) -> tuple[int, dict]:
+    import json
+
+    with opener.open(url, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
 __all__ = [n for n in dir() if not n.startswith("__")]

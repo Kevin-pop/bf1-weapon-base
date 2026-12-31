@@ -309,7 +309,7 @@ class MultiModuleSplitTests(unittest.TestCase):
                 [sys.executable, "-B", str(TOOLS / "split_mod.py"),
                  "--check-conflicts", "--copy-if-clean",
                  "--input", str(mod_clean), "--manager-dir", str(mgr_dir)],
-                check=True, capture_output=True, text=True,
+                check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
             self.assertTrue((mods_dir / "CleanNew.fbmod").exists())
 
@@ -330,25 +330,10 @@ class MultiModuleSplitTests(unittest.TestCase):
                 {"kind": "ebx", "name": "gameplay/weapons/existing/other_gun", "payload": _make_cas_raw(b"X"), "size": 1},
             ], title="Existing Mod")
 
-            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
-            port = server.server_address[1]
-            t = threading.Thread(target=server.serve_forever, daemon=True)
-            t.start()
-            base_url = f"http://127.0.0.1:{port}"
+            with _gui_test_server(td) as (base_url, opener, _job, _srv):
+                def post(ep, data):
+                    return _gui_post_json(opener, base_url + ep, data)
 
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-            def post(ep, data):
-                req = urllib.request.Request(
-                    base_url + ep,
-                    data=json.dumps(data).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=10) as resp:
-                    return resp.status, json.loads(resp.read().decode("utf-8"))
-
-            try:
                 with opener.open(base_url + "/", timeout=5) as resp:
                     html = resp.read().decode("utf-8")
                     self.assertIn("战地 1 Mod 管理助手", html)
@@ -417,9 +402,6 @@ class MultiModuleSplitTests(unittest.TestCase):
                     split_mod_gui._find_qa_path = orig_find_qa
                 self.assertEqual(qa_hot["items"][0]["question"], "热刷新测试问题")
                 self.assertIn("第一行说明", qa_hot["items"][0]["body_html"])
-            finally:
-                server.shutdown()
-                server.server_close()
 
     def _write_synthetic_fbproject(self, path: Path, title: str, ebx_entries: list[tuple[str, bool]]):
         buf = bytearray(b"FROSTY\0\0")
@@ -659,24 +641,10 @@ class MultiModuleSplitTests(unittest.TestCase):
             mods_dir = td / "mods"
             mods_dir.mkdir(parents=True)
 
-            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
-            port = server.server_address[1]
-            t = threading.Thread(target=server.serve_forever, daemon=True)
-            t.start()
-            base_url = f"http://127.0.0.1:{port}"
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with _gui_test_server(td) as (base_url, opener, _job, _srv):
+                def post(ep, data):
+                    return _gui_post_json(opener, base_url + ep, data)
 
-            def post(ep, data):
-                req = urllib.request.Request(
-                    base_url + ep,
-                    data=json.dumps(data).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=10) as resp:
-                    return resp.status, json.loads(resp.read().decode("utf-8"))
-
-            try:
                 _, li = post("/api/list_inputs", {"input_dir": str(in_dir), "recursive": True})
                 self.assertEqual(len(li["files"]), 2)
 
@@ -738,9 +706,6 @@ class MultiModuleSplitTests(unittest.TestCase):
                 self.assertTrue((out_dir / "second_mod" / "second_mod-1_Weapons.fbmod").exists())
                 self.assertTrue((out_dir / "second_mod" / "README.md").exists())
                 self.assertIn("mega_pack-1_Weapons.fbmod", (out_dir / "mega_pack" / "README.md").read_text(encoding="utf-8"))
-            finally:
-                server.shutdown()
-                server.server_close()
 
     def test_moddata_packs_and_preset_resolution(self):
         import json
@@ -791,32 +756,13 @@ class MultiModuleSplitTests(unittest.TestCase):
             self.assertEqual([p.name for p in targets], ["Beta.fbmod"])
 
             # Verify GUI endpoints /api/list_packs and /api/list_mods with pack="CustomPack"
-            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
-            port = server.server_address[1]
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            base_url = f"http://127.0.0.1:{port}"
-
-            def post(ep, data):
-                req = urllib.request.Request(
-                    base_url + ep,
-                    data=json.dumps(data).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=10) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
-
-            try:
-                lp = post("/api/list_packs", {"manager_dir": str(mgr_dir), "moddata_dir": str(moddata_dir)})
+            with _gui_test_server(td) as (base_url, opener, _job, _srv):
+                _, lp = _gui_post_json(opener, base_url + "/api/list_packs", {"manager_dir": str(mgr_dir), "moddata_dir": str(moddata_dir)})
                 self.assertIn("CustomPack", lp["packs"])
-                lm = post("/api/list_mods", {"manager_dir": str(mgr_dir), "pack": "CustomPack"})
+                _, lm = _gui_post_json(opener, base_url + "/api/list_mods", {"manager_dir": str(mgr_dir), "pack": "CustomPack"})
                 by_name = {m["filename"]: m for m in lm["mods"]}
                 self.assertFalse(by_name["Alpha.fbmod"]["enabled_pack"])
                 self.assertTrue(by_name["Beta.fbmod"]["enabled_pack"])
-            finally:
-                server.shutdown()
-                server.server_close()
 
     def test_gui_export_base_api_reuses_existing(self):
         import json
@@ -835,48 +781,20 @@ class MultiModuleSplitTests(unittest.TestCase):
                 {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": b"K1", "size": 2},
             ], title="ModA")
 
-            orig_prefs_path = split_mod_gui._prefs_path
-            split_mod_gui._prefs_path = lambda: td / "test_gui_prefs.json"
-            server, _ = split_mod_gui.create_server("127.0.0.1", 0)
-            port = server.server_address[1]
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            base_url = f"http://127.0.0.1:{port}"
-            try:
-                req = urllib.request.Request(
-                    base_url + "/api/export_base",
-                    data=json.dumps({"inputs": [str(mod_p)], "base_dir": str(base_dir)}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=10) as resp:
-                    self.assertEqual(resp.status, 202)
+            with _gui_test_server(td) as (base_url, opener, _job, _srv):
+                status, _ = _gui_post_json(opener, base_url + "/api/export_base", {"inputs": [str(mod_p)], "base_dir": str(base_dir)})
+                self.assertEqual(status, 202)
                 for _ in range(50):
-                    with opener.open(base_url + "/api/status", timeout=5) as resp:
-                        st = json.loads(resp.read().decode("utf-8"))
+                    _, st = _gui_get_json(opener, base_url + "/api/status")
                     if not st["running"]:
                         break
                     time.sleep(0.1)
                 self.assertEqual(st["status"], "done")
                 self.assertEqual(st["report"]["action"], "export_base")
                 self.assertTrue(st["report"]["reused_all"])
-            finally:
-                split_mod_gui._prefs_path = orig_prefs_path
-                server.shutdown()
-                server.server_close()
 
     def test_gui_stop_endpoint_and_stale_run_isolation(self) -> None:
-        import json
-        import threading
-        import urllib.request
-        import split_mod_gui
-
-        server, job = split_mod_gui.create_server("127.0.0.1", 0)
-        port = server.server_address[1]
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        base_url = f"http://127.0.0.1:{port}"
-        try:
+        with _gui_test_server() as (base_url, opener, job, _srv):
             with opener.open(base_url + "/", timeout=5) as resp:
                 html = resp.read().decode("utf-8")
             self.assertIn('id="btn_stop_action"', html)
@@ -885,15 +803,9 @@ class MultiModuleSplitTests(unittest.TestCase):
             self.assertIn("/api/stop", html)
 
             def _post_stop() -> dict:
-                req = urllib.request.Request(
-                    base_url + "/api/stop",
-                    data=b"{}",
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with opener.open(req, timeout=5) as resp:
-                    self.assertEqual(resp.status, 200)
-                    return json.loads(resp.read().decode("utf-8"))
+                status, data = _gui_post_json(opener, base_url + "/api/stop", {}, timeout=5)
+                self.assertEqual(status, 200)
+                return data
 
             idle_res = _post_stop()
             self.assertTrue(idle_res["ok"])
@@ -907,8 +819,7 @@ class MultiModuleSplitTests(unittest.TestCase):
             self.assertEqual(stopped_res["status"], "stopped")
             self.assertTrue(cancel_ev_1.is_set())
 
-            with opener.open(base_url + "/api/status", timeout=5) as resp:
-                st = json.loads(resp.read().decode("utf-8"))
+            _, st = _gui_get_json(opener, base_url + "/api/status")
             self.assertFalse(st["running"])
             self.assertEqual(st["status"], "stopped")
 
@@ -926,15 +837,10 @@ class MultiModuleSplitTests(unittest.TestCase):
             self.assertIsNone(snap["error"])
             self.assertIsNone(snap["report"])
             self.assertEqual(snap["logs"], ["job 2"])
-        finally:
-            server.shutdown()
-            server.server_close()
 
     def test_gui_hot_reload_helpers_and_no_store_headers(self) -> None:
         """split_mod_gui.bat enables --reload, responses send Cache-Control: no-store, and file watcher tracks *.py."""
         import os
-        import threading
-        import urllib.request
         import split_mod_gui
 
         bat_path = split_mod_gui.TOOLS_DIR / "split_mod_gui.bat"
@@ -956,18 +862,32 @@ class MultiModuleSplitTests(unittest.TestCase):
             m2 = split_mod_gui._watch_file_mtimes(watch_dir)
             self.assertNotEqual(m1["sample.py"], m2["sample.py"])
 
-        server, _job = split_mod_gui.create_server("127.0.0.1", 0)
-        try:
-            srv_port = server.server_address[1]
-            t = threading.Thread(target=server.serve_forever, daemon=True)
-            t.start()
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(f"http://127.0.0.1:{srv_port}/", timeout=5) as resp:
+        with _gui_test_server() as (base_url, opener, _job, _srv):
+            with opener.open(base_url + "/", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
-            with opener.open(f"http://127.0.0.1:{srv_port}/api/status", timeout=5) as resp:
+            with opener.open(base_url + "/api/status", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
-        finally:
-            server.shutdown()
-            server.server_close()
+
+    def test_gui_prefs_sort_and_load_guard(self) -> None:
+        with _gui_test_server() as (base_url, opener, _job, _srv):
+            with opener.open(base_url + "/", timeout=5) as resp:
+                html = resp.read().decode("utf-8")
+            self.assertIn("let prefsLoaded = false;", html)
+            self.assertIn('id="input_sort"', html)
+            self.assertIn('id="mod_sort"', html)
+
+            status, saved = _gui_post_json(opener, base_url + "/api/prefs", {
+                "base_dir": r"D:\TestBaseCache",
+                "input_sort": "size_desc",
+                "mod_sort": "name_desc",
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual(saved["base_dir"], r"D:\TestBaseCache")
+            self.assertEqual(saved["input_sort"], "size_desc")
+            self.assertEqual(saved["mod_sort"], "name_desc")
+
+            # Invalid sort value is ignored; previous valid choice is retained.
+            _, saved2 = _gui_post_json(opener, base_url + "/api/prefs", {"input_sort": "bogus"})
+            self.assertEqual(saved2["input_sort"], "size_desc")
