@@ -4684,8 +4684,10 @@ def fuse_mods(
     dry_run: bool = False,
     log_cb=None,
     split_categories: bool = False,
+    conflict_policy: str = "asset",
 ) -> dict:
     """Fuse non-conflicting mods into a single master pack (default) or 7 category packs, isolating only hard-conflicting mods."""
+    policy = "whole_mod" if str(conflict_policy or "").strip().casefold() == "whole_mod" else "asset"
     if not input_paths:
         raise ValueError("input_paths must not be empty")
     selected = parse_module_selection(modules)
@@ -4751,6 +4753,7 @@ def fuse_mods(
                     by_key[(rec["kind"], rec["name"].casefold())][sidx].append((rdr, rec))
 
         conflicting_indices: set[int] = set()
+        direct_conflict_keys_by_src: dict[int, set[tuple[str, str]]] = collections.defaultdict(set)
         conflicts_by_src: dict[int, list[dict]] = collections.defaultdict(list)
         fuse_conflicts: list[dict] = []
         merged_regular_ebx: dict[tuple[str, str], dict] = {}
@@ -4833,34 +4836,113 @@ def fuse_mods(
                     _log(f"  [冲突] {kind}:{entry['name']}（{reason_label}）涉及：{'、'.join(display_list)}")
                 for sid in src_ids:
                     conflicting_indices.add(sid)
+                    direct_conflict_keys_by_src[sid].add((kind, name_cf))
                     conflicts_by_src[sid].append(entry)
 
-        fused_sources = [s for s in staged_sources if s["idx"] not in conflicting_indices]
-        conflict_sources = [s for s in staged_sources if s["idx"] in conflicting_indices]
-        fused_id_set = {s["idx"] for s in fused_sources}
-        _log(
-            f"冲突检测完成：可融合 {len(fused_sources)} 个 Mod，需单独隔离 {len(conflict_sources)} 个冲突 Mod"
-            f"（共 {len(fuse_conflicts)} 处非合并冲突，已自动三方合并 {len(merged_regular_ebx)} 处同名 EBX）。"
-        )
+        # Build per-source isolation sets according to conflict_policy:
+        # - "whole_mod": isolate every record of a conflicting mod (safest, zero partial splits)
+        # - "asset": isolate only hard-conflicting records + paired companion EBX/RES + referenced chunks
+        conflict_emit_keys: dict[int, set[tuple[str, str]]] = collections.defaultdict(set)
+        exclude_from_fused: dict[int, set[tuple[str, str]]] = collections.defaultdict(set)
+        for sidx in sorted(conflicting_indices):
+            src = staged_sources[sidx]
+            direct_keys = set(direct_conflict_keys_by_src[sidx])
+            all_keys_s: set[tuple[str, str]] = set()
+            chunk_names_s: list[str] = []
+            chunk_prefix_s: dict[bytes, list[tuple[bytes, int]]] = collections.defaultdict(list)
+            non_embed_pairs_s: list[tuple[FbmodReader, dict]] = []
+            for rdr in src["readers_by_bucket"].values():
+                for rec in rdr.records:
+                    if rec["kind"] in ("embed", "bundle"):
+                        continue
+                    k = (rec["kind"], rec["name"].casefold())
+                    all_keys_s.add(k)
+                    non_embed_pairs_s.append((rdr, rec))
+                    if policy == "asset" and rec["kind"] == "chunk" and rec["index"] >= 0 and rec["handler"] == 0:
+                        try:
+                            g16 = uuid.UUID(k[1]).bytes_le
+                            c_idx = len(chunk_names_s)
+                            chunk_names_s.append(k[1])
+                            chunk_prefix_s[g16[:4]].append((g16, c_idx))
+                        except ValueError:
+                            pass
+
+            if policy == "whole_mod":
+                conflict_emit_keys[sidx] = set(all_keys_s)
+                exclude_from_fused[sidx] = set(all_keys_s)
+                continue
+
+            iso_keys = set(direct_keys)
+            for c_kind, c_nc in list(direct_keys):
+                if c_kind == "ebx" and ("res", c_nc) in all_keys_s:
+                    iso_keys.add(("res", c_nc))
+                elif c_kind == "res" and ("ebx", c_nc) in all_keys_s:
+                    iso_keys.add(("ebx", c_nc))
+
+            iso_ref_chunks: set[str] = set()
+            non_iso_ref_chunks: set[str] = set()
+            if chunk_prefix_s:
+                seen_scan_key: set[tuple[str, str]] = set()
+                for rdr, rec in non_embed_pairs_s:
+                    if rec["kind"] not in ("ebx", "res") or rec["index"] < 0 or rec["handler"] != 0:
+                        continue
+                    k = (rec["kind"], rec["name"].casefold())
+                    if k in seen_scan_key:
+                        continue
+                    seen_scan_key.add(k)
+                    if rec["kind"] == "res" and (rec["size"] <= 0 or rec["size"] > 16 * 1024 * 1024):
+                        continue
+                    try:
+                        raw = rdr.read_unpacked(rec)
+                    except Exception:
+                        continue
+                    hits = _scan_bytes_for_guids(raw, chunk_prefix_s)
+                    if hits:
+                        target_set = iso_ref_chunks if k in iso_keys else non_iso_ref_chunks
+                        for c_idx in hits:
+                            target_set.add(chunk_names_s[c_idx])
+
+            emit_s = set(iso_keys)
+            excl_s = set(iso_keys)
+            for cname in iso_ref_chunks:
+                emit_s.add(("chunk", cname))
+                if cname not in non_iso_ref_chunks:
+                    excl_s.add(("chunk", cname))
+            conflict_emit_keys[sidx] = emit_s
+            exclude_from_fused[sidx] = excl_s
+
+        conflict_sources = [s for s in staged_sources if conflict_emit_keys[s["idx"]]]
+        if policy == "whole_mod":
+            _log(
+                f"冲突检测完成（整包隔离模式）：可融合 {len(staged_sources) - len(conflict_sources)} 个 Mod，"
+                f"需整包隔离 {len(conflict_sources)} 个冲突 Mod（共 {len(fuse_conflicts)} 处非合并冲突，已自动三方合并 {len(merged_regular_ebx)} 处同名 EBX）。"
+            )
+        else:
+            _log(
+                f"冲突检测完成（尝试强行融合模式）：共 {len(staged_sources)} 个来源参与融合，"
+                f"其中 {len(conflict_sources)} 个 Mod 存在 {len(fuse_conflicts)} 处不可自动合并的硬冲突"
+                f"（仅隔离硬冲突资产及强关联数据块，其余不冲突部分照常并入融合包；已自动三方合并 {len(merged_regular_ebx)} 处同名 EBX）。"
+            )
 
         modules_output: list[dict] = []
         handler_merged_total = 0
         ebx_merged_total = 0
         emitted_merged_ebx: set[tuple[str, str]] = set()
+        actual_fused_src_ids: set[int] = set()
 
-        # Stage 3A: Fuse all non-conflicting sources by category bucket
-        if fused_sources:
-            fused_names_short = "、".join(s["title"] for s in fused_sources)
-            first_rdr = next((r for s in fused_sources for r in s["readers_by_bucket"].values()), None)
+        # Stage 3A: Fuse all non-conflicting records from EVERY source mod
+        if staged_sources:
+            fused_names_short = "、".join(s["title"] for s in staged_sources)
+            first_rdr = next((r for s in staged_sources for r in s["readers_by_bucket"].values()), None)
             profile = first_rdr.profile if first_rdr is not None else "bf1"
-            head = max((r.head for s in fused_sources for r in s["readers_by_bucket"].values()), default=0)
+            head = max((r.head for s in staged_sources for r in s["readers_by_bucket"].values()), default=0)
 
             fuse_buckets = bucket_order if split_categories else ["all"]
             for bkt in fuse_buckets:
                 if split_categories:
-                    bucket_readers = [(s, s["readers_by_bucket"][bkt]) for s in fused_sources if bkt in s["readers_by_bucket"]]
+                    bucket_readers = [(s, s["readers_by_bucket"][bkt]) for s in staged_sources if bkt in s["readers_by_bucket"]]
                 else:
-                    bucket_readers = [(s, r) for s in fused_sources for r in s["readers_by_bucket"].values()]
+                    bucket_readers = [(s, r) for s in staged_sources for r in s["readers_by_bucket"].values()]
                 if not bucket_readers:
                     continue
 
@@ -4900,9 +4982,15 @@ def fuse_mods(
                                     "payload_slice": None,
                                 }
                             continue
-                        groups[(rec["kind"], rec["name"].casefold())].append((src, rdr, rec))
+                        rkey = (rec["kind"], rec["name"].casefold())
+                        if rkey in exclude_from_fused[src["idx"]]:
+                            continue
+                        groups[rkey].append((src, rdr, rec))
                     if embed_specs:
                         embed_seen = True
+
+                if not groups:
+                    continue
 
                 bundle_specs = list(bundle_by_name.values())
                 if bkt == "all":
@@ -4941,7 +5029,7 @@ def fuse_mods(
                             if (kind, nc) in emitted_merged_ebx:
                                 continue
                             emitted_merged_ebx.add((kind, nc))
-                            surv_sids = sorted(sid for sid in by_key[(kind, nc)] if sid in fused_id_set)
+                            surv_sids = sorted(sid for sid in by_key[(kind, nc)] if (kind, nc) not in exclude_from_fused[sid])
                             surv_pairs = [pair for sid in surv_sids for pair in by_key[(kind, nc)][sid]]
                             merged_bundles: list[int] = []
                             seen_b: set[int] = set()
@@ -5007,6 +5095,7 @@ def fuse_mods(
                             per_src_regular[sids[0]].append(reg_spec)
 
                 src_order = sorted(src_by_idx)
+                actual_fused_src_ids.update(src_order)
                 base_shared_bytes = sum(_spec_bytes(s) for s in shared_regular_specs)
                 src_bytes: dict[int, int] = {
                     sidx: sum(_spec_bytes(s) for s in per_src_regular[sidx])
@@ -5224,10 +5313,15 @@ def fuse_mods(
                         "bytes": size,
                     })
 
-        # Stage 3B: Emit every conflicting source mod completely standalone (ZERO records entered fused packs)
+        fused_sources = [s for s in staged_sources if s["idx"] in actual_fused_src_ids]
+
+        # Stage 3B: Emit ONLY the hard-conflicting records (+ paired RES/chunks) per conflicting source
         stem_counts = collections.Counter(s["stem"].casefold() for s in conflict_sources)
         for src in conflict_sources:
             sidx = src["idx"]
+            emit_keys_s = conflict_emit_keys[sidx]
+            if not emit_keys_s:
+                continue
             out_stem = f"{src['stem']}_{sidx + 1}" if stem_counts[src["stem"].casefold()] > 1 else src["stem"]
             peers = sorted({
                 p for c in conflicts_by_src[sidx] for p in c["sources"] if p != src["display"]
@@ -5236,8 +5330,9 @@ def fuse_mods(
             peer_txt = "、".join(peers[:5])
             if len(peers) > 5:
                 peer_txt += f" 等 {len(peers)} 个 Mod"
+            has_fused_part = sidx in actual_fused_src_ids
             if not split_categories:
-                # Default master-pack mode: emit each hard-conflicting mod as ONE standalone pack
+                # Default master-pack mode: emit each hard-conflicting mod's conflicting assets as ONE pack
                 all_rdrs = list(src["readers_by_bucket"].values())
                 if not all_rdrs:
                     continue
@@ -5278,6 +5373,8 @@ def fuse_mods(
                                 }
                             continue
                         key = (rec["kind"], rec["name"].casefold())
+                        if key not in emit_keys_s:
+                            continue
                         if key not in rec_by_key_c:
                             rec_by_key_c[key] = {
                                 "kind": rec["kind"],
@@ -5304,6 +5401,8 @@ def fuse_mods(
                         embed_seen_c = True
 
                 non_embed_c = list(rec_by_key_c.values())
+                if not non_embed_c:
+                    continue
                 specs = list(embed_specs_c)
                 if bundle_by_name_c and any(bool(s.get("bundles")) for s in non_embed_c):
                     specs.extend(bundle_by_name_c.values())
@@ -5313,17 +5412,38 @@ def fuse_mods(
                 fname = f"{out_stem}-{suffix}.fbmod"
                 out_path = out_dir / fname
                 title_zh = f"{src['title']} [冲突独立包]"
-                reason_txt = (
-                    f"【已整包隔离 · 未并入融合总包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的硬冲突，"
-                    f"其全部功能保留在此独立包中，请按需在 Frosty Mod Manager 自行决定加载哪一方。"
-                )
                 fb_src_title = _to_frosty_ascii(src["title"], _to_frosty_ascii(src["stem"], f"Mod_{sidx + 1}"))
                 fb_peers = ", ".join(filter(None, (_to_frosty_ascii(p, "") for p in peers[:5]))) or f"{len(peers)} mod(s)"
-                fb_title = f"{fb_src_title} [Conflict Isolated]"
-                fb_reason = (
-                    f"[Isolated Conflicting Mod - Not Fused] {c_count} hard non-mergeable conflict(s) with: {fb_peers}. "
-                    f"Kept standalone; enable only one side in Frosty Mod Manager."
-                )
+                if policy == "whole_mod":
+                    reason_txt = (
+                        f"【整包隔离模式 · 未并入融合总包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的硬冲突，"
+                        f"其全部功能保留在此独立包中（共 {len(non_embed_c)} 条），请按需在 Frosty Mod Manager 自行决定加载哪一方。"
+                    )
+                    fb_title = f"{fb_src_title} [Conflict Isolated]"
+                    fb_reason = (
+                        f"[Whole-Mod Conflict Isolation - Not Fused] {c_count} non-mergeable conflict(s) with: {fb_peers}. "
+                        f"Kept standalone; enable only one side in Frosty Mod Manager."
+                    )
+                elif has_fused_part:
+                    reason_txt = (
+                        f"【尝试强行融合 · 仅隔离硬冲突资产】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的硬冲突，"
+                        f"其余不冲突部分已并入融合总包，本包仅包含冲突资产及强关联数据块（共 {len(non_embed_c)} 条），请放在融合总包之后按需启用。"
+                    )
+                    fb_title = f"{fb_src_title} [Conflict Only]"
+                    fb_reason = (
+                        f"[Isolated Hard-Conflict Assets Only] {c_count} non-mergeable conflict(s) with: {fb_peers} ({len(non_embed_c)} record(s)). "
+                        f"Non-conflicting assets were fused into the master pack; place this after the fused pack if you want this side."
+                    )
+                else:
+                    reason_txt = (
+                        f"【全部记录均为硬冲突 · 未并入融合总包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的硬冲突，"
+                        f"请按需在 Frosty Mod Manager 自行决定加载哪一方。"
+                    )
+                    fb_title = f"{fb_src_title} [Conflict Only]"
+                    fb_reason = (
+                        f"[Isolated Hard-Conflict Assets Only] {c_count} non-mergeable conflict(s) with: {fb_peers} ({len(non_embed_c)} record(s)). "
+                        f"Place after the fused pack and enable only one side."
+                    )
                 meta = [
                     fb_title,
                     _to_frosty_ascii(base_rdr.details[1], ""),
@@ -5334,7 +5454,7 @@ def fuse_mods(
                 ]
                 slots = size = 0
                 if not dry_run:
-                    _log(f"写入冲突独立包：{fname}（未并入融合总包）...")
+                    _log(f"写入冲突独立包：{fname}（仅含 {len(non_embed_c)} 条硬冲突/关联记录）...")
                     slots, size = write_fbmod_streaming(out_path, base_rdr.profile, base_rdr.head, meta, specs)
                 modules_output.append({
                     "bucket": "all",
@@ -5344,8 +5464,9 @@ def fuse_mods(
                     "fbmod_title": fb_title,
                     "description": reason_txt,
                     "fbmod_description": fb_reason,
-                    "standalone": True,
+                    "standalone": not has_fused_part,
                     "is_conflict_pack": True,
+                    "partial_fused": has_fused_part,
                     "source_mods": [src["display"]],
                     "stats": _describe_specs(non_embed_c),
                     "output": str(out_path) if not dry_run else None,
@@ -5359,22 +5480,61 @@ def fuse_mods(
 
             for bkt, rdr in src["readers_by_bucket"].items():
                 orig_m = src["meta_by_bucket"][bkt]
+                embed_specs_b: list[dict] = []
+                bundle_specs_b: list[dict] = []
+                non_embed_b: list[dict] = []
+                for rec in rdr.records:
+                    spec_item = {
+                        "kind": rec["kind"],
+                        "name": rec["name"],
+                        "size": rec["size"],
+                        "flags": rec["flags"],
+                        "handler": rec["handler"],
+                        "user_data": rec["user_data"],
+                        "bundles": rec["bundles"],
+                        "extra_bytes": rec["extra_bytes"],
+                        "payload_slice": (str(rdr.path), rec["file_offset"], rec["stored_size"], rec["sha1"]) if rec["index"] >= 0 else None,
+                    }
+                    if rec["kind"] == "embed":
+                        embed_specs_b.append(spec_item)
+                    elif rec["kind"] == "bundle":
+                        bundle_specs_b.append(spec_item)
+                    elif (rec["kind"], rec["name"].casefold()) in emit_keys_s:
+                        non_embed_b.append(spec_item)
+                if not non_embed_b:
+                    continue
+                specs = list(embed_specs_b)
+                if bundle_specs_b and any(bool(s.get("bundles")) for s in non_embed_b):
+                    specs.extend(bundle_specs_b)
+                specs.extend(non_embed_b)
+
                 suffix = orig_m["suffix"]
                 label = orig_m["label"]
                 fname = f"{out_stem}-{suffix}.fbmod"
                 out_path = out_dir / fname
                 title_zh = f"{src['title']} [{suffix} - {label} · 冲突独立包]"
-                reason_txt = (
-                    f"【已整包隔离 · 未并入融合包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的直接覆盖冲突，"
-                    f"其全部功能均保留在独立拆分包中，请按需在 Frosty Mod Manager 自行决定加载哪一方。"
-                )
                 fb_src_title = _to_frosty_ascii(src["title"], _to_frosty_ascii(src["stem"], f"Mod_{sidx + 1}"))
                 fb_peers = ", ".join(filter(None, (_to_frosty_ascii(p, "") for p in peers[:5]))) or f"{len(peers)} mod(s)"
-                fb_title = f"{fb_src_title} [{suffix} - Conflict Isolated]"
-                fb_reason = (
-                    f"[Isolated Conflicting Mod - Not Fused] {c_count} non-mergeable direct conflict(s) with: {fb_peers}. "
-                    f"Kept standalone; enable only one side in Frosty Mod Manager."
-                )
+                if policy == "whole_mod":
+                    reason_txt = (
+                        f"【整包隔离模式 · 未并入融合包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的直接覆盖冲突，"
+                        f"其全部功能均保留在独立拆分包中，请按需在 Frosty Mod Manager 自行决定加载哪一方。"
+                    )
+                    fb_title = f"{fb_src_title} [{suffix} - Conflict Isolated]"
+                    fb_reason = (
+                        f"[Whole-Mod Conflict Isolation - Not Fused] {c_count} non-mergeable direct conflict(s) with: {fb_peers}. "
+                        f"Kept standalone; enable only one side in Frosty Mod Manager."
+                    )
+                else:
+                    reason_txt = (
+                        f"【尝试强行融合 · 仅隔离硬冲突资产】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的直接覆盖冲突，"
+                        f"其余不冲突部分已并入融合包，本包仅包含该分类内的冲突资产及强关联数据块（共 {len(non_embed_b)} 条），请放在融合包之后按需启用。"
+                    )
+                    fb_title = f"{fb_src_title} [{suffix} - Conflict Only]"
+                    fb_reason = (
+                        f"[Isolated Hard-Conflict Assets Only] {c_count} non-mergeable direct conflict(s) with: {fb_peers} ({len(non_embed_b)} record(s)). "
+                        f"Non-conflicting assets were fused; place after the fused pack and enable only one side."
+                    )
                 fb_orig_desc = _to_frosty_ascii(orig_m.get("fbmod_description", orig_m.get("description", "")), "")
                 meta = [
                     fb_title,
@@ -5385,22 +5545,9 @@ def fuse_mods(
                     _to_frosty_ascii(rdr.details[5], ""),
                 ]
 
-                specs: list[dict] = []
-                for rec in rdr.records:
-                    specs.append({
-                        "kind": rec["kind"],
-                        "name": rec["name"],
-                        "size": rec["size"],
-                        "flags": rec["flags"],
-                        "handler": rec["handler"],
-                        "user_data": rec["user_data"],
-                        "bundles": rec["bundles"],
-                        "extra_bytes": rec["extra_bytes"],
-                        "payload_slice": (str(rdr.path), rec["file_offset"], rec["stored_size"], rec["sha1"]) if rec["index"] >= 0 else None,
-                    })
                 slots = size = 0
                 if not dry_run:
-                    _log(f"写入冲突独立包：{fname}（未并入融合包）...")
+                    _log(f"写入冲突独立包：{fname}（仅含 {len(non_embed_b)} 条硬冲突/关联记录）...")
                     slots, size = write_fbmod_streaming(out_path, rdr.profile, rdr.head, meta, specs)
 
                 modules_output.append({
@@ -5411,23 +5558,32 @@ def fuse_mods(
                     "fbmod_title": fb_title,
                     "description": reason_txt,
                     "fbmod_description": fb_reason,
-                    "standalone": True,
+                    "standalone": not has_fused_part,
                     "is_conflict_pack": True,
+                    "partial_fused": has_fused_part,
                     "source_mods": [src["display"]],
-                    "stats": orig_m.get("stats", {}),
+                    "stats": _describe_specs(non_embed_b),
                     "output": str(out_path) if not dry_run else None,
                     "filename": fname,
                     "records": len(specs),
-                    "non_embed_records": orig_m.get("non_embed_records", 0),
+                    "non_embed_records": len(non_embed_b),
                     "slots": slots,
                     "bytes": size,
                 })
 
     mode_label = "7 类分包融合" if split_categories else "直合总包融合"
+    policy_label = "整包隔离" if policy == "whole_mod" else "尝试强行融合"
+    if conflict_sources:
+        if policy == "whole_mod":
+            conflict_tail = f"，并整包隔离了 {len(conflict_sources)} 个存在硬冲突的 Mod（其全部功能均未进入融合包，请按需自行勾选）。"
+        else:
+            conflict_tail = f"，并将 {len(conflict_sources)} 个 Mod 的 {len(fuse_conflicts)} 处硬冲突资产单独隔离为冲突独立包（不冲突部分已并入融合包，请把冲突包放在融合包之后按需启用）。"
+    else:
+        conflict_tail = "。"
     post_reminder = (
-        f"{mode_label}完成！共融合 {len(fused_sources)} 个不冲突 Mod"
+        f"{mode_label}完成（{policy_label}）！共融合 {len(fused_sources)} 个来源的不冲突内容"
         + (f"（含 {ebx_merged_total} 处同名 EBX 自动三方合并）" if ebx_merged_total else "")
-        + (f"，并仅隔离了 {len(conflict_sources)} 个存在硬冲突的 Mod（其全部功能均未进入融合包，请按需自行勾选）。" if conflict_sources else "。")
+        + conflict_tail
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
 
@@ -5438,6 +5594,7 @@ def fuse_mods(
         "conflicting_sources": [s["display"] for s in conflict_sources],
         "fuse_name": safe_fuse,
         "split_categories": bool(split_categories),
+        "conflict_policy": policy,
         "max_part_mb": max(0, int(max_part_mb)),
         "mode": "fuse",
         "selected_modules": selected,
@@ -5475,9 +5632,12 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
     conflicting_sources_list: list[str] = []
     fuse_conflicts: list[dict] = []
     is_fuse_mode = False
+    fuse_conflict_policy = "asset"
     for rep in reports:
         if rep.get("mode") == "fuse":
             is_fuse_mode = True
+            if rep.get("conflict_policy") == "whole_mod":
+                fuse_conflict_policy = "whole_mod"
             for s in rep.get("source_mods", []):
                 if s not in orig_sources:
                     orig_sources.append(s)
@@ -5573,21 +5733,22 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
     for s in orig_sources:
         lines.append(f"> - `{s}`")
     if is_fuse_mode:
+        is_whole_iso = fuse_conflict_policy == "whole_mod"
         lines.extend([
             "",
-            "## 一、无冲突与冲突隔离清单（哪些没问题、哪些有冲突）",
+            "## 一、无冲突与冲突隔离清单（当前模式：" + ("整包隔离" if is_whole_iso else "尝试强行融合 · 仅隔离冲突资产") + "）",
             "",
-            "### ✅ 无冲突（已融合进类别包）",
+            "### ✅ " + ("无冲突（已并入融合包）" if is_whole_iso else "已并入融合包（包含无冲突及部分冲突 Mod 的不冲突部分）"),
             "",
         ])
         if fused_sources_list:
             for s in fused_sources_list:
                 lines.append(f"- `{s}`")
         else:
-            lines.append("- （无：本次输入 Mod 均存在直接覆盖冲突，已全部按独立拆分包输出）")
+            lines.append("- （无：本次输入 Mod 均存在直接覆盖冲突，已全部按冲突独立包输出）")
         lines.extend([
             "",
-            "### ⚠️ 存在冲突（已整包隔离，未进入融合包）",
+            "### ⚠️ " + ("存在冲突（已整包隔离，未进入融合包）" if is_whole_iso else "含硬冲突资产（仅冲突资产及强关联数据块已单独隔离）"),
             "",
         ])
         if conflicting_sources_list:
@@ -5614,11 +5775,16 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
         )
 
     if fuse_conflicts:
+        conflict_detail_note = (
+            "以下资源在多个 Mod 间存在无法自动合并的直接覆盖冲突。当前为**整包隔离**模式，涉及 Mod 的全部功能均未写入融合包，请按需在 Mod Manager 自行决定启用哪一方："
+            if fuse_conflict_policy == "whole_mod"
+            else "以下资源在多个 Mod 间存在无法自动合并的直接覆盖冲突。当前为**尝试强行融合**模式：**不冲突部分仍已并入融合包**，仅将下列冲突资产及强关联数据块单独隔离到各自的冲突独立包中，请放在融合包之后按需启用："
+        )
         lines.extend([
             "",
             "## 三、冲突位置明细（哪里冲突了）",
             "",
-            "以下资源在多个 Mod 间存在无法自动合并的直接覆盖冲突。涉及的 Mod 已**整包隔离**（其全部功能均未写入融合包），请按需在 Mod Manager 自行决定启用哪一方：",
+            conflict_detail_note,
             "",
             "| 资源类型 | 冲突资源路径 | 冲突原因 | 涉及 Mod |",
             "| --- | --- | --- | --- |",
@@ -6746,6 +6912,7 @@ def main() -> int:
     parser.add_argument("--fuse", action="store_true", help="Fuse non-conflicting mods into unified category packs and isolate conflicting mods")
     parser.add_argument("--fuse-name", default="Fused", help="Output filename prefix for --fuse mode")
     parser.add_argument("--split-categories", action="store_true", help="In --fuse mode, split outputs into 7 category packs instead of direct single master pack")
+    parser.add_argument("--conflict-policy", choices=("asset", "whole_mod"), default="asset", help="Hard-conflict isolation mode in --fuse: 'asset' (force-fuse non-conflicting parts, isolate only conflicting assets) or 'whole_mod' (safest, isolate entire conflicting mod)")
     parser.add_argument("--max-part-mb", type=int, default=0, help="Optional shard size cap in MB for --fuse mode (0 = unlimited)")
     parser.add_argument("--base-dir", dest="base_dir", type=Path, help="Directory with base game reference EBX/loc/ant/tex assets")
     parser.add_argument("--out-dir", type=Path, help="Output directory")
@@ -6844,6 +7011,7 @@ def main() -> int:
             dry_run=args.dry_run,
             log_cb=print,
             split_categories=args.split_categories,
+            conflict_policy=args.conflict_policy,
         )
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -6852,6 +7020,7 @@ def main() -> int:
             "mode": "fuse",
             "fuse_name": report["fuse_name"],
             "split_categories": report["split_categories"],
+            "conflict_policy": report["conflict_policy"],
             "max_part_mb": report["max_part_mb"],
             "fused_sources": report["fused_sources"],
             "conflicting_sources": report["conflicting_sources"],

@@ -191,7 +191,7 @@ class FuseModsTests(unittest.TestCase):
                 fuse_name="Fused",
                 split_categories=True,
             )
-            self.assertEqual(len(rep["fused_sources"]), 2)
+            self.assertEqual(len(rep["fused_sources"]), 4)
             self.assertEqual(len(rep["conflicting_sources"]), 2)
             self.assertEqual(len(rep["fuse_conflicts"]), 1)
             self.assertEqual(rep["fuse_conflicts"][0]["name"], "gameplay/shared/conflict_rule")
@@ -201,25 +201,27 @@ class FuseModsTests(unittest.TestCase):
             self.assertTrue(fused_w.exists())
             fw_rdr = split_mod.FbmodReader(fused_w)
             fw_names = {r["name"].casefold() for r in fw_rdr.records if r["kind"] == "ebx"}
-            # ModA + ModB fused, handler merged
+            # ModA + ModB + non-conflicting weapons from ModC & ModD fused
             self.assertIn("weapons/a_only/rifle", fw_names)
             self.assertIn("weapons/b_only/rifle", fw_names)
+            self.assertIn("weapons/c_only/unique", fw_names)
+            self.assertIn("weapons/d_only/unique", fw_names)
             self.assertIn("gameplay/kits/ahuassault", fw_names)
             kit_rec = next(r for r in fw_rdr.records if r["name"].casefold() == "gameplay/kits/ahuassault")
             self.assertEqual(kit_rec["handler"], split_mod.H_TABLE)
             kit_txt = fw_rdr.read_stored(kit_rec).decode("utf-8")
             self.assertIn(("aa" * 16), kit_txt)
             self.assertIn(("bb" * 16), kit_txt)
-            # NONE of ModC or ModD's records leaked into Fused_*
-            self.assertNotIn("weapons/c_only/unique", fw_names)
-            self.assertNotIn("weapons/d_only/unique", fw_names)
+            # Hard-conflicting record MUST NOT enter fused pack
             self.assertNotIn("gameplay/shared/conflict_rule", fw_names)
 
-            # Conflict packs emitted standalone with is_conflict_pack=True
+            # Conflict packs emit ONLY the conflicting bucket/records
             c_packs = [m for m in rep["modules_output"] if m.get("is_conflict_pack")]
-            self.assertTrue(any("ModC-" in m["filename"] for m in c_packs))
-            self.assertTrue(any("ModD-" in m["filename"] for m in c_packs))
+            self.assertEqual(sorted(m["filename"] for m in c_packs), ["ModC-7_Features.fbmod", "ModD-7_Features.fbmod"])
             self.assertTrue(all("冲突独立包" in m["title"] for m in c_packs))
+            for cp in c_packs:
+                cp_names = {r["name"].casefold() for r in split_mod.FbmodReader(Path(cp["output"])).records if r["kind"] == "ebx"}
+                self.assertEqual(cp_names, {"gameplay/shared/conflict_rule"})
 
             # README clearly reports clean fused mods AND conflicting mods + exact asset path
             readme = (out_dir / "README.md").read_text(encoding="utf-8")
@@ -769,7 +771,7 @@ class FuseModsTests(unittest.TestCase):
                 fuse_name="Master",
             )
             self.assertFalse(rep["split_categories"])
-            self.assertEqual(len(rep["fused_sources"]), 2)
+            self.assertEqual(len(rep["fused_sources"]), 4)
             self.assertEqual(len(rep["conflicting_sources"]), 2)
 
             non_conflict = [m for m in rep["modules_output"] if not m.get("is_conflict_pack")]
@@ -782,15 +784,76 @@ class FuseModsTests(unittest.TestCase):
             self.assertIn("levels/mp/mp_amiens/prop_a", m_names)
             self.assertIn("weapons/b_only/rifle", m_names)
             self.assertIn("gameplay/rules/feat_b", m_names)
+            self.assertIn("weapons/c_only/unique", m_names)
+            self.assertIn("weapons/d_only/unique", m_names)
             self.assertIn("gameplay/kits/ahuassault", m_names)
-            self.assertNotIn("weapons/c_only/unique", m_names)
-            self.assertNotIn("weapons/d_only/unique", m_names)
             self.assertNotIn("gameplay/shared/conflict_rule", m_names)
 
             c_packs = sorted(m["filename"] for m in rep["modules_output"] if m.get("is_conflict_pack"))
             self.assertEqual(c_packs, ["ModC-Conflict.fbmod", "ModD-Conflict.fbmod"])
             for cf in c_packs:
                 self.assertTrue((out_dir / cf).exists())
+                cf_names = {r["name"].casefold() for r in split_mod.FbmodReader(out_dir / cf).records if r["kind"] == "ebx"}
+                self.assertEqual(cf_names, {"gameplay/shared/conflict_rule"})
+
+    def test_fuse_mods_record_level_conflict_carries_companion_res_and_chunk(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+
+            tex_name = "weapons/shared_skin/tex"
+            chunk_a = uuid.UUID("a1000000-0000-0000-0000-000000000001")
+            chunk_b = uuid.UUID("b2000000-0000-0000-0000-000000000002")
+            res_a = b"\x00" * 16 + chunk_a.bytes_le
+            res_b = b"\x00" * 16 + chunk_b.bytes_le
+
+            mod_a = td / "SkinA.fbmod"
+            mod_b = td / "SkinB.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "weapons/a_only/rifle", "payload": _make_cas_raw(b"WEP_A"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": tex_name, "payload": _make_cas_raw(b"EBX_SKIN_A"), "size": 10},
+                {"kind": "res", "name": tex_name, "payload": _make_cas_raw(res_a), "size": len(res_a), "extra_bytes": struct.pack("<IQI", 0, 10, 0)},
+                {"kind": "chunk", "name": str(chunk_a), "payload": _make_cas_raw(b"CHUNK_A_DATA"), "size": 12, "flags": 0x08, "extra_bytes": bytes(24)},
+            ], title="SkinA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "weapons/b_only/rifle", "payload": _make_cas_raw(b"WEP_B"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": tex_name, "payload": _make_cas_raw(b"EBX_SKIN_B"), "size": 10},
+                {"kind": "res", "name": tex_name, "payload": _make_cas_raw(res_b), "size": len(res_b), "extra_bytes": struct.pack("<IQI", 0, 10, 0)},
+                {"kind": "chunk", "name": str(chunk_b), "payload": _make_cas_raw(b"CHUNK_B_DATA"), "size": 12, "flags": 0x08, "extra_bytes": bytes(24)},
+            ], title="SkinB")
+
+            out_dir = td / "out"
+            rep = split_mod.fuse_mods([mod_a, mod_b], base_dir, out_dir, modules=["weapons"], fuse_name="FusedSkins")
+            self.assertEqual(len(rep["fused_sources"]), 2)
+            self.assertEqual(len(rep["conflicting_sources"]), 2)
+
+            master_recs = [(r["kind"], r["name"].casefold()) for r in split_mod.FbmodReader(out_dir / "FusedSkins.fbmod").records if r["kind"] not in ("embed", "bundle")]
+            self.assertIn(("ebx", "weapons/a_only/rifle"), master_recs)
+            self.assertIn(("ebx", "weapons/b_only/rifle"), master_recs)
+            self.assertNotIn(("ebx", tex_name), master_recs)
+            self.assertNotIn(("res", tex_name), master_recs)
+            self.assertNotIn(("chunk", str(chunk_a)), master_recs)
+            self.assertNotIn(("chunk", str(chunk_b)), master_recs)
+
+            ca_recs = {(r["kind"], r["name"].casefold()) for r in split_mod.FbmodReader(out_dir / "SkinA-Conflict.fbmod").records if r["kind"] not in ("embed", "bundle")}
+            self.assertEqual(ca_recs, {("ebx", tex_name), ("res", tex_name), ("chunk", str(chunk_a))})
+            cb_recs = {(r["kind"], r["name"].casefold()) for r in split_mod.FbmodReader(out_dir / "SkinB-Conflict.fbmod").records if r["kind"] not in ("embed", "bundle")}
+            self.assertEqual(cb_recs, {("ebx", tex_name), ("res", tex_name), ("chunk", str(chunk_b))})
+            self.assertEqual(rep["conflict_policy"], "asset")
+
+            # Same inputs with conflict_policy="whole_mod": isolate entire conflicting mods, nothing enters fused pack
+            out_whole = td / "out_whole"
+            rep_w = split_mod.fuse_mods([mod_a, mod_b], base_dir, out_whole, modules=["weapons"], fuse_name="WholeSkins", conflict_policy="whole_mod")
+            self.assertEqual(rep_w["conflict_policy"], "whole_mod")
+            self.assertEqual(len(rep_w["fused_sources"]), 0)
+            self.assertEqual(len(rep_w["conflicting_sources"]), 2)
+            self.assertFalse((out_whole / "WholeSkins.fbmod").exists())
+            wa_recs = {(r["kind"], r["name"].casefold()) for r in split_mod.FbmodReader(out_whole / "SkinA-Conflict.fbmod").records if r["kind"] not in ("embed", "bundle")}
+            self.assertIn(("ebx", "weapons/a_only/rifle"), wa_recs)
+            self.assertIn(("ebx", tex_name), wa_recs)
+            self.assertIn(("chunk", str(chunk_a)), wa_recs)
 
     def _make_weapon_ebx(
         self,

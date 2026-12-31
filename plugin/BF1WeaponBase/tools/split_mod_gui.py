@@ -174,6 +174,7 @@ _PREF_LIST_KEYS = ("selected_input_paths", "selected_compare_paths")
 _PREF_CHOICE_KEYS = {
     "cmp_mode": ("all", "default", "custom", "selected"),
     "shared_policy": ("duplicate", "shared"),
+    "conflict_policy": ("asset", "whole_mod"),
     "output_mode": ("split", "fuse"),
     "active_view": ("check", "split", "fuse"),
     "max_part_mb": ("0", "1024", "2048", "3072", "4096", "5120", "6144", "7168", "8192"),
@@ -204,6 +205,7 @@ def load_prefs() -> dict:
     defaults["split_categories"] = False
     defaults["cmp_mode"] = "all"
     defaults["shared_policy"] = "duplicate"
+    defaults["conflict_policy"] = "asset"
     defaults["output_mode"] = "split"
     defaults["active_view"] = "split"
     defaults["max_part_mb"] = "0"
@@ -1707,17 +1709,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </select>
         </div>
       </div>
-      <div class="shared-box" style="margin-top:10px;">
-        <label class="shared-box-main">
-          <input type="checkbox" id="fuse_split_categories" />
-          <strong>按 7 类分包输出</strong> <span class="badge-opt">可选</span>
-        </label>
-        <div class="muted" style="margin-top:4px;">
-          默认关闭：所有不冲突 Mod <strong>直合为单个总包</strong>（<code>&lt;前缀&gt;.fbmod</code>），硬冲突 Mod 仅隔离为单个独立包（<code>&lt;Mod&gt;-Conflict.fbmod</code>）。勾选后按 <code>1_Weapons</code> ~ <code>7_Features</code> 分类输出。
+      <div class="field-grid-2" style="margin-top:10px;">
+        <div class="field-col">
+          <label><span>硬冲突处理模式</span><span class="badge-opt">二选一</span></label>
+          <select id="fuse_conflict_policy">
+            <option value="asset">尝试强行融合（仅隔离硬冲突资产，不冲突部分并入总包）</option>
+            <option value="whole_mod">整包隔离（安全稳妥，有硬冲突的 Mod 整包不进总包）</option>
+          </select>
+        </div>
+        <div class="field-col" style="justify-content:flex-end;">
+          <div class="shared-box" style="margin:0;">
+            <label class="shared-box-main">
+              <input type="checkbox" id="fuse_split_categories" />
+              <strong>按 7 类分包输出</strong> <span class="badge-opt">可选</span>
+            </label>
+            <div class="muted" style="margin-top:4px;">
+              默认关闭：直合为单个总包（<code>&lt;前缀&gt;.fbmod</code>）。勾选后按 <code>1_Weapons</code> ~ <code>7_Features</code> 分类输出。
+            </div>
+          </div>
         </div>
       </div>
-      <div class="muted" style="margin-top:8px;">
-        若某个 Mod 与其他 Mod 存在不可自动合并的硬冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是单独输出为「冲突独立包」，供你在 Mod Manager 按需启用。
+      <div id="fuse_conflict_policy_hint" class="muted" style="margin-top:8px;">
+        <strong>尝试强行融合：</strong>不冲突部分全部并入融合包，仅将硬冲突资产及强关联数据块单独输出为「冲突独立包」，供你在 Mod Manager 放在融合包之后按需启用。
       </div>
     </section>
 
@@ -2224,7 +2237,7 @@ function updateViewUI() {
     if (btn && !btn.disabled) btn.textContent = "开始 Mod 拆分";
   } else {
     if (titleEl) titleEl.textContent = "Mod 融合";
-    if (descEl) descEl.textContent = "把「待处理 Mod + 已启用 Mod」按 7 个分类融合成 7 个 Mod；存在不可自动合并冲突的 Mod 会整包隔离为冲突独立包。";
+    if (descEl) descEl.textContent = "把「待处理 Mod + 已启用 Mod」的勾选内容直合为融合总包（可选按 7 类分包）；仅将不可自动合并的硬冲突资产单独隔离为冲突独立包。";
     if (modPanelTitle) modPanelTitle.textContent = "融合分类勾选（0~7 分类）";
     if (modHintLine) modHintLine.textContent = "先点「分析包含内容」，默认全选 1~6 将所选 Mod 融合成按分类命名的 Mod 包。";
     if (fuseBadge) fuseBadge.textContent = `待处理 ${pendingCnt} + 已启用 ${enabledCnt} = 去重 ${totalFuseCnt} 个`;
@@ -2458,6 +2471,17 @@ document.getElementById("use_shared_base").addEventListener("change", () => {
   savePrefs();
 });
 document.getElementById("fuse_split_categories").addEventListener("change", savePrefs);
+document.getElementById("fuse_conflict_policy").addEventListener("change", () => { updateFusePolicyHint(); savePrefs(); });
+function updateFusePolicyHint() {
+  const el = document.getElementById("fuse_conflict_policy");
+  const hint = document.getElementById("fuse_conflict_policy_hint");
+  if (!el || !hint) return;
+  if (el.value === "whole_mod") {
+    hint.innerHTML = "<strong>整包隔离（安全稳妥）：</strong>若某个 Mod 与其他 Mod 存在不可自动合并的硬冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是整包输出为「冲突独立包」，零半截拆包风险。";
+  } else {
+    hint.innerHTML = "<strong>尝试强行融合：</strong>不冲突部分全部并入融合包，仅将硬冲突资产及强关联数据块单独输出为「冲突独立包」，供你在 Mod Manager 放在融合包之后按需启用。";
+  }
+}
 document.getElementById("max_part_mb").addEventListener("change", savePrefs);
 ["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name"].forEach(id => {
   document.getElementById(id).addEventListener("change", () => {
@@ -2479,6 +2503,9 @@ async function loadPrefs() {
     document.getElementById("input_recursive").checked = !!p.input_recursive;
     document.getElementById("use_shared_base").checked = (p.shared_policy === "shared");
     document.getElementById("fuse_split_categories").checked = !!p.split_categories;
+    const polEl = document.getElementById("fuse_conflict_policy");
+    if (polEl) polEl.value = (p.conflict_policy === "whole_mod") ? "whole_mod" : "asset";
+    updateFusePolicyHint();
     savedSelectedInputPaths = Array.isArray(p.selected_input_paths) ? p.selected_input_paths : null;
     savedSelectedComparePaths = Array.isArray(p.selected_compare_paths) ? p.selected_compare_paths : null;
     const initMode = p.output_mode === "fuse" ? "fuse" : "split";
@@ -2520,6 +2547,8 @@ async function savePrefs() {
   body.input_recursive = document.getElementById("input_recursive").checked;
   body.shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   body.split_categories = document.getElementById("fuse_split_categories").checked;
+  const polEl = document.getElementById("fuse_conflict_policy");
+  body.conflict_policy = polEl ? polEl.value : "asset";
   body.output_mode = document.getElementById("output_mode").value;
   body.active_view = activeView;
   body.max_part_mb = document.getElementById("max_part_mb").value;
@@ -3646,6 +3675,7 @@ async function startSplit() {
   const no_features = false;
   const fuse_name = document.getElementById("fuse_name").value.trim() || "Fused";
   const split_categories = document.getElementById("fuse_split_categories").checked;
+  const conflict_policy = (document.getElementById("fuse_conflict_policy") || {}).value || "asset";
   const max_part_mb = parseInt(document.getElementById("max_part_mb").value || "0", 10) || 0;
   const modules = collectSelectedModules();
   if (!targetInputs.length) {
@@ -3668,12 +3698,12 @@ async function startSplit() {
   document.getElementById("split_reminder").innerHTML = "";
   document.getElementById("split_outputs").innerHTML = "";
   const startMsg = output_mode === "fuse"
-    ? `正在启动 Mod 融合任务（${split_categories ? "7 类分包" : "直合总包"}，待处理 ${inputs.length} 个 + 已启用 ${compare_files.length} 个，去重后共 ${targetInputs.length} 个）...`
+    ? `正在启动 Mod 融合任务（${split_categories ? "7 类分包" : "直合总包"} / ${conflict_policy === "whole_mod" ? "整包隔离" : "尝试强行融合"}，待处理 ${inputs.length} 个 + 已启用 ${compare_files.length} 个，去重后共 ${targetInputs.length} 个）...`
     : "正在启动 Mod 拆分任务...";
   document.getElementById("log_box").textContent = startMsg;
   updateLogLatest(startMsg);
   try {
-    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, split_categories, max_part_mb });
+    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, split_categories, conflict_policy, max_part_mb });
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
@@ -3756,10 +3786,17 @@ function renderSplitResult(r) {
       ? `<div class="muted" style="margin-top:5px;">仅显示前 20 条冲突，完整 ${r.fuse_conflicts.length} 条明细已写入输出目录 <code>README.md</code>。</div>`
       : "";
     const isoList = (r.conflicting_sources || []).join("、");
+    const isWholeModIso = r.conflict_policy === "whole_mod";
+    const isoHead = isWholeModIso
+      ? `⚠ 已整包隔离 ${(r.conflicting_sources || []).length} 个冲突 Mod（共 ${r.fuse_conflicts.length} 处非合并冲突）：`
+      : `⚠ 已隔离 ${(r.conflicting_sources || []).length} 个 Mod 的 ${r.fuse_conflicts.length} 处硬冲突资产（尝试强行融合模式）：`;
+    const isoDesc = isWholeModIso
+      ? `以上 Mod 的全部功能均未进入融合包，已单独输出为「冲突独立包」，请在 Mod Manager 中自行决定启用哪一方（明细已写入 <code>README.md</code>）。`
+      : `以上 Mod 的不冲突部分已并入融合包，仅将不可自动合并的硬冲突资产（及强关联数据块）单独输出为「冲突独立包」，请在 Mod Manager 中放在融合包之后按需启用（明细已写入 <code>README.md</code>）。`;
     fuseConflictHtml = `
       <div class="banner banner-warn">
-        <strong>⚠ 已整包隔离 ${(r.conflicting_sources || []).length} 个冲突 Mod（共 ${r.fuse_conflicts.length} 处非合并冲突）：</strong>${esc(isoList)}
-        <div style="margin-top:4px;">以上 Mod 的全部功能均未进入融合包，已单独输出为「冲突独立包」，请在 Mod Manager 中自行决定启用哪一方（明细已写入 <code>README.md</code>）。</div>
+        <strong>${isoHead}</strong>${esc(isoList)}
+        <div style="margin-top:4px;">${isoDesc}</div>
         <table>
           <thead><tr><th>资源类型</th><th>冲突资源路径</th><th>冲突原因</th><th>涉及 Mod</th></tr></thead>
           <tbody>${cRows}</tbody>
@@ -4278,6 +4315,9 @@ def make_handler(job: JobState):
                     output_mode = "fuse" if (body.get("output_mode") == "fuse" or body.get("fuse")) else "split"
                     fuse_name = str(body.get("fuse_name", "Fused")).strip() or "Fused"
                     split_categories = bool(body.get("split_categories", False))
+                    conflict_policy = str(body.get("conflict_policy") or "asset").strip().casefold()
+                    if conflict_policy not in ("asset", "whole_mod"):
+                        conflict_policy = "asset"
                     try:
                         max_part_mb = max(0, int(body.get("max_part_mb", 0) or 0))
                     except (TypeError, ValueError):
@@ -4293,7 +4333,7 @@ def make_handler(job: JobState):
                         self._send_json(400, {"error": "未选择任何模块"})
                         return
                     parsed_mods = split_mod.parse_module_selection(modules)
-                    fuse_mode_desc = "7 类分包" if split_categories else "直合总包"
+                    fuse_mode_desc = ("7 类分包" if split_categories else "直合总包") + " / " + ("整包隔离" if conflict_policy == "whole_mod" else "尝试强行融合")
                     start_label = (
                         f"开始 Mod 融合：待处理 {len(inputs)} 个 + 选中已有 {len(compare_files)} 个（去重后共 {len(fuse_targets)} 个） -> {fuse_mode_desc} ({fuse_name})"
                         if output_mode == "fuse"
@@ -4359,6 +4399,7 @@ def make_handler(job: JobState):
                                         max_part_mb=max_part_mb,
                                         log_cb=_emit,
                                         split_categories=split_categories,
+                                        conflict_policy=conflict_policy,
                                     )
                                 _check_cancel()
                                 for m in rep.get("modules_output", []):
