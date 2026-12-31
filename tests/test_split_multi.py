@@ -861,3 +861,68 @@ class MultiModuleSplitTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_gui_stop_endpoint_and_stale_run_isolation(self) -> None:
+        import json
+        import threading
+        import urllib.request
+        import split_mod_gui
+
+        server, job = split_mod_gui.create_server("127.0.0.1", 0)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            with opener.open(base_url + "/", timeout=5) as resp:
+                html = resp.read().decode("utf-8")
+            self.assertIn('id="btn_stop_action"', html)
+            self.assertIn('id="btn_stop_export"', html)
+            self.assertIn("stopActiveJob()", html)
+            self.assertIn("/api/stop", html)
+
+            def _post_stop() -> dict:
+                req = urllib.request.Request(
+                    base_url + "/api/stop",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    return json.loads(resp.read().decode("utf-8"))
+
+            idle_res = _post_stop()
+            self.assertTrue(idle_res["ok"])
+            self.assertFalse(idle_res["was_running"])
+
+            self.assertTrue(job.start("job 1"))
+            run_id_1, cancel_ev_1 = job.current_run()
+            stopped_res = _post_stop()
+            self.assertTrue(stopped_res["ok"])
+            self.assertTrue(stopped_res["was_running"])
+            self.assertEqual(stopped_res["status"], "stopped")
+            self.assertTrue(cancel_ev_1.is_set())
+
+            with opener.open(base_url + "/api/status", timeout=5) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+            self.assertFalse(st["running"])
+            self.assertEqual(st["status"], "stopped")
+
+            # Restart immediately; stale callbacks from run 1 must be ignored.
+            self.assertTrue(job.start("job 2"))
+            run_id_2, cancel_ev_2 = job.current_run()
+            self.assertNotEqual(run_id_1, run_id_2)
+            self.assertFalse(cancel_ev_2.is_set())
+            job.log("stale log", run_id=run_id_1)
+            job.fail("stale err", run_id=run_id_1)
+            job.finish({"stale": True}, run_id=run_id_1)
+            snap = job.snapshot()
+            self.assertTrue(snap["running"])
+            self.assertEqual(snap["status"], "running")
+            self.assertIsNone(snap["error"])
+            self.assertIsNone(snap["report"])
+            self.assertEqual(snap["logs"], ["job 2"])
+        finally:
+            server.shutdown()
+            server.server_close()

@@ -160,6 +160,8 @@ def run_dump(
     all_ant: bool = False,
     force: bool = False,
     log_cb=None,
+    cancel_event=None,
+    proc_cb=None,
 ) -> None:
     """Compile BaseAssetDump.cs via csc.exe and export missing base assets, streaming output."""
     frosty_sdk = frosty_dir / "FrostySdk.dll"
@@ -173,13 +175,20 @@ def run_dump(
     out_dir.mkdir(parents=True, exist_ok=True)
     emit = log_cb if log_cb is not None else print
 
+    def _is_cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
     with tempfile.TemporaryDirectory() as td:
+        if _is_cancelled():
+            raise RuntimeError("已停止")
         td_p = Path(td)
         exe = td_p / "BaseAssetDump.exe"
         manifest = td_p / "manifest.txt"
         write_manifest(missing_scan, manifest, all_ant=all_ant)
 
         emit("正在编译 BaseAssetDump.cs ...")
+        if _is_cancelled():
+            raise RuntimeError("已停止")
         comp = subprocess.run(
             [str(csc), "-nologo", "-optimize+", "-platform:x64", f"-r:{frosty_sdk}", f"-out:{exe}", str(cs_src)],
             capture_output=True,
@@ -190,6 +199,8 @@ def run_dump(
         if comp.returncode != 0:
             detail = (comp.stdout + "\n" + comp.stderr).strip()
             raise RuntimeError(f"编译 BaseAssetDump.cs 失败（退出码 {comp.returncode}）：\n{detail}")
+        if _is_cancelled():
+            raise RuntimeError("已停止")
 
         cmd = [str(exe), str(frosty_dir), str(game_dir), str(manifest), str(out_dir)]
         if force:
@@ -202,14 +213,28 @@ def run_dump(
             encoding="utf-8",
             errors="replace",
         )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            s = line.strip()
-            if s:
-                emit(s)
-        rc = proc.wait()
-        if rc != 0:
-            raise RuntimeError(f"BaseAssetDump.exe 退出码 {rc}")
+        if proc_cb is not None:
+            proc_cb(proc)
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if _is_cancelled():
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    raise RuntimeError("已停止")
+                s = line.strip()
+                if s:
+                    emit(s)
+            rc = proc.wait()
+            if _is_cancelled():
+                raise RuntimeError("已停止")
+            if rc != 0:
+                raise RuntimeError(f"BaseAssetDump.exe 退出码 {rc}")
+        finally:
+            if proc_cb is not None:
+                proc_cb(None)
 
 
 def main() -> int:

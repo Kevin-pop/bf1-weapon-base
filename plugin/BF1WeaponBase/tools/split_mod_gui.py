@@ -367,6 +367,10 @@ def _browse_windows(kind: str, initial: str = "", title: str = "") -> str:
     return proc.stdout.strip()
 
 
+class JobCancelled(Exception):
+    """Raised inside worker threads when the user stops the active job."""
+
+
 class JobState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -377,11 +381,17 @@ class JobState:
         self.error: str | None = None
         self.started_at: float | None = None
         self.finished_at: float | None = None
+        self._run_id = 0
+        self._cancel_event = threading.Event()
+        self._active_proc = None
 
     def start(self, initial_msg: str) -> bool:
         with self._lock:
             if self.running:
                 return False
+            self._run_id += 1
+            self._cancel_event = threading.Event()
+            self._active_proc = None
             self.running = True
             self.status = "running"
             self.logs = [initial_msg]
@@ -391,20 +401,69 @@ class JobState:
             self.finished_at = None
             return True
 
-    def log(self, msg: str) -> None:
+    def current_run(self) -> tuple[int, threading.Event]:
         with self._lock:
+            return self._run_id, self._cancel_event
+
+    def set_proc(self, proc, run_id: int | None = None) -> None:
+        with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
+            self._active_proc = proc
+
+    def request_stop(self) -> dict:
+        with self._lock:
+            if not self.running:
+                return {"ok": True, "was_running": False, "status": self.status}
+            proc = self._active_proc
+            self._active_proc = None
+            self._cancel_event.set()
+            self.running = False
+            self.status = "stopped"
+            self.finished_at = time.time()
+            self.logs.append(f"[{time.strftime('%H:%M:%S')}] 已停止当前任务，可以重新操作。")
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        return {"ok": True, "was_running": True, "status": "stopped"}
+
+    def mark_stopped(self, run_id: int | None = None) -> None:
+        with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
+            if self.status == "stopped":
+                return
+            self.running = False
+            self.status = "stopped"
+            self.finished_at = time.time()
+            self.logs.append(f"[{time.strftime('%H:%M:%S')}] 已停止当前任务，可以重新操作。")
+
+    def log(self, msg: str, run_id: int | None = None) -> None:
+        with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
             self.logs.append(f"[{time.strftime('%H:%M:%S')}] {msg}")
 
-    def finish(self, report: dict) -> None:
+    def finish(self, report: dict, run_id: int | None = None) -> None:
         with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
+            if self._cancel_event.is_set() or self.status == "stopped":
+                return
             self.running = False
             self.status = "done"
             self.report = report
             self.finished_at = time.time()
             self.logs.append(f"[{time.strftime('%H:%M:%S')}] 拆包任务完成。")
 
-    def fail(self, err: str) -> None:
+    def fail(self, err: str, run_id: int | None = None) -> None:
         with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
+            if self._cancel_event.is_set() or self.status == "stopped":
+                return
             self.running = False
             self.status = "error"
             self.error = err
@@ -753,6 +812,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .btn-ok:hover:not(:disabled) {
     background: linear-gradient(135deg, #34d399, #059669);
     border-color: #047857;
+    color: #ffffff;
+  }
+  .btn-danger {
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    border-color: #dc2626;
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.22);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: linear-gradient(135deg, #f87171, #dc2626);
+    border-color: #b91c1c;
     color: #ffffff;
   }
   .btn-ghost {
@@ -1690,6 +1761,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="footer-right">
       <button type="button" onclick="openOutDir()">打开保存目录</button>
       <button type="button" onclick="openModsDir()">打开 Mod 目录</button>
+      <button type="button" class="btn-danger hidden" id="btn_stop_action" onclick="stopActiveJob()">停止</button>
       <button type="button" class="btn-primary" id="btn_primary_action" onclick="runPrimaryAction()">开始 Mod 拆分</button>
     </div>
   </div>
@@ -1761,6 +1833,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <div class="input-group">
             <input type="text" id="base_dir" placeholder="由「一键导出原版资产」生成（含 ebx/loc/ant/tex，导出一次可永久复用）" />
             <button type="button" onclick="browse('dir','base_dir')">浏览</button>
+            <button type="button" class="btn-danger hidden" id="btn_stop_export" onclick="stopActiveJob()">停止</button>
             <button type="button" class="btn-primary" id="btn_export_base" onclick="exportBaseAssets()">一键导出原版资产</button>
           </div>
           <div id="export_base_status"></div>
@@ -3404,11 +3477,7 @@ async function exportBaseAssets() {
     document.getElementById("base_dir").value = base_dir;
   }
   await savePrefs();
-  activeJobAction = "export_base";
-  const btnExp = document.getElementById("btn_export_base");
-  btnExp.disabled = true;
-  btnExp.textContent = "正在导出...";
-  document.getElementById("btn_primary_action").disabled = true;
+  setJobRunningUi(true, "export_base");
   document.getElementById("log_box").textContent = "正在启动原版资产检查与导出...";
   updateLogLatest("正在启动原版资产检查与导出...");
   if (statusEl) {
@@ -3420,13 +3489,71 @@ async function exportBaseAssets() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
-    activeJobAction = "";
-    btnExp.disabled = false;
-    btnExp.textContent = "一键导出原版资产";
-    document.getElementById("btn_primary_action").disabled = false;
+    setJobRunningUi(false);
     if (statusEl) statusEl.innerHTML = `<div class="banner banner-err"><strong>启动导出失败：</strong>${esc(e.message)}</div>`;
     alert("启动导出失败：" + e.message);
   }
+}
+
+function setJobRunningUi(running, action) {
+  const btnExp = document.getElementById("btn_export_base");
+  const mainBtn = document.getElementById("btn_primary_action");
+  const stopBtn = document.getElementById("btn_stop_action");
+  const stopExpBtn = document.getElementById("btn_stop_export");
+  if (running) {
+    activeJobAction = action || "split";
+    if (btnExp) {
+      btnExp.disabled = true;
+      btnExp.textContent = activeJobAction === "export_base" ? "正在导出..." : "一键导出原版资产";
+    }
+    if (mainBtn) mainBtn.disabled = true;
+    if (stopBtn) {
+      stopBtn.classList.remove("hidden");
+      stopBtn.disabled = false;
+      stopBtn.textContent = "停止";
+    }
+    if (stopExpBtn) {
+      stopExpBtn.classList.remove("hidden");
+      stopExpBtn.disabled = false;
+      stopExpBtn.textContent = "停止";
+    }
+  } else {
+    activeJobAction = "";
+    if (btnExp) {
+      btnExp.disabled = false;
+      btnExp.textContent = "一键导出原版资产";
+    }
+    if (mainBtn) mainBtn.disabled = false;
+    if (stopBtn) {
+      stopBtn.classList.add("hidden");
+      stopBtn.disabled = false;
+      stopBtn.textContent = "停止";
+    }
+    if (stopExpBtn) {
+      stopExpBtn.classList.add("hidden");
+      stopExpBtn.disabled = false;
+      stopExpBtn.textContent = "停止";
+    }
+    updateViewUI();
+  }
+}
+
+async function stopActiveJob() {
+  const stopBtn = document.getElementById("btn_stop_action");
+  const stopExpBtn = document.getElementById("btn_stop_export");
+  const finishedAction = activeJobAction;
+  if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = "正在停止..."; }
+  if (stopExpBtn) { stopExpBtn.disabled = true; stopExpBtn.textContent = "正在停止..."; }
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  try {
+    await api("/api/stop", "POST", {});
+  } catch (e) {}
+  setJobRunningUi(false);
+  const stopHtml = `<div class="banner banner-warn"><strong>已停止当前任务：</strong>你可以修改设置后重新操作。</div>`;
+  document.getElementById("split_reminder").innerHTML = stopHtml;
+  const statusEl = document.getElementById("export_base_status");
+  if (finishedAction === "export_base" && statusEl) statusEl.innerHTML = stopHtml;
+  updateLogLatest("已停止当前任务，可以重新操作。");
 }
 
 async function startSplit() {
@@ -3459,9 +3586,7 @@ async function startSplit() {
     return;
   }
   await savePrefs();
-  activeJobAction = "split";
-  document.getElementById("btn_export_base").disabled = true;
-  document.getElementById("btn_primary_action").disabled = true;
+  setJobRunningUi(true, "split");
   document.getElementById("split_reminder").innerHTML = "";
   document.getElementById("split_outputs").innerHTML = "";
   const startMsg = output_mode === "fuse"
@@ -3474,9 +3599,7 @@ async function startSplit() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
-    activeJobAction = "";
-    document.getElementById("btn_export_base").disabled = false;
-    document.getElementById("btn_primary_action").disabled = false;
+    setJobRunningUi(false);
     alert("启动任务失败：" + e.message);
   }
 }
@@ -3496,15 +3619,9 @@ async function pollStatus() {
     }
     if (!st.running) {
       const finishedAction = activeJobAction;
-      activeJobAction = "";
       clearInterval(pollTimer);
       pollTimer = null;
-      const btnExp = document.getElementById("btn_export_base");
-      btnExp.disabled = false;
-      btnExp.textContent = "一键导出原版资产";
-      const mainBtn = document.getElementById("btn_primary_action");
-      mainBtn.disabled = false;
-      updateViewUI();
+      setJobRunningUi(false);
       if (st.status === "done" && st.report) {
         if (st.report.action === "export_base") {
           if (st.report.base_dir) document.getElementById("base_dir").value = st.report.base_dir;
@@ -3519,6 +3636,10 @@ async function pollStatus() {
         } else {
           renderSplitResult(st.report);
         }
+      } else if (st.status === "stopped") {
+        const stopHtml = `<div class="banner banner-warn"><strong>已停止当前任务：</strong>你可以修改设置后重新操作。</div>`;
+        document.getElementById("split_reminder").innerHTML = stopHtml;
+        if (finishedAction === "export_base" && statusEl) statusEl.innerHTML = stopHtml;
       } else if (st.status === "error") {
         const errMsg = String(st.error || "");
         toggleLogDrawer(true);
@@ -3960,22 +4081,33 @@ def make_handler(job: JobState):
                     if not job.start(f"开始检查原版资产需求：{len(fbmods)} 个 .fbmod -> {base_dir}"):
                         self._send_json(409, {"error": "已有任务正在运行"})
                         return
+                    run_id, cancel_ev = job.current_run()
 
                     def _run_export() -> None:
+                        def _check_cancel() -> None:
+                            if cancel_ev.is_set():
+                                raise JobCancelled()
+
+                        def _emit(msg: str) -> None:
+                            _check_cancel()
+                            job.log(msg, run_id=run_id)
+
                         try:
                             if detected_frosty:
-                                job.log(f"已自动检测到 Frosty Editor 目录：{detected_frosty}")
+                                _emit(f"已自动检测到 Frosty Editor 目录：{detected_frosty}")
                                 save_prefs({"frosty_dir": detected_frosty})
+                            _check_cancel()
                             scan = export_base_assets.scan_mods(fbmods)
+                            _check_cancel()
                             missing, counts = export_base_assets.filter_missing(scan, base_dir)
-                            job.log(
+                            _emit(
                                 f"扫描完成：EBX 已存在 {counts['ebx_existing']} / 缺失 {counts['ebx_missing']}，"
                                 f"ANT 已存在 {counts['ant_existing']} / 缺失 {counts['ant_missing']}，"
                                 f"贴图块 已存在 {counts['tex_existing']} / 缺失 {counts['tex_missing']}"
                             )
                             need_total = len(missing["ebx"]) + len(missing["ant"]) + len(missing["tex"])
                             if not force and need_total == 0:
-                                job.log("所有必需的原版对照资产已存在，已自动复用，跳过重复导出。")
+                                _emit("所有必需的原版对照资产已存在，已自动复用，跳过重复导出。")
                                 save_prefs({"base_dir": str(base_dir)})
                                 job.finish({
                                     "action": "export_base",
@@ -3983,23 +4115,26 @@ def make_handler(job: JobState):
                                     "frosty_dir": str(frosty_dir) if frosty_dir else "",
                                     "reused_all": True,
                                     "counts": counts,
-                                })
+                                }, run_id=run_id)
                                 return
                             if not (frosty_dir and frosty_dir.exists()):
-                                job.fail("缺少有效的 Frosty Editor 目录，无法导出缺失的原版资产。")
+                                job.fail("缺少有效的 Frosty Editor 目录，无法导出缺失的原版资产。", run_id=run_id)
                                 return
                             if not (game_dir and game_dir.exists()):
-                                job.fail("缺少有效的《战地 1》游戏目录，无法导出缺失的原版资产。")
+                                job.fail("缺少有效的《战地 1》游戏目录，无法导出缺失的原版资产。", run_id=run_id)
                                 return
-                            job.log("正在调用 export_base_assets.run_dump 导出缺失的原版资产...")
+                            _emit("正在调用 export_base_assets.run_dump 导出缺失的原版资产...")
                             export_base_assets.run_dump(
                                 missing,
                                 base_dir,
                                 frosty_dir,
                                 game_dir,
                                 force=force,
-                                log_cb=job.log,
+                                log_cb=_emit,
+                                cancel_event=cancel_ev,
+                                proc_cb=lambda p: job.set_proc(p, run_id=run_id),
                             )
+                            _check_cancel()
                             save_prefs({"base_dir": str(base_dir)})
                             job.finish({
                                 "action": "export_base",
@@ -4007,9 +4142,14 @@ def make_handler(job: JobState):
                                 "frosty_dir": str(frosty_dir),
                                 "reused_all": False,
                                 "counts": counts,
-                            })
+                            }, run_id=run_id)
+                        except JobCancelled:
+                            job.mark_stopped(run_id=run_id)
                         except Exception as exc:
-                            job.fail(str(exc))
+                            if cancel_ev.is_set():
+                                job.mark_stopped(run_id=run_id)
+                            else:
+                                job.fail(str(exc), run_id=run_id)
 
                     threading.Thread(target=_run_export, daemon=True).start()
                     self._send_json(202, {"status": "started"})
@@ -4058,38 +4198,49 @@ def make_handler(job: JobState):
                     if not job.start(start_label):
                         self._send_json(409, {"error": "已有拆包任务正在运行"})
                         return
+                    run_id, cancel_ev = job.current_run()
 
                     def _run() -> None:
+                        def _check_cancel() -> None:
+                            if cancel_ev.is_set():
+                                raise JobCancelled()
+
+                        def _emit(msg: str) -> None:
+                            _check_cancel()
+                            job.log(msg, run_id=run_id)
+
                         try:
-                            job.log(f"共享策略：{shared_policy}" + ("，不生成 7_Features" if no_features else ""))
+                            _emit(f"共享策略：{shared_policy}" + ("，不生成 7_Features" if no_features else ""))
                             if output_mode == "fuse":
-                                job.log(f"融合模式：前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
-                                job.log(f"融合范围：待处理 {len(inputs)} 个 + 已启用 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
+                                _emit(f"融合模式：前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
+                                _emit(f"融合范围：待处理 {len(inputs)} 个 + 已启用 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
                                 dup_fuse = split_mod.detect_mod_version_duplicates(
                                     [{"path": str(p), "filename": p.name, "title": "", "source": "pending"} for p in inputs],
                                     [{"path": str(p), "filename": p.name, "title": "", "source": "existing"} for p in compare_files],
                                 )
                                 for dg in dup_fuse:
                                     names = " / ".join(f"[{it['source_label']}] {it['filename']}" for it in dg["items"])
-                                    job.log(f"[提示] 检测到同一 Mod 的多个版本（{dg['scope_label']}）：{names}，建议只保留其中 1 个版本。")
+                                    _emit(f"[提示] 检测到同一 Mod 的多个版本（{dg['scope_label']}）：{names}，建议只保留其中 1 个版本。")
                                 skipped_projects: list[str] = []
                                 fbmod_inputs: list[Path] = []
                                 with tempfile.TemporaryDirectory(prefix="bf1_proj_fuse_") as td:
                                     for idx, ip in enumerate(fuse_targets, 1):
+                                        _check_cancel()
                                         if ip.suffix.casefold() == ".fbproject":
                                             if not (frosty_dir and game_dir):
-                                                job.log(f"[{idx}/{len(fuse_targets)}] 跳过工程 {ip.name}：请填写 Frosty Editor 目录与游戏目录以自动导出。")
+                                                _emit(f"[{idx}/{len(fuse_targets)}] 跳过工程 {ip.name}：请填写 Frosty Editor 目录与游戏目录以自动导出。")
                                                 skipped_projects.append(ip.name)
                                                 continue
-                                            job.log(f"[{idx}/{len(fuse_targets)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
+                                            _emit(f"[{idx}/{len(fuse_targets)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
                                             proj_td = Path(td) / f"proj_{idx}"
                                             proj_td.mkdir(parents=True, exist_ok=True)
                                             tmp_fbmod = proj_td / (ip.stem + ".fbmod")
                                             fbmod_inputs.append(split_mod.export_fbproject_to_fbmod(ip, tmp_fbmod, frosty_dir, game_dir))
                                         else:
                                             fbmod_inputs.append(ip)
+                                    _check_cancel()
                                     if not fbmod_inputs:
-                                        job.fail("没有可用于融合的 .fbmod 文件。")
+                                        job.fail("没有可用于融合的 .fbmod 文件。", run_id=run_id)
                                         return
                                     safe_fuse = re.sub(r'[\\/:*?"<>|]+', "_", (fuse_name or "Fused").strip()) or "Fused"
                                     fuse_out_dir = out_dir / safe_fuse
@@ -4102,12 +4253,13 @@ def make_handler(job: JobState):
                                         no_features=no_features,
                                         shared_policy=shared_policy,
                                         max_part_mb=max_part_mb,
-                                        log_cb=job.log,
+                                        log_cb=_emit,
                                     )
+                                _check_cancel()
                                 for m in rep.get("modules_output", []):
                                     m["subdir"] = safe_fuse
                                 rep["skipped_projects"] = skipped_projects
-                                job.finish(rep)
+                                job.finish(rep, run_id=run_id)
                                 return
 
                             all_outputs: list[dict] = []
@@ -4122,16 +4274,18 @@ def make_handler(job: JobState):
                             used_subdirs: set[str] = set()
                             with tempfile.TemporaryDirectory(prefix="bf1_proj_export_") as td:
                                 for idx, ip in enumerate(inputs, 1):
+                                    _check_cancel()
                                     src_fbmod = ip
                                     if ip.suffix.casefold() == ".fbproject":
                                         if not (frosty_dir and game_dir):
                                             msg = f"[{idx}/{len(inputs)}] 跳过工程 {ip.name}：请填写 Frosty Editor 目录与游戏目录以自动导出。"
-                                            job.log(msg)
+                                            _emit(msg)
                                             skipped_projects.append(ip.name)
                                             continue
-                                        job.log(f"[{idx}/{len(inputs)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
+                                        _emit(f"[{idx}/{len(inputs)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
                                         tmp_fbmod = Path(td) / (ip.stem + ".fbmod")
                                         src_fbmod = split_mod.export_fbproject_to_fbmod(ip, tmp_fbmod, frosty_dir, game_dir)
+                                    _check_cancel()
                                     raw_stem = re.sub(r'[\\/:*?"<>|]+', "_", ip.stem.strip()) or f"mod_{idx}"
                                     sub_name = raw_stem
                                     suffix_n = 2
@@ -4140,7 +4294,7 @@ def make_handler(job: JobState):
                                         suffix_n += 1
                                     used_subdirs.add(sub_name.casefold())
                                     mod_out_dir = out_dir / sub_name
-                                    job.log(f"[{idx}/{len(inputs)}] 正在拆包 {ip.name} -> {sub_name}/ ...")
+                                    _emit(f"[{idx}/{len(inputs)}] 正在拆包 {ip.name} -> {sub_name}/ ...")
                                     rep = split_mod.split_mod(
                                         input_path=src_fbmod,
                                         base_dir=base_dir,
@@ -4149,12 +4303,13 @@ def make_handler(job: JobState):
                                         no_features=no_features,
                                         shared_policy=shared_policy,
                                     )
+                                    _check_cancel()
                                     sub_reports.append(rep)
                                     split_orig_names.append(ip.name)
                                     for m in rep.get("modules_output", []):
                                         m["subdir"] = sub_name
                                         all_outputs.append(m)
-                                        job.log(f"  已导出：{sub_name}/{m['filename']} | 标题：{m.get('title','')} | {m['bytes'] / (1024 * 1024):.2f} MB")
+                                        _emit(f"  已导出：{sub_name}/{m['filename']} | 标题：{m.get('title','')} | {m['bytes'] / (1024 * 1024):.2f} MB")
                                     if rep.get("shared_size_warning"):
                                         warnings.append(f"{ip.name}: {rep['shared_size_warning']}")
                                     if rep.get("post_split_reminder"):
@@ -4164,14 +4319,15 @@ def make_handler(job: JobState):
                                     int_identical += ov.get("identical_overlap_count", 0)
                                     int_conflict += ov.get("conflict_count", 0)
 
+                            _check_cancel()
                             readme_out = None
                             if len(sub_reports) == 1:
                                 readme_out = sub_reports[0].get("readme_output")
                                 if readme_out:
-                                    job.log(f"已生成说明文件：{readme_out}")
+                                    _emit(f"已生成说明文件：{readme_out}")
                             elif len(sub_reports) > 1:
                                 readme_out = str(split_mod.write_output_readme(out_dir, sub_reports))
-                                job.log(f"已生成本批总览说明文件：{readme_out}（各 Mod 子目录内也已单独保留 README.md）")
+                                _emit(f"已生成本批总览说明文件：{readme_out}（各 Mod 子目录内也已单独保留 README.md）")
 
                             if len(split_orig_names) == 1 and reminders:
                                 combined_reminder = reminders[0]
@@ -4195,12 +4351,21 @@ def make_handler(job: JobState):
                                     "identical_overlap_count": int_identical,
                                     "conflict_count": int_conflict,
                                 },
-                            })
+                            }, run_id=run_id)
+                        except JobCancelled:
+                            job.mark_stopped(run_id=run_id)
                         except Exception as exc:
-                            job.fail(str(exc))
+                            if cancel_ev.is_set():
+                                job.mark_stopped(run_id=run_id)
+                            else:
+                                job.fail(str(exc), run_id=run_id)
 
                     threading.Thread(target=_run, daemon=True).start()
                     self._send_json(202, {"status": "started"})
+                    return
+
+                if path == "/api/stop":
+                    self._send_json(200, job.request_stop())
                     return
 
                 if path == "/api/open_dir":
