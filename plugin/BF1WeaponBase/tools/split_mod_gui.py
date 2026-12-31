@@ -3507,7 +3507,15 @@ async function exportBaseAssets() {
   }
   try {
     const manager_dir = document.getElementById("manager_dir").value.trim();
-    await api("/api/export_base", "POST", { inputs, base_dir, frosty_dir, game_dir, manager_dir });
+    const mods_dir = document.getElementById("mods_dir").value.trim();
+    const moddata_dir = document.getElementById("moddata_dir").value.trim();
+    const compare_mode = (document.querySelector('input[name="cmp_mode"]:checked') || {}).value || "all";
+    const compare_dir = document.getElementById("compare_dir").value.trim();
+    const compare_files = Array.from(selectedComparePaths);
+    await api("/api/export_base", "POST", {
+      inputs, base_dir, frosty_dir, game_dir, manager_dir,
+      mods_dir, moddata_dir, compare_mode, compare_dir, compare_files,
+    });
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
@@ -4087,6 +4095,27 @@ def make_handler(job: JobState):
                 if path == "/api/export_base":
                     inputs = _extract_inputs(body)
                     fbmods = [p for p in inputs if p.suffix.casefold() == ".fbmod"]
+                    if body.get("compare_mode") or body.get("compare_files") or body.get("mods_dir"):
+                        try:
+                            cmp_targets = split_mod.resolve_compare_targets(
+                                compare_mode=body.get("compare_mode", "all"),
+                                mods_dir=Path(body["mods_dir"]) if body.get("mods_dir") else None,
+                                manager_dir=Path(body["manager_dir"]) if body.get("manager_dir") else None,
+                                compare_dir=Path(body["compare_dir"]) if body.get("compare_dir") else None,
+                                compare_files=body.get("compare_files"),
+                                moddata_dir=Path(body["moddata_dir"]) if body.get("moddata_dir") else None,
+                                pack=body.get("pack", "Default"),
+                            )
+                        except Exception:
+                            cmp_targets = []
+                        seen_fp = {str(p.resolve()).casefold() for p in fbmods if p.exists()}
+                        for tp in cmp_targets:
+                            if tp.suffix.casefold() != ".fbmod" or not tp.exists():
+                                continue
+                            key = str(tp.resolve()).casefold()
+                            if key not in seen_fp:
+                                seen_fp.add(key)
+                                fbmods.append(tp)
                     raw_base_dir = str(body.get("base_dir", "")).strip()
                     frosty_dir = Path(body["frosty_dir"]) if body.get("frosty_dir") else None
                     detected_frosty = ""
