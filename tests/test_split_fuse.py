@@ -979,6 +979,58 @@ class FuseModsTests(unittest.TestCase):
             self.assertEqual(rep_cf["fuse_conflicts"][0]["reason"], "ebx_field_conflict")
             self.assertEqual(rep_cf["ebx_merged_count"], 0)
 
+    def test_check_mod_conflicts_ebx_three_way_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+
+            stock = self._make_weapon_ebx(rof=450.0, mag=5, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+            mod_sight_raw = self._make_weapon_ebx(
+                rof=450.0, mag=5, damage=34.0, reload_time=2.5,
+                zooms=[(55.0, 1.0), (48.0, 1.25)],
+                add_sight_export=True,
+                extra_import=b"\x22" * 32,
+            )
+            mod_buff_raw = self._make_weapon_ebx(rof=450.0, mag=10, damage=68.0, reload_time=1.0, zooms=[(55.0, 1.0)])
+            mod_buff_conflict_raw = self._make_weapon_ebx(rof=450.0, mag=15, damage=34.0, reload_time=2.5, zooms=[(55.0, 1.0)])
+            wep_name = "gameplay/weapons/shotguns/browninga5/browninga5"
+
+            mod_sight = td / "SightMod.fbmod"
+            mod_buff = td / "BuffMod.fbmod"
+            mod_buff2 = td / "BuffMod2.fbmod"
+            _write_fbmod(mod_sight, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_sight_raw), "size": len(mod_sight_raw), "flags": 0},
+            ], title="SightMod")
+            _write_fbmod(mod_buff, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_buff_raw), "size": len(mod_buff_raw), "flags": 0},
+            ], title="BuffMod")
+            _write_fbmod(mod_buff2, [
+                {"kind": "ebx", "name": wep_name, "payload": split_mod.encode_cas(mod_buff_conflict_raw), "size": len(mod_buff_conflict_raw), "flags": 0},
+            ], title="BuffMod2")
+
+            # No base EBX -> still direct conflict, flagged as needing base
+            r_miss = split_mod.check_mod_conflicts(mod_sight, [mod_buff], base_dir=base_dir)
+            self.assertEqual(r_miss["direct_overlap_count"], 1)
+            self.assertEqual(r_miss["ebx_needs_base_count"], 1)
+            self.assertEqual(r_miss["ebx_mergeable_count"], 0)
+            self.assertEqual(r_miss["direct_overlaps"][0]["conflict_reason"], "ebx_base_missing")
+
+            # With base EBX -> non-overlapping edits promoted to convertible/auto-resolvable
+            (base_dir / "ebx" / "gameplay__weapons__shotguns__browninga5__browninga5.ebx").write_bytes(stock)
+            r_ok = split_mod.check_mod_conflicts(mod_sight, [mod_buff], base_dir=base_dir)
+            self.assertEqual(r_ok["direct_overlap_count"], 0)
+            self.assertEqual(r_ok["convertible_overlap_count"], 1)
+            self.assertEqual(r_ok["ebx_mergeable_count"], 1)
+            self.assertTrue(r_ok["auto_resolvable"])
+            self.assertEqual(r_ok["convertible_overlaps"][0]["merge_kind"], "ebx_3way")
+
+            # True same-field conflict remains direct conflict
+            r_cf = split_mod.check_mod_conflicts(mod_buff, [mod_buff2], base_dir=base_dir)
+            self.assertEqual(r_cf["direct_overlap_count"], 1)
+            self.assertEqual(r_cf["ebx_mergeable_count"], 0)
+            self.assertEqual(r_cf["direct_overlaps"][0]["conflict_reason"], "ebx_field_conflict")
+
 
 if __name__ == "__main__":
     unittest.main()

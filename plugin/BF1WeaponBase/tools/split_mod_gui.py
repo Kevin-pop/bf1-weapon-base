@@ -3002,8 +3002,15 @@ function renderConflictBrief(r) {
     const dm = formatModCounts(r.direct_by_module);
     parts.push(`直接冲突 ${r.direct_overlap_count} 处${dm ? "（" + esc(dm) + "）" : ""}`);
   }
+  if ((r.ebx_needs_base_count || 0) > 0) {
+    parts.push(`缺原版 EBX ${r.ebx_needs_base_count} 处`);
+  }
+  if ((r.ebx_mergeable_count || 0) > 0) {
+    parts.push(`EBX 可三方合并 ${r.ebx_mergeable_count} 处`);
+  }
   if ((r.convertible_overlap_count || 0) > 0) {
-    parts.push(`共享表可自动合并 ${r.convertible_overlap_count} 处`);
+    const tableConv = Math.max(0, (r.convertible_overlap_count || 0) - (r.ebx_mergeable_count || 0));
+    if (tableConv > 0) parts.push(`共享表可自动合并 ${tableConv} 处`);
   }
   return parts.join(" · ");
 }
@@ -3011,17 +3018,30 @@ function renderConflictBrief(r) {
 function renderConflictDetailHtml(r) {
   const directCnt = r.direct_overlap_count || 0;
   const convCnt = r.convertible_overlap_count || 0;
+  const ebxMergeCnt = r.ebx_mergeable_count || 0;
+  const ebxNeedBaseCnt = r.ebx_needs_base_count || 0;
+  const tableConvCnt = Math.max(0, convCnt - ebxMergeCnt);
   const dm = formatModCounts(r.direct_by_module);
   const cm = formatModCounts(r.convertible_by_module);
   const explains = [];
   if (directCnt > 0) {
     explains.push(
-      `<div><span class="tag-err">真冲突</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${dm ? `（主要在：${esc(dm)}）` : ""}：双方改到了同一份无法自动合并的模型、贴图、配置或逻辑文件，同时开启会互相覆盖，需自行二选一或拆掉冲突模块。</div>`
+      `<div><span class="tag-err">真冲突</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${dm ? `（主要在：${esc(dm)}）` : ""}：双方改到了同一份目前无法自动合并的文件，同时开启会互相覆盖，需自行二选一、拆掉冲突模块，或先导出原版基准后走融合。</div>`
     );
   }
-  if (convCnt > 0) {
+  if (ebxNeedBaseCnt > 0) {
     explains.push(
-      `<div><span class="tag-auto">可自动合并</span> <strong>共享表重叠 ${convCnt} 处</strong>${cm ? `（${esc(cm)}）` : ""}：属于兵种表、武器菜单、本地化、材质变体或动画库等公共表，原 Mod 未拆成增量补丁才会报重叠；<strong>这不是真冲突</strong>，走一遍「Mod 拆分」或「Mod 融合」后会自动转为增量合并补丁并共存。</div>`
+      `<div><span class="tag-warn">待预判</span> 其中 <strong>${ebxNeedBaseCnt} 处普通 EBX 缺少原版基准</strong>，暂时无法判定字段是否重叠；点「一键导出原版资产」补齐后重新检查，或直接走「Mod 融合」即可自动尝试三方合并。</div>`
+    );
+  }
+  if (ebxMergeCnt > 0) {
+    explains.push(
+      `<div><span class="tag-auto">EBX 三方合并</span> <strong>${ebxMergeCnt} 处普通 EBX 可自动合并</strong>：已对照原版基准确认双方修改的字段互不重叠，走「Mod 融合」后会自动合入同一份文件并共存。</div>`
+    );
+  }
+  if (tableConvCnt > 0) {
+    explains.push(
+      `<div><span class="tag-auto">可自动合并</span> <strong>共享表重叠 ${tableConvCnt} 处</strong>${cm ? `（${esc(cm)}）` : ""}：属于兵种表、武器菜单、本地化、材质变体或动画库等公共表，原 Mod 未拆成增量补丁才会报重叠；<strong>这不是真冲突</strong>，走一遍「Mod 拆分」或「Mod 融合」后会自动转为增量合并补丁并共存。</div>`
     );
   }
   if (r.parse_warning) {
@@ -3157,6 +3177,7 @@ async function checkConflicts() {
   const moddata_dir = document.getElementById("moddata_dir").value.trim();
   const manager_dir = document.getElementById("manager_dir").value.trim();
   const compare_mode = document.querySelector('input[name="cmp_mode"]:checked').value;
+  const base_dir = document.getElementById("base_dir").value.trim();
   const compare_dir = document.getElementById("compare_dir").value.trim();
   const compare_files = Array.from(selectedComparePaths);
   if (!inputs.length) { alert("请先在「待处理 Mod」中选择文件夹并勾选，或选择单个文件。"); return; }
@@ -3169,7 +3190,7 @@ async function checkConflicts() {
   el.innerHTML = `<div class="banner banner-info">正在检查 ${inputs.length} 个待处理 Mod 是否与已启用 Mod 冲突...</div>`;
   try {
     const res = await api("/api/check_conflicts", "POST", {
-      inputs, mods_dir, moddata_dir, manager_dir, compare_mode, compare_dir, compare_files
+      inputs, mods_dir, moddata_dir, manager_dir, base_dir, compare_mode, compare_dir, compare_files
     });
     lastCleanFiles = res.clean_files || [];
     const results = res.results || [res];
@@ -3982,6 +4003,7 @@ def make_handler(job: JobState):
                     moddata_dir = Path(body["moddata_dir"]) if body.get("moddata_dir") else None
                     manager_dir = Path(body["manager_dir"]) if body.get("manager_dir") else None
                     compare_dir = Path(body["compare_dir"]) if body.get("compare_dir") else None
+                    base_dir = Path(body["base_dir"]) if body.get("base_dir") else None
                     targets = split_mod.resolve_compare_targets(
                         compare_mode=body.get("compare_mode", "all"),
                         mods_dir=mods_dir,
@@ -3991,7 +4013,7 @@ def make_handler(job: JobState):
                         moddata_dir=moddata_dir,
                         pack=body.get("pack", "Default"),
                     )
-                    results = [split_mod.check_mod_conflicts(ip, targets) for ip in inputs]
+                    results = [split_mod.check_mod_conflicts(ip, targets, base_dir=base_dir) for ip in inputs]
                     clean_files = [r["input"] for r in results if r["is_clean"]]
                     pending_meta = [
                         {"path": r["input"], "filename": r["input_filename"], "title": r.get("input_title", ""), "source": "pending"}

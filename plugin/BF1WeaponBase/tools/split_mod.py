@@ -2857,13 +2857,16 @@ def detect_mod_version_duplicates(pending_items: list[dict], existing_items: lis
     return out
 
 
-def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
-    """Fast header-only conflict check of input_path (.fbmod or .fbproject) against target_mod_paths."""
+def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path], base_dir: Path | None = None) -> dict:
+    """Conflict check of input_path (.fbmod or .fbproject) against target_mod_paths."""
     in_path = Path(input_path)
     in_resolved = in_path.resolve()
     in_reader = _open_input_reader(in_path)
     in_title = (in_reader.details[0] or "").strip()
     is_project = in_path.suffix.casefold() == ".fbproject"
+    resolved_base = Path(base_dir) if base_dir else None
+    stock_ebx_cache: dict[str, bytes | None] = {}
+    in_ebx_cache: dict[str, bytes] = {}
 
     in_index: dict[tuple[str, str], dict] = {}
     for rec in in_reader.records:
@@ -2876,6 +2879,8 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
     identical_overlaps: list[dict] = []
     convertible_overlaps: list[dict] = []
     direct_overlaps: list[dict] = []
+    ebx_mergeable_count = 0
+    ebx_needs_base_count = 0
     direct_by_module: collections.Counter[str] = collections.Counter()
     convertible_by_module: collections.Counter[str] = collections.Counter()
     per_mod_stats: dict[str, dict] = {}
@@ -2937,6 +2942,56 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
                 convertible_overlaps.append(item)
                 convertible_by_module[mod_label] += 1
                 stat["convertible_count"] += 1
+            elif (
+                key[0] == "ebx"
+                and in_rec["handler"] == 0
+                and rec["handler"] == 0
+                and not (in_rec["flags"] & 0x08)
+                and not (rec["flags"] & 0x08)
+            ):
+                stock_raw: bytes | None = None
+                if resolved_base is not None:
+                    if key[1] not in stock_ebx_cache:
+                        sp = find_base_ebx(resolved_base, in_rec["name"])
+                        if sp is not None:
+                            try:
+                                stock_ebx_cache[key[1]] = sp.read_bytes()
+                            except OSError:
+                                stock_ebx_cache[key[1]] = None
+                        else:
+                            stock_ebx_cache[key[1]] = None
+                    stock_raw = stock_ebx_cache[key[1]]
+                if stock_raw is not None:
+                    try:
+                        if key[1] not in in_ebx_cache:
+                            in_ebx_cache[key[1]] = in_reader.read_unpacked(in_rec)
+                        other_raw = tr.read_unpacked(rec)
+                        merged_raw, mstats = try_three_way_merge_ebx(stock_raw, [in_ebx_cache[key[1]], other_raw])
+                    except Exception:
+                        merged_raw, mstats = None, {"status": "ebx_merge_error"}
+                    if merged_raw is not None:
+                        item["merge_kind"] = "ebx_3way"
+                        item["merge_note"] = f"EBX 三方合并（{mstats.get('edits', 0)} 处字段修改）"
+                        convertible_overlaps.append(item)
+                        convertible_by_module[mod_label] += 1
+                        stat["convertible_count"] += 1
+                        stat["ebx_mergeable_count"] = stat.get("ebx_mergeable_count", 0) + 1
+                        ebx_mergeable_count += 1
+                    else:
+                        reason = mstats.get("status", "direct_override")
+                        item["conflict_reason"] = reason
+                        item["conflict_reason_label"] = _fuse_reason_label(reason)
+                        direct_overlaps.append(item)
+                        direct_by_module[mod_label] += 1
+                        stat["direct_count"] += 1
+                else:
+                    item["conflict_reason"] = "ebx_base_missing"
+                    item["conflict_reason_label"] = "缺少原版 EBX 基准（导出原版并融合时可尝试合并）"
+                    direct_overlaps.append(item)
+                    direct_by_module[mod_label] += 1
+                    stat["direct_count"] += 1
+                    stat["ebx_needs_base_count"] = stat.get("ebx_needs_base_count", 0) + 1
+                    ebx_needs_base_count += 1
             else:
                 direct_overlaps.append(item)
                 direct_by_module[mod_label] += 1
@@ -2964,6 +3019,8 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
         "identical_overlap_count": len(identical_overlaps),
         "convertible_overlap_count": len(convertible_overlaps),
         "direct_overlap_count": len(direct_overlaps),
+        "ebx_mergeable_count": ebx_mergeable_count,
+        "ebx_needs_base_count": ebx_needs_base_count,
         "direct_by_module": dict(direct_by_module.most_common()),
         "convertible_by_module": dict(convertible_by_module.most_common()),
         "conflicting_mods": conflicting_mods,
