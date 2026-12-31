@@ -51,11 +51,13 @@ class BaseAssetDump {
         var antList = new List<string>();
         var texList = new List<Guid>();
         bool allAnt = false;
+        bool allEbx = false;
 
         foreach (var rawLine in File.ReadAllLines(manifestPath)) {
             var line = rawLine.Trim();
             if (line.Length == 0 || line.StartsWith("#")) continue;
             if (line == "ALL_ANT") { allAnt = true; continue; }
+            if (line == "ALL_EBX") { allEbx = true; continue; }
             int sp = line.IndexOf(' ');
             if (sp <= 0) continue;
             string kind = line.Substring(0, sp).ToUpperInvariant();
@@ -69,7 +71,7 @@ class BaseAssetDump {
         string locDir = Path.Combine(outDir, "loc");
         string antDir = Path.Combine(outDir, "ant");
         string texDir = Path.Combine(outDir, "tex");
-        if (ebxList.Count > 0) Directory.CreateDirectory(ebxDir);
+        if (ebxList.Count > 0 || allEbx) Directory.CreateDirectory(ebxDir);
         if (antList.Count > 0 || allAnt) Directory.CreateDirectory(antDir);
         if (texList.Count > 0) Directory.CreateDirectory(texDir);
 
@@ -103,19 +105,41 @@ class BaseAssetDump {
         var locGuids = new HashSet<Guid>();
 
         // 1. EBX + localization chunks
-        foreach (var name in ebxList) {
-            var e = am.GetEbxEntry(name);
-            if (e == null) {
-                Console.Error.WriteLine("MISSING EBX: " + name);
-                continue;
-            }
-            string dest = Path.Combine(ebxDir, name.ToLowerInvariant().Replace("/", "__") + ".ebx");
-            if (force || !File.Exists(dest)) {
-                SaveStream(am.GetEbxStream(e), dest);
-                nEbx++;
-            }
+        var ebxDone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int nEbxSkip = 0, nEbxFail = 0;
+        Action<EbxAssetEntry, bool> dumpOneEbx = (e, extractLoc) => {
+            string name = e.Name;
             string nc = name.ToLowerInvariant();
-            if (nc.StartsWith("localization/fs_") && nc.EndsWith("_loc")) {
+            if (!ebxDone.Add(nc)) return;
+            string flat = nc.Replace("/", "__") + ".ebx";
+            string dest;
+            if (flat.Length <= 220) {
+                dest = Path.Combine(ebxDir, flat);
+            } else {
+                dest = Path.Combine(ebxDir, nc.Replace('/', Path.DirectorySeparatorChar) + ".ebx");
+                string parent = Path.GetDirectoryName(dest);
+                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            }
+            if (force || !File.Exists(dest)) {
+                try {
+                    using (var src = am.GetEbxStream(e)) {
+                        if (src != null) {
+                            using (var dst = File.Create(dest)) {
+                                src.CopyTo(dst);
+                            }
+                            nEbx++;
+                        } else {
+                            nEbxFail++;
+                        }
+                    }
+                } catch (Exception ex) {
+                    nEbxFail++;
+                    if (nEbxFail <= 20) Console.Error.WriteLine("FAIL EBX: " + name + " (" + ex.Message + ")");
+                }
+            } else {
+                nEbxSkip++;
+            }
+            if (extractLoc && nc.StartsWith("localization/fs_") && nc.EndsWith("_loc")) {
                 Directory.CreateDirectory(locDir);
                 dynamic root = am.GetEbx(e).RootObject;
                 Guid strGuid = root.BinaryChunk;
@@ -134,6 +158,25 @@ class BaseAssetDump {
                 }
                 nLoc++;
             }
+        };
+        foreach (var name in ebxList) {
+            var e = am.GetEbxEntry(name);
+            if (e == null) {
+                Console.Error.WriteLine("MISSING EBX: " + name);
+                continue;
+            }
+            dumpOneEbx(e, true);
+        }
+        if (allEbx) {
+            int seen = 0;
+            foreach (var e in am.EnumerateEbx()) {
+                seen++;
+                dumpOneEbx(e, true);
+                if (seen % 10000 == 0) {
+                    Console.WriteLine("EBX progress: scanned=" + seen + " exported=" + nEbx + " skipped=" + nEbxSkip + " failed=" + nEbxFail);
+                }
+            }
+            Console.WriteLine("EBX ALL done: scanned=" + seen + " exported=" + nEbx + " skipped=" + nEbxSkip + " failed=" + nEbxFail);
         }
 
         // 2. ANT animation banks

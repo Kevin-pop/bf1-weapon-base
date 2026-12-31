@@ -151,12 +151,14 @@ def filter_missing(scan: dict, out_dir: Path) -> tuple[dict, dict]:
     return {"ebx": ebx_missing, "ant": ant_missing, "tex": tex_missing}, counts
 
 
-def write_manifest(scan: dict, path: Path, all_ant: bool = False) -> None:
+def write_manifest(scan: dict, path: Path, all_ant: bool = False, all_ebx: bool = False) -> None:
     lines = [f"EBX {name}" for name in scan["ebx"]]
     lines += [f"ANT {name}" for name in scan["ant"]]
     lines += [f"TEX {guid}" for guid in scan["tex"]]
     if all_ant:
         lines.append("ALL_ANT")
+    if all_ebx:
+        lines.append("ALL_EBX")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -167,6 +169,7 @@ def run_dump(
     game_dir: Path,
     *,
     all_ant: bool = False,
+    all_ebx: bool = False,
     force: bool = False,
     log_cb=None,
     cancel_event=None,
@@ -193,7 +196,7 @@ def run_dump(
         td_p = Path(td)
         exe = td_p / "BaseAssetDump.exe"
         manifest = td_p / "manifest.txt"
-        write_manifest(missing_scan, manifest, all_ant=all_ant)
+        write_manifest(missing_scan, manifest, all_ant=all_ant, all_ebx=all_ebx)
 
         emit("正在编译 BaseAssetDump.cs ...")
         if _is_cancelled():
@@ -254,6 +257,7 @@ def main() -> int:
     parser.add_argument("--game", type=Path, help="Battlefield 1 installation directory")
     parser.add_argument("--tex-chunks", nargs="*", default=[], help="Extra shared TextureAsset chunk GUIDs to export")
     parser.add_argument("--all-ant", action="store_true", help="Export all standard MP/frontend ANT banks")
+    parser.add_argument("--all-ebx", action="store_true", help="Export all stock EBX assets for future unknown mods")
     parser.add_argument("--force", action="store_true", help="Overwrite existing exported files")
     parser.add_argument("--dry-run", action="store_true", help="Scan inputs and print required assets without exporting")
     args = parser.parse_args()
@@ -294,6 +298,7 @@ def main() -> int:
             "tex": counts["tex_missing"],
         },
         "all_ant": args.all_ant,
+        "all_ebx": args.all_ebx,
     }
     if args.dry_run:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -311,6 +316,7 @@ def main() -> int:
         and not missing_scan["ant"]
         and not missing_scan["tex"]
         and not args.all_ant
+        and not args.all_ebx
     )
     if nothing_missing and not args.force:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -334,6 +340,7 @@ def main() -> int:
         args.frosty,
         args.game,
         all_ant=args.all_ant,
+        all_ebx=args.all_ebx,
         force=args.force,
     )
 
