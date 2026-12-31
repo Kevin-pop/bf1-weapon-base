@@ -835,6 +835,8 @@ class MultiModuleSplitTests(unittest.TestCase):
                 {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": b"K1", "size": 2},
             ], title="ModA")
 
+            orig_prefs_path = split_mod_gui._prefs_path
+            split_mod_gui._prefs_path = lambda: td / "test_gui_prefs.json"
             server, _ = split_mod_gui.create_server("127.0.0.1", 0)
             port = server.server_address[1]
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -859,6 +861,7 @@ class MultiModuleSplitTests(unittest.TestCase):
                 self.assertEqual(st["report"]["action"], "export_base")
                 self.assertTrue(st["report"]["reused_all"])
             finally:
+                split_mod_gui._prefs_path = orig_prefs_path
                 server.shutdown()
                 server.server_close()
 
