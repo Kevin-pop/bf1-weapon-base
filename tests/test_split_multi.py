@@ -926,3 +926,45 @@ class MultiModuleSplitTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_gui_hot_reload_helpers_and_no_store_headers(self) -> None:
+        """split_mod_gui.bat enables --reload, responses send Cache-Control: no-store, and file watcher tracks *.py."""
+        import os
+        import threading
+        import urllib.request
+        import split_mod_gui
+
+        bat_path = split_mod_gui.TOOLS_DIR / "split_mod_gui.bat"
+        bat_text = bat_path.read_text(encoding="utf-8")
+        self.assertIn("--reload", bat_text)
+
+        port = split_mod_gui._pick_free_port("127.0.0.1")
+        self.assertGreater(port, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            watch_dir = Path(td)
+            sample = watch_dir / "sample.py"
+            sample.write_text("x = 1\n", encoding="utf-8")
+            (watch_dir / "ignored.txt").write_text("hi\n", encoding="utf-8")
+            m1 = split_mod_gui._watch_file_mtimes(watch_dir)
+            self.assertEqual(set(m1.keys()), {"sample.py"})
+            sample.write_text("x = 2\n", encoding="utf-8")
+            os.utime(sample, ns=(m1["sample.py"] + 1_000_000, m1["sample.py"] + 1_000_000))
+            m2 = split_mod_gui._watch_file_mtimes(watch_dir)
+            self.assertNotEqual(m1["sample.py"], m2["sample.py"])
+
+        server, _job = split_mod_gui.create_server("127.0.0.1", 0)
+        try:
+            srv_port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(f"http://127.0.0.1:{srv_port}/", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+            with opener.open(f"http://127.0.0.1:{srv_port}/api/status", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+        finally:
+            server.shutdown()
+            server.server_close()

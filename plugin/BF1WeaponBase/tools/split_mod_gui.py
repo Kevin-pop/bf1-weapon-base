@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -3889,6 +3890,7 @@ def make_handler(job: JobState):
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -3905,6 +3907,7 @@ def make_handler(job: JobState):
                 raw = HTML_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -4388,24 +4391,129 @@ def create_server(host: str = "127.0.0.1", port: int = 0) -> tuple[ThreadingHTTP
     return server, job
 
 
+def _pick_free_port(host: str) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return int(sock.getsockname()[1])
+
+
+def _watch_file_mtimes(watch_dir: Path | None = None) -> dict[str, int]:
+    root = watch_dir or TOOLS_DIR
+    result: dict[str, int] = {}
+    if not root.is_dir():
+        return result
+    for p in root.glob("*.py"):
+        try:
+            result[p.name] = p.stat().st_mtime_ns
+        except OSError:
+            pass
+    return result
+
+
+def _wait_port_ready(host: str, port: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def _stop_child(proc: subprocess.Popen | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=3.0)
+    except Exception:
+        try:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except Exception:
+            pass
+
+
+def _run_with_reload(host: str, port: int, no_browser: bool, poll_interval: float = 0.4) -> int:
+    if port == 0:
+        port = _pick_free_port(host)
+    url = f"http://{host}:{port}/"
+    print(f"本地 UI 已启动（热重载模式）：{url}", flush=True)
+    print("修改 tools/*.py 后刷新网页即可生效，按 Ctrl+C 退出。", flush=True)
+
+    script_path = str(Path(__file__).resolve())
+    child_cmd = [sys.executable, "-B", script_path, "--host", host, "--port", str(port), "--no-browser"]
+    child_env = os.environ.copy()
+    child_env["_BF1_GUI_RELOAD_CHILD"] = "1"
+
+    def _spawn() -> subprocess.Popen:
+        return subprocess.Popen(child_cmd, env=child_env)
+
+    mtimes = _watch_file_mtimes()
+    proc: subprocess.Popen | None = _spawn()
+    if not no_browser:
+        _wait_port_ready(host, port, timeout=5.0)
+        webbrowser.open(url)
+
+    exited_notified = False
+    try:
+        while True:
+            time.sleep(poll_interval)
+            cur_mtimes = _watch_file_mtimes()
+            if cur_mtimes != mtimes:
+                changed = sorted(
+                    k for k in (set(mtimes) | set(cur_mtimes))
+                    if mtimes.get(k) != cur_mtimes.get(k)
+                )
+                time.sleep(0.15)
+                mtimes = _watch_file_mtimes()
+                print(f"[热重载] 检测到文件变更（{', '.join(changed)}），正在重启服务...", flush=True)
+                _stop_child(proc)
+                proc = _spawn()
+                exited_notified = False
+                continue
+            if proc is not None and proc.poll() is not None:
+                rc = proc.returncode
+                if rc == 0:
+                    return 0
+                if not exited_notified:
+                    print(f"[热重载] 服务异常退出（code={rc}），修复并保存文件后将自动重启...", flush=True)
+                    exited_notified = True
+    except KeyboardInterrupt:
+        print("\n正在关闭...", flush=True)
+    finally:
+        _stop_child(proc)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="战地 1 Mod 管理助手（冲突检查 / Mod 拆分 / Mod 融合）本地 Web UI")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="端口（默认 0 自动分配空闲端口）")
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
+    parser.add_argument("--reload", action="store_true", help="热重载模式：监听 tools/*.py 变更自动重启，刷新网页即生效")
     args = parser.parse_args()
+
+    is_reload_child = os.environ.get("_BF1_GUI_RELOAD_CHILD") == "1"
+    if args.reload and not getattr(sys, "frozen", False) and not is_reload_child:
+        return _run_with_reload(args.host, args.port, args.no_browser)
 
     server, _ = create_server(args.host, args.port)
     port = server.server_address[1]
     url = f"http://{args.host}:{port}/"
-    print(f"本地 UI 已启动：{url}")
-    print("按 Ctrl+C 退出。")
+    if is_reload_child:
+        print(f"[热重载] 服务已就绪：{url}", flush=True)
+    else:
+        print(f"本地 UI 已启动：{url}", flush=True)
+        print("按 Ctrl+C 退出。", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n正在关闭...")
+        if not is_reload_child:
+            print("\n正在关闭...", flush=True)
     finally:
         server.server_close()
     return 0

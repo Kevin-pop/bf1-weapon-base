@@ -97,10 +97,10 @@ exit /b 1
 :run
 if defined USE_PY (
     echo Using Python: py -3
-    py -3 -B "%SCRIPT%" %*
+    py -3 -B "%SCRIPT%" --reload %*
 ) else (
     echo Using Python: %PYTHON_EXE%
-    "%PYTHON_EXE%" -B "%SCRIPT%" %*
+    "%PYTHON_EXE%" -B "%SCRIPT%" --reload %*
 )
 if errorlevel 1 (
     set "RC=!errorlevel!"
