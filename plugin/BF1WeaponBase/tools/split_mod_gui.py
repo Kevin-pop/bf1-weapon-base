@@ -177,6 +177,8 @@ _PREF_CHOICE_KEYS = {
     "output_mode": ("split", "fuse"),
     "active_view": ("check", "split", "fuse"),
     "max_part_mb": ("0", "1024", "2048", "3072", "4096", "5120", "6144", "7168", "8192"),
+    "input_sort": ("name_asc", "name_desc", "size_desc", "size_asc"),
+    "mod_sort": ("name_asc", "name_desc", "size_desc", "size_asc"),
 }
 
 
@@ -204,6 +206,8 @@ def load_prefs() -> dict:
     defaults["output_mode"] = "split"
     defaults["active_view"] = "split"
     defaults["max_part_mb"] = "0"
+    defaults["input_sort"] = "name_asc"
+    defaults["mod_sort"] = "name_asc"
     defaults["fuse_name"] = "Fused"
     for k in _PREF_LIST_KEYS:
         defaults[k] = None
@@ -1603,6 +1607,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <button type="button" onclick="selectAllInputs(true)">全选</button>
           <button type="button" onclick="selectAllInputs(false)">全不选</button>
           <input type="text" id="input_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderInputList()" />
+          <select id="input_sort" title="排序方式" style="max-width:125px;" onchange="renderInputList(); savePrefs();">
+            <option value="name_asc">名称 A→Z</option>
+            <option value="name_desc">名称 Z→A</option>
+            <option value="size_desc">大小 大→小</option>
+            <option value="size_asc">大小 小→大</option>
+          </select>
         </div>
         <div id="input_list_info" class="muted" style="margin-top:6px;"></div>
         <div id="input_list" class="mod-list hidden"></div>
@@ -1644,6 +1654,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <button type="button" onclick="selectAllCompareMods(true)">全选</button>
           <button type="button" onclick="selectAllCompareMods(false)">全不选</button>
           <input type="text" id="mod_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderModList()" />
+          <select id="mod_sort" title="排序方式" style="max-width:125px;" onchange="renderModList(); savePrefs();">
+            <option value="name_asc">名称 A→Z</option>
+            <option value="name_desc">名称 Z→A</option>
+            <option value="size_desc">大小 大→小</option>
+            <option value="size_asc">大小 小→大</option>
+          </select>
         </div>
         <div id="mod_list_info" class="muted" style="margin-top:6px;"></div>
         <div id="mod_list" class="mod-list hidden"></div>
@@ -2457,6 +2473,8 @@ async function loadPrefs() {
     const initView = ["check", "split", "fuse"].includes(p.active_view) ? p.active_view : initMode;
     document.getElementById("output_mode").value = initMode;
     if (p.max_part_mb !== undefined && p.max_part_mb !== null) document.getElementById("max_part_mb").value = String(p.max_part_mb);
+    if (p.input_sort) document.getElementById("input_sort").value = p.input_sort;
+    if (p.mod_sort) document.getElementById("mod_sort").value = p.mod_sort;
     const savedMode = p.cmp_mode || "all";
     const radio = document.querySelector(`input[name="cmp_mode"][value="${savedMode}"]`);
     if (radio) radio.checked = true;
@@ -2492,6 +2510,8 @@ async function savePrefs() {
   body.output_mode = document.getElementById("output_mode").value;
   body.active_view = activeView;
   body.max_part_mb = document.getElementById("max_part_mb").value;
+  body.input_sort = document.getElementById("input_sort").value;
+  body.mod_sort = document.getElementById("mod_sort").value;
   if (inputListLoaded) {
     body.selected_input_paths = Array.from(selectedInputPaths);
     savedSelectedInputPaths = body.selected_input_paths;
@@ -2804,10 +2824,26 @@ function selectAllInputs(checked) {
   savePrefs();
 }
 
+function sortModItems(items, sortMode) {
+  const arr = items.slice();
+  const cmpName = (a, b) => String(a.display || "").localeCompare(String(b.display || ""), undefined, { numeric: true, sensitivity: "base" });
+  if (sortMode === "name_desc") {
+    arr.sort((a, b) => cmpName(b, a));
+  } else if (sortMode === "size_desc") {
+    arr.sort((a, b) => ((b.bytes || 0) - (a.bytes || 0)) || cmpName(a, b));
+  } else if (sortMode === "size_asc") {
+    arr.sort((a, b) => ((a.bytes || 0) - (b.bytes || 0)) || cmpName(a, b));
+  } else {
+    arr.sort(cmpName);
+  }
+  return arr;
+}
+
 function renderInputList() {
   const box = document.getElementById("input_list");
   const q = document.getElementById("input_filter").value.trim().toLowerCase();
-  const items = inputFiles.filter(f => !q || f.display.toLowerCase().includes(q));
+  const sortMode = (document.getElementById("input_sort") || {}).value || "name_asc";
+  const items = sortModItems(inputFiles.filter(f => !q || f.display.toLowerCase().includes(q)), sortMode);
   if (!items.length) {
     box.innerHTML = `<div class="muted" style="padding:8px;">没有匹配的 .fbmod 或 .fbproject 文件。</div>`;
     return;
@@ -2960,7 +2996,8 @@ function selectAllCompareMods(checked) {
 function renderModList() {
   const box = document.getElementById("mod_list");
   const q = document.getElementById("mod_filter").value.trim().toLowerCase();
-  const items = managerMods.filter(m => !q || m.display.toLowerCase().includes(q));
+  const sortMode = (document.getElementById("mod_sort") || {}).value || "name_asc";
+  const items = sortModItems(managerMods.filter(m => !q || m.display.toLowerCase().includes(q)), sortMode);
   if (!items.length) {
     box.innerHTML = `<div class="muted" style="padding:8px;">没有匹配的 .fbmod 文件。</div>`;
     return;

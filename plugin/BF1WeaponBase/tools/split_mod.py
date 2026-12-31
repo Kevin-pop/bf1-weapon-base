@@ -1667,7 +1667,12 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
         return "voices"
 
     # 2. Weapons (including weapon/optics/accessory audio, gadgets & UI icons)
-    if (
+    # Guard against vehicle-scoped paths (e.g. gameplay/vehicles/.../arcreticle) matching generic optics keywords.
+    is_vehicle_path = (
+        nc.startswith(("vehicles/", "gameplay/vehicles/", "stationary/", "emplacements/", "sound/vehicles/", "gameplay/vehiclespawnerprefabs/"))
+        or "/vehicles/" in nc
+    )
+    if not is_vehicle_path and (
         nc.startswith(("weapons/", "gameplay/weapons/", "sound/weapons/", "animations/weapons/", "gameplay/gadgets/", "gadgets/", "sound/gadgets/", "animations/gadgets/"))
         or any(
             p in nc
@@ -1725,6 +1730,10 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
                 "vehiclecategories",
                 "inputconcepts_tank",
                 "gameplay/blueprintbundles/vehicle_",
+                "gameplay/blueprintbundles/vehicles_",
+                "/vehicle_",
+                "vehiclepresentationprefab",
+                "behemothstexturemapping",
             )
         )
     ):
