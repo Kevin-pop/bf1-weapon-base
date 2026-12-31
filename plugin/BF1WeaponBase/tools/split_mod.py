@@ -4142,6 +4142,7 @@ def _ebx_try_semantic_three_way_merge(
 
     s_to_b = _ebx_map_by_name(stock, s_classes, s_insts, s_guids, base, b_classes, b_insts, b_guids)
     base_import_idx: dict[bytes, int] = {imp: i for i, imp in enumerate(base["imports"])}
+    extra_imports: list[bytes] = []
     byte_edits: dict[tuple[str, int], int] = {}
     field_edit_count = 0
 
@@ -4227,8 +4228,12 @@ def _ebx_try_semantic_three_way_merge(
                             else:
                                 bi_t = base_import_idx.get(m_imp)
                                 if bi_t is None:
-                                    abort_reason = "ebx_structural_conflict"
-                                    return
+                                    if len(m_imp) != 32:
+                                        abort_reason = "ebx_structural_conflict"
+                                        return
+                                    bi_t = len(base["imports"]) + len(extra_imports)
+                                    extra_imports.append(m_imp)
+                                    base_import_idx[m_imp] = bi_t
                                 new_bp = 0x80000000 | bi_t
                             mod_edits.append((sec, bo, struct.pack("<I", new_bp)))
                 elif st == 4:
@@ -4299,18 +4304,35 @@ def _ebx_try_semantic_three_way_merge(
 
     start = struct.unpack_from("<I", base["raw"], 4)[0]
     objs_start = start + len(base["strs"])
-    merged_raw = base["raw"][:objs_start] + bytes(merged_objs) + bytes(merged_body)
+    if extra_imports:
+        hdr = bytearray(base["raw"][:64])
+        imp_cnt = struct.unpack_from("<I", hdr, 12)[0]
+        struct.pack_into("<I", hdr, 4, start + 32 * len(extra_imports))
+        struct.pack_into("<I", hdr, 12, imp_cnt + len(extra_imports))
+        imp_end = 64 + 32 * imp_cnt
+        prefix = (
+            bytes(hdr)
+            + base["raw"][64:imp_end]
+            + b"".join(extra_imports)
+            + base["raw"][imp_end:objs_start]
+        )
+    else:
+        prefix = base["raw"][:objs_start]
+    merged_raw = prefix + bytes(merged_objs) + bytes(merged_body)
     try:
         parse_ebx(merged_raw)
     except Exception:
         return None, {"status": "ebx_merge_error"}
 
-    return merged_raw, {
+    stats = {
         "status": "merged",
         "mode": merge_mode,
         "edits": field_edit_count,
         "bytes_patched": len(byte_edits),
     }
+    if extra_imports:
+        stats["imports_added"] = len(extra_imports)
+    return merged_raw, stats
 
 
 def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[bytes | None, dict]:
