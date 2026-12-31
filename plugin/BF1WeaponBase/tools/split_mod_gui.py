@@ -1194,8 +1194,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button type="button" class="btn-guide" onclick="openGuideModal()">📖 0~7 分类与依赖说明</button>
   </div>
   <div class="topbar-right">
-    <div id="env_summary_chips" class="env-chips" title="点击打开环境路径设置"></div>
-    <button type="button" class="btn-ghost" onclick="openEnvModal()">⚙ 环境路径与原版资产</button>
+    <div id="env_summary_chips" class="env-chips" title="点击打开环境依赖设置"></div>
+    <button type="button" class="btn-ghost" onclick="openEnvModal()">⚙ 环境依赖设置</button>
   </div>
 </header>
 
@@ -1446,7 +1446,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
     <div class="footer-right">
       <button type="button" onclick="openOutDir()">打开保存目录</button>
-      <button type="button" onclick="openModsDir()">打开模组目录</button>
+      <button type="button" onclick="openModsDir()">打开 Mod 目录</button>
       <button type="button" class="btn-primary" id="btn_primary_action" onclick="runPrimaryAction()">开始 Mod 拆分</button>
     </div>
   </div>
@@ -1460,7 +1460,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span class="modal-title-icon">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
         </span>
-        <span>环境路径与原版资产</span>
+        <span>环境依赖设置（路径与原版资产）</span>
       </div>
       <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeEnvModal()">×</button>
     </div>
@@ -2530,7 +2530,7 @@ async function refreshModList(silent = false) {
     updateModListInfo();
     if (!silent) savePrefs();
   } catch (e) {
-    if (!silent) alert("读取模组列表失败：" + e.message);
+    if (!silent) alert("读取 Mod 列表失败：" + e.message);
   }
 }
 
@@ -2789,7 +2789,7 @@ async function checkConflicts() {
           ${dupBannerSingle}
           <div class="banner banner-ok">
             <strong>✓ 无冲突：</strong>${esc(r.input_display)}（${isProj ? "fbproject 工程" : "fbmod"}）与已比对的 ${r.checked_mod_count} 个 Mod 无冲突。
-            ${isProj ? "配置 Frosty Editor 与游戏目录后可一键导出放入 Mod Manager。" : "你可以不拆分，直接放入 Mod Manager 模组目录！"}
+            ${isProj ? "配置 Frosty Editor 与游戏目录后可一键导出放入 Mod Manager。" : "你可以不拆分，直接放入 Mod Manager 目录！"}
             ${warnNote}
             <div class="row-actions">
               <button type="button" class="btn-ok" onclick="copyCleanToManager()">${isProj ? "导出并复制到 Mod Manager 目录" : "直接复制到 Mod Manager 目录"}</button>
@@ -2872,7 +2872,7 @@ async function inspectMod() {
     if (warns.length) {
       document.getElementById("coupling_warn").innerHTML = `
         <div class="banner banner-warn">
-          <strong>跨模块依赖提示：</strong>单独勾选以下分类时，工具会自动带上必需的新建资源以防进图闪退/静音（不会混入对原版内容的修改；点右上角「0~7 分类与依赖说明」可看例子）：
+          <strong>跨模块依赖提示：</strong>单独勾选以下分类时，工具会自动带上必需的新建资源以防进图闪退/静音（不会混入对原版内容的修改；点顶栏左上角「0~7 分类与依赖说明」可看例子）：
           <ul style="margin:6px 0 0 18px; padding:0;">${warns.join("")}</ul>
         </div>
       `;
@@ -3056,7 +3056,7 @@ async function startSplit() {
   }
   if (!base_dir || !out_dir) {
     openEnvModal();
-    alert("请先在「环境路径与原版资产」中配置：原版资产对照缓存目录、输出保存目录。");
+    alert("请先在「环境依赖设置」中配置：原版资产对照缓存目录、输出保存目录。");
     return;
   }
   if (!modules.length) {
@@ -3622,7 +3622,7 @@ def make_handler(job: JobState):
                         self._send_json(400, {"error": "请先选择「原版资产对照缓存目录」"})
                         return
                     if not raw_out_dir:
-                        self._send_json(400, {"error": "请先选择「拆分后新 Mod 保存目录」"})
+                        self._send_json(400, {"error": "请先选择「输出保存目录」"})
                         return
                     base_dir = Path(raw_base_dir)
                     out_dir = Path(raw_out_dir)
@@ -3639,7 +3639,7 @@ def make_handler(job: JobState):
                         max_part_mb = 0
                     fuse_targets = _merge_unique_paths(inputs, compare_files) if output_mode == "fuse" else []
                     if output_mode == "fuse" and not fuse_targets:
-                        self._send_json(400, {"error": "未选择任何要融合的 Mod（请在第 1 步勾选待处理 Mod 或在第 2 步勾选已有 Mod）"})
+                        self._send_json(400, {"error": "未选择任何要融合的 Mod（请在「待处理 Mod」或「已启用 Mod」中至少勾选 1 个）"})
                         return
                     if output_mode != "fuse" and not inputs:
                         self._send_json(400, {"error": "未选择任何待处理的 Mod"})
@@ -3659,10 +3659,10 @@ def make_handler(job: JobState):
 
                     def _run() -> None:
                         try:
-                            job.log(f"共享策略：{shared_policy}，忽略兜底包：{'是' if no_features else '否'}")
+                            job.log(f"共享策略：{shared_policy}" + ("，不生成 7_Features" if no_features else ""))
                             if output_mode == "fuse":
                                 job.log(f"融合模式：前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
-                                job.log(f"融合范围：待处理 {len(inputs)} 个 + 第 2 步选中已有 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
+                                job.log(f"融合范围：待处理 {len(inputs)} 个 + 已启用 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
                                 dup_fuse = split_mod.detect_mod_version_duplicates(
                                     [{"path": str(p), "filename": p.name, "title": "", "source": "pending"} for p in inputs],
                                     [{"path": str(p), "filename": p.name, "title": "", "source": "existing"} for p in compare_files],
@@ -3804,7 +3804,7 @@ def create_server(host: str = "127.0.0.1", port: int = 0) -> tuple[ThreadingHTTP
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="BF1 Mod 冲突体检与多模块拆包本地 Web UI")
+    parser = argparse.ArgumentParser(description="战地 1 Mod 管理助手（冲突检查 / Mod 拆分 / Mod 融合）本地 Web UI")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0, help="端口（默认 0 自动分配空闲端口）")
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开浏览器")
