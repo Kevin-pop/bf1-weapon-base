@@ -1469,7 +1469,7 @@ MODULE_DEFS: dict[str, dict] = {
         "label": "兵种与角色模型相关",
         "suffix": "3_Characters",
         "subtags": ("characters.new", "characters.modified"),
-        "desc": "新增角色模型、新建兵种槽位与英雄单位、兵种天赋/专长及对已有角色模型的改造",
+        "desc": "新增角色模型、新建兵种槽位与英雄单位、兵种天赋/专长、已有角色改造（新建角色强绑定的新建语音会自动带入）",
     },
     "voices": {
         "num": "4",
@@ -3752,25 +3752,105 @@ def fuse_mods(
                         embed_seen = True
 
                 bundle_specs = list(bundle_by_name.values())
-                merged_handler_specs: list[dict] = []
-                regular_specs: list[dict] = []
-                bucket_handler_merged = 0
-                bucket_sources = sorted({src["title"] for _, items in groups.items() for src, _, _ in items})
+                suffix = _bucket_suffix(bkt)
+                label = _bucket_label(bkt)
 
-                for (kind, _nc), items in groups.items():
+                def _spec_bytes(s: dict) -> int:
+                    if "payload_bytes" in s and s["payload_bytes"] is not None:
+                        return len(s["payload_bytes"])
+                    if s.get("payload_slice") is not None:
+                        return int(s["payload_slice"][2])
+                    return 0
+
+                src_by_idx: dict[int, dict] = {}
+                shared_regular_specs: list[dict] = []
+                per_src_regular: dict[int, list[dict]] = collections.defaultdict(list)
+                per_src_handlers: dict[int, list[tuple[str, str, dict, FbmodReader, dict]]] = collections.defaultdict(list)
+
+                for (kind, nc), items in groups.items():
                     first_src, first_rdr, first_rec = items[0]
-                    # Union bundle hashes across identical copies
-                    merged_bundles: list[int] = []
-                    seen_b: set[int] = set()
-                    for _, _, rc in items:
-                        for bh in rc["bundles"]:
-                            if bh not in seen_b:
-                                seen_b.add(bh)
-                                merged_bundles.append(bh)
-
+                    for s, _, _ in items:
+                        src_by_idx[s["idx"]] = s
                     if first_rec["handler"] != 0:
+                        for s, rdr, rc in items:
+                            per_src_handlers[s["idx"]].append((kind, nc, s, rdr, rc))
+                    else:
+                        merged_bundles: list[int] = []
+                        seen_b: set[int] = set()
+                        for _, _, rc in items:
+                            for bh in rc["bundles"]:
+                                if bh not in seen_b:
+                                    seen_b.add(bh)
+                                    merged_bundles.append(bh)
+                        reg_spec = {
+                            "kind": first_rec["kind"],
+                            "name": first_rec["name"],
+                            "size": first_rec["size"],
+                            "flags": first_rec["flags"],
+                            "handler": 0,
+                            "user_data": first_rec["user_data"],
+                            "bundles": tuple(merged_bundles),
+                            "extra_bytes": first_rec["extra_bytes"],
+                            "payload_slice": (str(first_rdr.path), first_rec["file_offset"], first_rec["stored_size"], first_rec["sha1"]) if first_rec["index"] >= 0 else None,
+                        }
+                        sids = sorted({s["idx"] for s, _, _ in items})
+                        if len(sids) >= 2:
+                            shared_regular_specs.append(reg_spec)
+                        else:
+                            per_src_regular[sids[0]].append(reg_spec)
+
+                src_order = sorted(src_by_idx)
+                base_shared_bytes = sum(_spec_bytes(s) for s in shared_regular_specs)
+                src_bytes: dict[int, int] = {
+                    sidx: sum(_spec_bytes(s) for s in per_src_regular[sidx])
+                    + sum(int(rc["stored_size"]) for _, _, _, _, rc in per_src_handlers[sidx])
+                    for sidx in src_order
+                }
+                total_bytes = base_shared_bytes + sum(src_bytes.values())
+
+                if max_bytes <= 0 or total_bytes <= max_bytes or len(src_order) <= 1:
+                    shard_src_lists: list[list[int]] = [src_order]
+                else:
+                    shard_src_lists = []
+                    cur_srcs: list[int] = []
+                    cur_bytes = base_shared_bytes
+                    for sidx in src_order:
+                        sz = src_bytes[sidx]
+                        if cur_srcs and cur_bytes + sz > max_bytes:
+                            shard_src_lists.append(cur_srcs)
+                            cur_srcs = [sidx]
+                            cur_bytes = sz
+                        else:
+                            cur_srcs.append(sidx)
+                            cur_bytes += sz
+                    if cur_srcs:
+                        shard_src_lists.append(cur_srcs)
+
+                n_parts = len(shard_src_lists)
+                base_fname = f"{safe_fuse}_{suffix}_1.fbmod"
+
+                for pi, shard_sids in enumerate(shard_src_lists, start=1):
+                    shard_regular: list[dict] = (list(shared_regular_specs) if pi == 1 else [])
+                    for sidx in shard_sids:
+                        shard_regular.extend(per_src_regular[sidx])
+
+                    shard_h_groups: dict[tuple[str, str], list[tuple[dict, FbmodReader, dict]]] = collections.defaultdict(list)
+                    for sidx in shard_sids:
+                        for kind, nc, s, rdr, rc in per_src_handlers[sidx]:
+                            shard_h_groups[(kind, nc)].append((s, rdr, rc))
+
+                    shard_handlers: list[dict] = []
+                    shard_handler_merged = 0
+                    for (kind, _nc), items in shard_h_groups.items():
+                        first_src, first_rdr, first_rec = items[0]
                         hid = first_rec["handler"]
-                        # Deduplicate identical payloads preserving source order
+                        merged_bundles: list[int] = []
+                        seen_b: set[int] = set()
+                        for _, _, rc in items:
+                            for bh in rc["bundles"]:
+                                if bh not in seen_b:
+                                    seen_b.add(bh)
+                                    merged_bundles.append(bh)
                         uniq_payloads: list[bytes] = []
                         seen_sha: set[bytes] = set()
                         for _, rdr, rc in items:
@@ -3778,7 +3858,7 @@ def fuse_mods(
                                 seen_sha.add(rc["sha1"])
                                 uniq_payloads.append(rdr.read_stored(rc))
                         if len(uniq_payloads) == 1:
-                            merged_handler_specs.append({
+                            shard_handlers.append({
                                 "kind": first_rec["kind"],
                                 "name": first_rec["name"],
                                 "size": first_rec["size"],
@@ -3790,10 +3870,10 @@ def fuse_mods(
                                 "payload_slice": (str(first_rdr.path), first_rec["file_offset"], first_rec["stored_size"], first_rec["sha1"]),
                             })
                         else:
-                            owner_key = f"{safe_fuse}_{_bucket_suffix(bkt)}"
+                            owner_key = f"{safe_fuse}_{suffix}_p{pi}"
                             merged_pb, _ = _try_merge_handler_group(hid, uniq_payloads, owner_key)
                             assert merged_pb is not None
-                            merged_handler_specs.append({
+                            shard_handlers.append({
                                 "kind": first_rec["kind"],
                                 "name": first_rec["name"],
                                 "size": len(merged_pb),
@@ -3804,43 +3884,51 @@ def fuse_mods(
                                 "extra_bytes": first_rec["extra_bytes"],
                                 "payload_bytes": merged_pb,
                             })
-                            bucket_handler_merged += 1
+                            shard_handler_merged += 1
                             handler_merged_total += 1
-                    else:
-                        regular_specs.append({
-                            "kind": first_rec["kind"],
-                            "name": first_rec["name"],
-                            "size": first_rec["size"],
-                            "flags": first_rec["flags"],
-                            "handler": 0,
-                            "user_data": first_rec["user_data"],
-                            "bundles": tuple(merged_bundles),
-                            "extra_bytes": first_rec["extra_bytes"],
-                            "payload_slice": (str(first_rdr.path), first_rec["file_offset"], first_rec["stored_size"], first_rec["sha1"]) if first_rec["index"] >= 0 else None,
-                        })
 
-                parts = _shard_bucket_specs(embed_specs, bundle_specs, regular_specs, merged_handler_specs, max_bytes)
-                suffix = _bucket_suffix(bkt)
-                label = _bucket_label(bkt)
-                n_parts = len(parts)
-                src_desc = "、".join(bucket_sources) if bucket_sources else fused_names_short
+                    all_non_embed = shard_handlers + shard_regular
+                    part_specs = list(embed_specs)
+                    if bundle_specs and any(bool(s.get("bundles")) for s in all_non_embed):
+                        part_specs.extend(bundle_specs)
+                    part_specs.extend(all_non_embed)
 
-                for pi, part_specs in enumerate(parts, start=1):
+                    shard_sources: list[str] = []
+                    seen_src_titles: set[str] = set()
+                    for sidx in shard_sids:
+                        t = src_by_idx[sidx]["title"]
+                        if t not in seen_src_titles:
+                            seen_src_titles.add(t)
+                            shard_sources.append(t)
+                    shard_src_desc = "、".join(shard_sources) if shard_sources else fused_names_short
+
                     if n_parts > 1:
                         fname = f"{safe_fuse}_{suffix}_{pi}.fbmod"
-                        title = f"{safe_fuse} [{label} · 融合包 {pi}/{n_parts}]"
-                        shard_note = f"因超过单包上限已自动分片为 {n_parts} 份（本包为 {pi}/{n_parts}），启用时请把同类别分片全部勾选"
+                        if pi == 1:
+                            title = f"{safe_fuse} [{label} · 融合基座 1/{n_parts}]"
+                            shard_note = f"【融合基座 1/{n_parts}】可单独启用；启用后续分片（_2~_{n_parts}）时必须同时勾选本包"
+                            if shared_regular_specs:
+                                shard_note += f"（含 {len(shared_regular_specs)} 条跨分片共享基础资产）"
+                        else:
+                            title = f"{safe_fuse} [{label} · 融合扩展 {pi}/{n_parts}]"
+                            shard_note = f"【融合扩展 {pi}/{n_parts}】启用本包时请同时勾选基座 {base_fname}"
                     else:
                         fname = f"{safe_fuse}_{suffix}.fbmod"
                         title = f"{safe_fuse} [{label} · 融合包]"
                         shard_note = "所有不冲突来源已融合为单包"
 
                     non_embed = [s for s in part_specs if s["kind"] not in ("embed", "bundle")]
-                    desc = f"融合自：{src_desc}（{label}）；{shard_note}"
-                    if bucket_handler_merged and pi == 1:
-                        desc += f"；已无损合并 {bucket_handler_merged} 个共享表处理器"
-                    desc += "。"
                     bkt_stats = _describe_specs(non_embed)
+                    feat_parts = f"共 {len(non_embed)} 条资源"
+                    if bkt_stats.get("handler_labels"):
+                        feat_parts += f"（{'、'.join(bkt_stats['handler_labels'])}）"
+                    desc = f"本包来源：{shard_src_desc}（{label}）；{shard_note}；{feat_parts}"
+                    if shard_handler_merged:
+                        desc += f"；已无损合并 {shard_handler_merged} 个共享表处理器"
+                    desc += "。"
+
+                    requires_base_shard = base_fname if (n_parts > 1 and pi > 1) else None
+                    is_standalone = (shared_policy != "shared" or bkt == "shared") and not requires_base_shard
 
                     meta = [title, "BF1WeaponBase Fusion", label, "1.0", desc, ""]
                     out_path = out_dir / fname
@@ -3855,11 +3943,12 @@ def fuse_mods(
                         "suffix": suffix,
                         "title": title,
                         "description": desc,
-                        "standalone": (shared_policy != "shared" or bkt == "shared"),
+                        "standalone": is_standalone,
+                        "requires_base_shard": requires_base_shard,
                         "is_conflict_pack": False,
                         "part_index": pi,
                         "part_total": n_parts,
-                        "source_mods": bucket_sources,
+                        "source_mods": shard_sources,
                         "stats": bkt_stats,
                         "output": str(out_path) if not dry_run else None,
                         "filename": fname,
@@ -3992,6 +4081,15 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
                     conflicting_sources_list.append(s)
             fuse_conflicts.extend(rep.get("fuse_conflicts", []))
             for m in rep.get("modules_output", []):
+                if m.get("is_conflict_pack"):
+                    standalone_txt = "冲突独立包（按需自选）"
+                elif m.get("requires_base_shard"):
+                    if rep.get("shared_policy") == "shared" and m.get("bucket") != "shared":
+                        standalone_txt = f"否（需配合 0_Shared 与 {m['requires_base_shard']}）"
+                    else:
+                        standalone_txt = f"否（需配合 {m['requires_base_shard']} 基座）"
+                else:
+                    standalone_txt = "是" if m.get("standalone", True) else "否（需配 0_Shared）"
                 all_entries.append({
                     "source": "、".join(m.get("source_mods", [])),
                     "filename": m["filename"],
@@ -3999,7 +4097,7 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
                     "label": m.get("label", m["bucket"]),
                     "bytes": m.get("bytes", 0),
                     "records": m.get("non_embed_records", m.get("records", 0)),
-                    "standalone": "冲突独立包（按需自选）" if m.get("is_conflict_pack") else ("是" if m.get("standalone", True) else "否（需配 0_Shared）"),
+                    "standalone": standalone_txt,
                     "description": m.get("description", ""),
                     "stats": m.get("stats", {}),
                     "is_conflict_pack": bool(m.get("is_conflict_pack")),
@@ -4146,7 +4244,7 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
         sec_order,
         "",
         "1. 若本次包含 `0_Shared` 共享底座包，请先勾选并置于最上方。",
-        "2. 启用你需要的各功能模块融合/拆分包（`1_Weapons` / `2_Maps` / `3_Characters` / `4_Voices` / `5_Vehicles` / `6_AudioUI`）；若某类被自动分片为 `_1` / `_2`，请全部勾选。",
+        "2. 启用你需要的各功能模块融合/拆分包（`1_Weapons` / `2_Maps` / `3_Characters` / `4_Voices` / `5_Vehicles` / `6_AudioUI`）；若某类被自动分片为 `_1` / `_2`，`_1` 为融合基座（可单独启用），启用 `_2` / `_3` 等扩展分片时请同时勾选对应的 `_1` 基座。",
         "3. 如需要未拆出的全局规则、平衡或其余功能，再启用 `7_Features`（不启用则完全不生效）。",
         "4. 若本次生成了「冲突独立包」，请放在融合包之后并按需自行决定启用哪一方。",
         "",

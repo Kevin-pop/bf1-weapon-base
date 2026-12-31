@@ -2237,6 +2237,103 @@ class FuseModsTests(unittest.TestCase):
             {"BF1_士兵模型替换_v45.fbmod", "BF1_士兵模型替换_v44.fbmod"},
         )
 
+    def test_fuse_mods_source_grouped_base_shard(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            base_dir.mkdir()
+            shared_tex = _make_cas_raw(os.urandom(100 * 1024))
+            uniq_a = _make_cas_raw(os.urandom(700 * 1024))
+            uniq_b = _make_cas_raw(os.urandom(700 * 1024))
+            uniq_c = _make_cas_raw(os.urandom(200 * 1024))
+            loc_a = split_mod.build_loc_reg([(0x1001, "ModA_Gun")])
+            loc_b = split_mod.build_loc_reg([(0x1002, "ModB_Gun")])
+            loc_c = split_mod.build_loc_reg([(0x1003, "ModC_Gun")])
+
+            mod_a = td / "ModA.fbmod"
+            mod_b = td / "ModB.fbmod"
+            mod_c = td / "ModC.fbmod"
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "weapons/mod_a/unique", "payload": uniq_a, "size": 700 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "weapons/common/shared_tex", "payload": shared_tex, "size": 100 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": loc_a, "size": len(loc_a), "handler": split_mod.H_TEXT},
+            ], title="ModA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "weapons/mod_b/unique", "payload": uniq_b, "size": 700 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": loc_b, "size": len(loc_b), "handler": split_mod.H_TEXT},
+            ], title="ModB")
+            _write_fbmod(mod_c, [
+                {"kind": "ebx", "name": "weapons/mod_c/unique", "payload": uniq_c, "size": 200 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "weapons/common/shared_tex", "payload": shared_tex, "size": 100 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "localization/fs_zh_loc", "payload": loc_c, "size": len(loc_c), "handler": split_mod.H_TEXT},
+            ], title="ModC")
+
+            out_dir = td / "out"
+            rep = split_mod.fuse_mods(
+                input_paths=[mod_a, mod_b, mod_c],
+                base_dir=base_dir,
+                out_dir=out_dir,
+                modules=["weapons"],
+                fuse_name="BaseShard",
+                max_part_mb=1,
+            )
+            outs = rep["modules_output"]
+            self.assertEqual([m["filename"] for m in outs], ["BaseShard_1_Weapons_1.fbmod", "BaseShard_1_Weapons_2.fbmod"])
+            m1, m2 = outs
+            self.assertEqual(m1["source_mods"], ["ModA"])
+            self.assertTrue(m1["standalone"])
+            self.assertIsNone(m1["requires_base_shard"])
+            self.assertIn("融合基座 1/2", m1["title"])
+
+            self.assertEqual(m2["source_mods"], ["ModB", "ModC"])
+            self.assertFalse(m2["standalone"])
+            self.assertEqual(m2["requires_base_shard"], "BaseShard_1_Weapons_1.fbmod")
+            self.assertIn("融合扩展 2/2", m2["title"])
+
+            r1 = split_mod.FbmodReader(Path(m1["output"]))
+            r2 = split_mod.FbmodReader(Path(m2["output"]))
+            n1 = {r["name"] for r in r1.records}
+            n2 = {r["name"] for r in r2.records}
+            self.assertIn("weapons/common/shared_tex", n1)
+            self.assertNotIn("weapons/common/shared_tex", n2)
+            self.assertIn("weapons/mod_a/unique", n1)
+            self.assertNotIn("weapons/mod_a/unique", n2)
+            self.assertIn("weapons/mod_b/unique", n2)
+            self.assertIn("weapons/mod_c/unique", n2)
+            self.assertNotIn("weapons/mod_b/unique", n1)
+            self.assertNotIn("weapons/mod_c/unique", n1)
+
+            loc1 = r1.read_stored(next(r for r in r1.records if r["name"] == "localization/fs_zh_loc"))
+            loc2 = r2.read_stored(next(r for r in r2.records if r["name"] == "localization/fs_zh_loc"))
+            self.assertIn("ModA_Gun".encode("utf-16le"), loc1)
+            self.assertNotIn("ModB_Gun".encode("utf-16le"), loc1)
+            self.assertNotIn("ModC_Gun".encode("utf-16le"), loc1)
+            self.assertNotIn("ModA_Gun".encode("utf-16le"), loc2)
+            self.assertIn("ModB_Gun".encode("utf-16le"), loc2)
+            self.assertIn("ModC_Gun".encode("utf-16le"), loc2)
+
+            readme_txt = Path(rep["readme_output"]).read_text(encoding="utf-8")
+            self.assertIn("BaseShard_1_Weapons_1.fbmod", readme_txt)
+            self.assertIn("ModB、ModC", readme_txt)
+            self.assertIn("融合基座", readme_txt)
+
+            # Single oversized source stays intact in one file
+            big_mod = td / "BigSingle.fbmod"
+            big_data = _make_cas_raw(os.urandom(1200 * 1024))
+            _write_fbmod(big_mod, [
+                {"kind": "ebx", "name": "weapons/big/one", "payload": big_data, "size": 1200 * 1024, "flags": 0x08},
+                {"kind": "ebx", "name": "weapons/big/two", "payload": _make_cas_raw(b"abc"), "size": 3, "flags": 0x08},
+            ], title="BigSingle")
+            rep_big = split_mod.fuse_mods(
+                input_paths=[big_mod],
+                base_dir=base_dir,
+                out_dir=td / "out_big",
+                modules=["weapons"],
+                fuse_name="Over",
+                max_part_mb=1,
+            )
+            self.assertEqual([m["filename"] for m in rep_big["modules_output"]], ["Over_1_Weapons.fbmod"])
+
 
 if __name__ == "__main__":
     unittest.main()

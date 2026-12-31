@@ -50,11 +50,13 @@ _PREF_KEYS = (
 )
 
 _PREF_BOOL_KEYS = ("input_recursive", "no_features")
+_PREF_LIST_KEYS = ("selected_input_paths", "selected_compare_paths")
 _PREF_CHOICE_KEYS = {
     "cmp_mode": ("all", "default", "custom", "selected"),
     "shared_policy": ("duplicate", "shared"),
     "output_mode": ("split", "fuse"),
-    "max_part_mb": ("0", "1024", "2048", "3584"),
+    "active_view": ("check", "split", "fuse"),
+    "max_part_mb": ("0", "1024", "2048", "3072", "4096", "5120", "6144", "7168", "8192"),
 }
 
 
@@ -80,8 +82,11 @@ def load_prefs() -> dict:
     defaults["cmp_mode"] = "all"
     defaults["shared_policy"] = "duplicate"
     defaults["output_mode"] = "split"
+    defaults["active_view"] = "split"
     defaults["max_part_mb"] = "0"
     defaults["fuse_name"] = "Fused"
+    for k in _PREF_LIST_KEYS:
+        defaults[k] = None
     if not p.exists():
         return defaults
     try:
@@ -97,6 +102,9 @@ def load_prefs() -> dict:
                 val = str(data.get(k, defaults[k]))
                 if val in allowed:
                     defaults[k] = val
+            for k in _PREF_LIST_KEYS:
+                if isinstance(data.get(k), list):
+                    defaults[k] = [str(x).strip() for x in data[k] if str(x).strip()]
     except Exception:
         pass
     if not defaults["frosty_dir"] and defaults["manager_dir"]:
@@ -119,6 +127,12 @@ def save_prefs(updates: dict) -> dict:
             val = str(updates[k])
             if val in allowed:
                 cur[k] = val
+    for k in _PREF_LIST_KEYS:
+        if k in updates:
+            if updates[k] is None:
+                cur[k] = None
+            elif isinstance(updates[k], list):
+                cur[k] = [str(x).strip() for x in updates[k] if str(x).strip()]
     p = _prefs_path()
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -485,6 +499,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .nav-title { font-size: 13px; font-weight: 700; }
   .nav-sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-weight: 400; white-space: normal; }
   .nav-btn.active .nav-sub { color: #0369a1; }
+  .nav-btn.nav-env-warn { border-color: #f59e0b; background: #fffbeb; }
+  .nav-btn.nav-env-warn .nav-ico { background: #fef3c7; color: #b45309; }
+  .nav-btn.nav-env-warn .nav-sub { color: #b45309; font-weight: 600; }
+  .nav-btn.nav-env-ok .nav-ico { background: #dcfce7; color: #15803d; }
+  .nav-btn.nav-env-ok .nav-sub { color: #15803d; }
+  .nav-divider { height: 1px; background: var(--border); margin: 4px 2px; }
 
   .nav-stats { padding: 12px; display: flex; flex-direction: column; gap: 7px; }
   .stat-row {
@@ -623,6 +643,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 12px;
   }
   .btn-ghost:hover:not(:disabled) { background: #f1f5f9; border-color: var(--border-hi); color: var(--text-strong); }
+  .btn-guide {
+    background: linear-gradient(135deg, #e0f2fe, #bae6fd);
+    color: #0369a1;
+    border: 1.5px solid #38bdf8;
+    font-weight: 700;
+    padding: 5.5px 13px;
+    font-size: 12.5px;
+    border-radius: 999px;
+    white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(2, 132, 199, 0.14);
+  }
+  .btn-guide:hover:not(:disabled) {
+    background: #bae6fd;
+    border-color: #0284c7;
+    color: #0c4a6e;
+  }
   .btn-help {
     width: 19px; height: 19px; padding: 0; border-radius: 50%;
     font-size: 11px; font-weight: 700; color: var(--accent-2);
@@ -818,6 +854,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 13px; font-weight: 600; color: var(--text-strong);
   }
   .mod-card-meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+  .split-preview {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    font-size: 12.5px;
+    color: #334155;
+    line-height: 1.5;
+  }
   .subtags {
     margin-top: 7px; padding-top: 6px;
     border-top: 1px dashed #cbd5e1;
@@ -1145,7 +1191,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </svg>
     </div>
     <h1>战地 1 Mod 管理助手</h1>
-    <span class="topbar-pill">冲突检查 · 拆分 · 融合</span>
+    <button type="button" class="btn-guide" onclick="openGuideModal()">📖 0~7 分类与依赖说明</button>
   </div>
   <div class="topbar-right">
     <div id="env_summary_chips" class="env-chips" title="点击打开环境路径设置"></div>
@@ -1159,6 +1205,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="card nav-card">
       <div class="nav-group-title">选择要做的任务</div>
       <div class="nav-list">
+        <button type="button" id="nav_env" class="nav-btn nav-env-warn" onclick="openEnvModal()">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">环境依赖设置</span>
+            <span id="nav_env_sub" class="nav-sub">⚠ 必配：目录与原版资产</span>
+          </span>
+        </button>
+        <div class="nav-divider"></div>
         <button type="button" id="nav_check" class="nav-btn" onclick="switchView('check')">
           <span class="nav-ico">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
@@ -1174,7 +1230,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </span>
           <span class="nav-meta">
             <span class="nav-title">Mod 拆分</span>
-            <span class="nav-sub">单包拆成 0~7 独立子包</span>
+            <span class="nav-sub">只保留或剔除部分内容</span>
           </span>
         </button>
         <button type="button" id="nav_fuse" class="nav-btn" onclick="switchView('fuse')">
@@ -1193,10 +1249,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="nav-group-title" style="padding:0 0 2px;">当前选择</div>
       <div class="stat-row"><span>待处理 Mod</span><span id="nav_cnt_pending" class="stat-val">0</span></div>
       <div class="stat-row"><span>已启用 Mod</span><span id="nav_cnt_enabled" class="stat-val">0</span></div>
-      <div class="nav-shortcuts">
-        <button type="button" onclick="openEnvModal()">⚙ 环境路径设置</button>
-        <button type="button" onclick="openGuideModal()">📖 0~7 分类与规则</button>
-      </div>
     </div>
   </aside>
 
@@ -1319,7 +1371,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <option value="0">不限制（每类单文件）</option>
             <option value="1024">1 GB（超出拆 _1 / _2 ...）</option>
             <option value="2048">2 GB（超出拆 _1 / _2 ...）</option>
-            <option value="3584">3.5 GB（超出拆 _1 / _2 ...）</option>
+            <option value="3072">3 GB（超出拆 _1 / _2 ...）</option>
+            <option value="4096">4 GB（超出拆 _1 / _2 ...）</option>
+            <option value="5120">5 GB（超出拆 _1 / _2 ...）</option>
+            <option value="6144">6 GB（超出拆 _1 / _2 ...）</option>
+            <option value="7168">7 GB（超出拆 _1 / _2 ...）</option>
+            <option value="8192">8 GB（超出拆 _1 / _2 ...）</option>
           </select>
         </div>
       </div>
@@ -1331,11 +1388,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <!-- Content Analysis & Module Selection Panel (split & fuse views) -->
     <section id="panel_modules" class="card">
       <div class="card-head">
-        <h3>包含内容与模块勾选（0~7 分类）</h3>
-        <button type="button" class="btn-ghost" onclick="openGuideModal()">📖 0~7 分类与依赖说明</button>
+        <h3 id="modules_panel_title">包含内容与模块勾选（0~7 分类）</h3>
       </div>
-      <div class="hint-line">
-        <strong>分析包含内容：</strong>只读查看当前所选 Mod 里装了哪些武器、地图、角色、语音、载具、UI 资源（不修改原文件），方便你决定只保留或剔除哪些分类。
+      <div id="modules_hint_line" class="hint-line">
+        先点「分析包含内容」查看分类，勾选要拆出的模块即可——会按勾选模块生成带对应后缀的 Mod（如 -1_Weapons、-3_Characters），其余内容自动归入 -7_Features；导出后在 Mod Manager 按需启用即可。
       </div>
       <div class="toolbar">
         <button type="button" class="btn-primary" onclick="inspectMod()">分析包含内容</button>
@@ -1349,6 +1405,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           点击上方 <strong>「分析包含内容」</strong>，此处会列出每个分类包含的记录数与体积，供你自由勾选。
         </div>
       </div>
+      <div id="split_preview_line" class="split-preview hidden"></div>
       <div id="split_reminder"></div>
       <div id="split_outputs"></div>
     </section>
@@ -1384,9 +1441,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <input type="checkbox" id="use_shared_base" /> 启用 0_Shared 共享底座 <span class="badge-opt">可选</span>
         </label>
         <button type="button" class="btn-help" title="查看 0_Shared 说明" onclick="openGuideModal()">?</button>
-        <label>
-          <input type="checkbox" id="no_features" /> 不生成 7_Features 兜底包 <span class="badge-opt">可选</span>
-        </label>
         <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
       </div>
     </div>
@@ -1523,8 +1577,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </tr>
           <tr>
             <td><strong>[3] 兵种与角色模型相关</strong><br><span class="muted">3_Characters</span></td>
-            <td>只管「外观与兵种」：新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图及原版角色改造（不含语音）。</td>
-            <td>可按「新增 / 已有改造」细分。与 [4] 语音分开：想「要新角色外观、保留原版语音」时，只勾 3、不勾 4。</td>
+            <td>只管「外观与兵种」：新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图及原版角色改造（不含原版语音替换；但新建角色强绑定的新建语音会自动随角色带入 3 防静音/报错）。</td>
+            <td>可按「新增 / 已有改造」细分。与 [4] 语音分开：想「要新角色外观、保留原版语音」时，只勾 3、不勾 4。若该 Mod 给新建角色强绑定了新建语音，只勾 3 时会自动带入这些绑定语音（同时勾 3 和 4 且启用 0_Shared 时则抽入 0_Shared）。</td>
           </tr>
           <tr>
             <td><strong>[4] 角色语音相关</strong><br><span class="muted">4_Voices</span></td>
@@ -1544,15 +1598,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <tr>
             <td><strong>[7] 其它功能（兜底）</strong><br><span class="muted">7_Features</span></td>
             <td>① 不属于 1~6 的全局玩法、平衡修改、HUD 控件、按键绑定、镜头/模式逻辑等；② 你在 1~6 中<strong>未勾选</strong>的模块。</td>
-            <td><strong>自动生成，无需手动勾选。</strong>若只想保留勾选的 1~6 模块而彻底不要其余功能，勾选底部「不生成 7_Features 兜底包」即可。</td>
+            <td><strong>自动生成，无需手动勾选。</strong>其余未勾选的分类与不属于 1~6 的全局功能会自动归入此包；导出后按需在 Mod Manager 决定是否启用。</td>
           </tr>
         </tbody>
       </table>
 
       <div class="concept-card" style="margin-top:10px;">
         <strong>拆分的两种常见用法</strong>
-        · <strong>只让其中几项生效：</strong>只勾 <code>1</code> 或 <code>3</code> 并勾选「不生成 7_Features 兜底包」，导出后只启用这些包，其余功能完全不会生效。<br>
-        · <strong>剔除 1~6 中的某几项：</strong>全部勾选 1~6 导出后，在 Frosty Mod Manager 中取消勾选不想要的那几个子包即可。
+        · <strong>只要某几项：</strong>只勾想要的 1~6 分类导出后，在 Frosty Mod Manager 只启用这几个带后缀的包即可。<br>
+        · <strong>只想去掉某几项：</strong>只勾想剔除的分类导出后，在 Frosty Mod Manager 只启用 <code>7_Features</code> 即可（不启用拆出的那几个包）。
       </div>
       <div class="concept-card" style="margin-top:8px;">
         <strong>跨模块依赖会分到哪？（举例说明）</strong>
@@ -1576,6 +1630,10 @@ let inputFiles = [];
 let selectedInputPaths = new Set();
 let managerMods = [];
 let selectedComparePaths = new Set();
+let savedSelectedInputPaths = null;
+let savedSelectedComparePaths = null;
+let inputListLoaded = false;
+let modListLoaded = false;
 let listSourceDir = "";
 let inspectData = null;
 let lastCleanFiles = [];
@@ -1586,7 +1644,9 @@ function esc(s) {
   return String(s || "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function fmtMB(bytes) {
-  return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MB";
+  const b = Number(bytes || 0);
+  if (b >= 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  return (b / (1024 * 1024)).toFixed(2) + " MB";
 }
 function updateLogLatest(text) {
   const el = document.getElementById("log_latest_line");
@@ -1680,8 +1740,8 @@ function switchView(view, skipSave = false) {
   const modeEl = document.getElementById("output_mode");
   if (view === "split" || view === "fuse") {
     if (modeEl) modeEl.value = view;
-    if (!skipSave) savePrefs();
   }
+  if (!skipSave) savePrefs();
   updateViewUI();
 }
 
@@ -1723,6 +1783,8 @@ function updateViewUI() {
 
   const titleEl = document.getElementById("view_title");
   const descEl = document.getElementById("view_desc");
+  const modPanelTitle = document.getElementById("modules_panel_title");
+  const modHintLine = document.getElementById("modules_hint_line");
   const footerScope = document.getElementById("footer_scope_text");
   const fuseBadge = document.getElementById("fuse_scope_badge");
   const btn = document.getElementById("btn_primary_action");
@@ -1734,16 +1796,22 @@ function updateViewUI() {
     if (btn && !btn.disabled) btn.textContent = "检查是否冲突";
   } else if (isSplit) {
     if (titleEl) titleEl.textContent = "Mod 拆分";
-    if (descEl) descEl.textContent = "仅把「待处理 Mod」按武器、地图、角色等 0~7 分类各自拆开（例：mod1 → mod1-1_Weapons、mod1-2_Maps），不会混入已启用 Mod。";
+    if (descEl) descEl.textContent = "按勾选的分类把待处理 Mod 拆成带对应后缀的独立包，方便只保留或剔除其中某几项。";
+    if (modPanelTitle) modPanelTitle.textContent = "包含内容与模块勾选（0~7 分类）";
+    if (modHintLine) modHintLine.textContent = "先点「分析包含内容」查看分类，勾选要拆出的模块即可——会按勾选模块生成带对应后缀的 Mod（如 -1_Weapons、-3_Characters），其余内容自动归入 -7_Features；导出后在 Mod Manager 按需启用即可。";
     if (footerScope) footerScope.textContent = `仅拆分待处理 Mod：${pendingCnt} 个`;
     if (btn && !btn.disabled) btn.textContent = "开始 Mod 拆分";
   } else {
     if (titleEl) titleEl.textContent = "Mod 融合";
     if (descEl) descEl.textContent = "把「待处理 Mod + 已启用 Mod」按 7 个分类融合成 7 个 Mod；存在不可自动合并冲突的 Mod 会整包隔离为冲突独立包。";
+    if (modPanelTitle) modPanelTitle.textContent = "融合分类勾选（0~7 分类）";
+    if (modHintLine) modHintLine.textContent = "先点「分析包含内容」，默认全选 1~6 将所选 Mod 融合成按分类命名的 Mod 包。";
     if (fuseBadge) fuseBadge.textContent = `待处理 ${pendingCnt} + 已启用 ${enabledCnt} = 去重 ${totalFuseCnt} 个`;
     if (footerScope) footerScope.textContent = `融合范围：去重后共 ${totalFuseCnt} 个 Mod`;
     if (btn && !btn.disabled) btn.textContent = "开始 Mod 融合";
   }
+  if (inspectData && !isCheck) renderModuleCards(true);
+  updateSplitPreview();
   renderDupVersionWarn();
 }
 
@@ -1798,10 +1866,12 @@ function detectDuplicateVersionsClient() {
     const filename = meta.filename || pathBasename(cleanP);
     if (!filename) return;
     const title = meta.title || "";
+    const display = meta.display || (title ? `${filename} (${title})` : filename);
     combined.push({
       path: cleanP,
       filename,
       title,
+      display,
       source,
       source_label: source === "pending" ? "待处理" : "已启用",
       family_key: normalizeModFamilyKey(filename),
@@ -1852,9 +1922,10 @@ function detectDuplicateVersionsClient() {
 function buildDupGroupsHtml(groups) {
   if (!groups || !groups.length) return "";
   const itemsHtml = groups.slice(0, 12).map(g => {
-    const listTxt = (g.items || []).map(it =>
-      `<code>[${esc(it.source_label || (it.source === "pending" ? "待处理" : "已启用"))}] ${esc(it.filename)}</code>`
-    ).join(" ↔ ");
+    const listTxt = (g.items || []).map(it => {
+      const label = it.display || (it.title ? `${it.filename} (${it.title})` : it.filename);
+      return `<code>[${esc(it.source_label || (it.source === "pending" ? "待处理" : "已启用"))}] ${esc(label)}</code>`;
+    }).join(" ↔ ");
     return `<li style="margin:3px 0;"><span class="tag-warn">${esc(g.scope_label || "")}</span> ${listTxt}</li>`;
   }).join("");
   const more = groups.length > 12 ? `<div class="muted" style="margin-top:4px;">另有 ${groups.length - 12} 组多版本重复项。</div>` : "";
@@ -1896,6 +1967,19 @@ function updateEnvSummary() {
     el.innerHTML = items.map(it =>
       `<span class="env-chip${it.ok ? " ok" : ""}" onclick="openEnvModal()">${it.ok ? "✓" : "○"} ${esc(it.label)}</span>`
     ).join("");
+  }
+  const allOk = items.every(it => it.ok);
+  const missingLabels = items.filter(it => !it.ok).map(it => it.label);
+  const navEnv = document.getElementById("nav_env");
+  const navEnvSub = document.getElementById("nav_env_sub");
+  if (navEnv) {
+    navEnv.classList.toggle("nav-env-ok", allOk);
+    navEnv.classList.toggle("nav-env-warn", !allOk);
+  }
+  if (navEnvSub) {
+    navEnvSub.textContent = allOk
+      ? "✓ 路径与原版资产已就绪"
+      : `⚠ 待配置：${missingLabels.join(" / ")}`;
   }
 }
 
@@ -1940,6 +2024,7 @@ document.getElementById("compare_dir").addEventListener("change", () => {
   }
 });
 document.getElementById("input_dir").addEventListener("change", () => {
+  savedSelectedInputPaths = null;
   savePrefs();
   if (document.getElementById("input_dir").value.trim()) refreshInputList(true);
 });
@@ -1951,7 +2036,6 @@ document.getElementById("use_shared_base").addEventListener("change", () => {
   updateSharedPolicyHint();
   savePrefs();
 });
-document.getElementById("no_features").addEventListener("change", savePrefs);
 document.getElementById("max_part_mb").addEventListener("change", savePrefs);
 ["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name"].forEach(id => {
   document.getElementById(id).addEventListener("change", () => {
@@ -1969,9 +2053,11 @@ async function loadPrefs() {
     PREF_KEYS.forEach(k => { if (p[k]) document.getElementById(k).value = p[k]; });
     if (!document.getElementById("fuse_name").value.trim()) document.getElementById("fuse_name").value = "Fused";
     document.getElementById("input_recursive").checked = !!p.input_recursive;
-    document.getElementById("no_features").checked = !!p.no_features;
     document.getElementById("use_shared_base").checked = (p.shared_policy === "shared");
+    savedSelectedInputPaths = Array.isArray(p.selected_input_paths) ? p.selected_input_paths : null;
+    savedSelectedComparePaths = Array.isArray(p.selected_compare_paths) ? p.selected_compare_paths : null;
     const initMode = p.output_mode === "fuse" ? "fuse" : "split";
+    const initView = ["check", "split", "fuse"].includes(p.active_view) ? p.active_view : initMode;
     document.getElementById("output_mode").value = initMode;
     if (p.max_part_mb !== undefined && p.max_part_mb !== null) document.getElementById("max_part_mb").value = String(p.max_part_mb);
     const savedMode = p.cmp_mode || "all";
@@ -1980,7 +2066,7 @@ async function loadPrefs() {
     document.getElementById("custom_dir_row").classList.toggle("hidden", savedMode !== "custom");
     updateEnvSummary();
     updateSharedPolicyHint();
-    switchView(initMode, true);
+    switchView(initView, true);
     const coreFilled = !!(p.manager_dir && p.base_dir && p.out_dir);
     if (!coreFilled) openEnvModal();
     if (p.manager_dir || p.moddata_dir) refreshPacks(true);
@@ -2001,10 +2087,18 @@ async function savePrefs() {
   const body = {};
   PREF_KEYS.forEach(k => { body[k] = document.getElementById(k).value.trim(); });
   body.input_recursive = document.getElementById("input_recursive").checked;
-  body.no_features = document.getElementById("no_features").checked;
   body.shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   body.output_mode = document.getElementById("output_mode").value;
+  body.active_view = activeView;
   body.max_part_mb = document.getElementById("max_part_mb").value;
+  if (inputListLoaded) {
+    body.selected_input_paths = Array.from(selectedInputPaths);
+    savedSelectedInputPaths = body.selected_input_paths;
+  }
+  if (modListLoaded) {
+    body.selected_compare_paths = Array.from(selectedComparePaths);
+    savedSelectedComparePaths = body.selected_compare_paths;
+  }
   const checkedMode = document.querySelector('input[name="cmp_mode"]:checked');
   body.cmp_mode = checkedMode ? checkedMode.value : "all";
   try { await api("/api/prefs", "POST", body); } catch (e) {}
@@ -2044,6 +2138,7 @@ async function browse(kind, targetId) {
   } else if (targetId === "moddata_dir" || targetId === "manager_dir" || targetId === "game_dir") {
     refreshPacks(true);
   } else if (targetId === "input_dir") {
+    savedSelectedInputPaths = null;
     refreshInputList(true);
   }
 }
@@ -2272,10 +2367,19 @@ async function refreshInputList(silent = false) {
   try {
     const res = await api("/api/list_inputs", "POST", { input_dir, recursive });
     inputFiles = res.files || [];
-    selectedInputPaths = new Set(inputFiles.map(f => f.path));
+    if (silent && savedSelectedInputPaths !== null) {
+      const savedSet = new Set(savedSelectedInputPaths.map(p => String(p || "").replace(/\//g, "\\").toLowerCase()));
+      selectedInputPaths = new Set(
+        inputFiles.filter(f => savedSet.has(String(f.path || "").replace(/\//g, "\\").toLowerCase())).map(f => f.path)
+      );
+    } else {
+      selectedInputPaths = new Set(inputFiles.map(f => f.path));
+    }
+    inputListLoaded = true;
     document.getElementById("input_list").classList.remove("hidden");
     renderInputList();
     updateInputListInfo();
+    if (!silent) savePrefs();
   } catch (e) {
     if (!silent) alert("扫描 Mod 文件夹失败：" + e.message);
   }
@@ -2285,6 +2389,7 @@ function toggleInputItem(path, checked) {
   if (checked) selectedInputPaths.add(path);
   else selectedInputPaths.delete(path);
   updateInputListInfo();
+  savePrefs();
 }
 
 function selectAllInputs(checked) {
@@ -2293,6 +2398,7 @@ function selectAllInputs(checked) {
   else selectedInputPaths.clear();
   renderInputList();
   updateInputListInfo();
+  savePrefs();
 }
 
 function renderInputList() {
@@ -2325,6 +2431,17 @@ function applySelectionForMode(mode) {
   selectedComparePaths = new Set();
   if (mode === "all") {
     managerMods.forEach(m => selectedComparePaths.add(m.path));
+  } else if (mode === "selected") {
+    if (savedSelectedComparePaths !== null) {
+      const savedSet = new Set(savedSelectedComparePaths.map(p => String(p || "").replace(/\//g, "\\").toLowerCase()));
+      managerMods.forEach(m => {
+        if (savedSet.has(String(m.path || "").replace(/\//g, "\\").toLowerCase())) {
+          selectedComparePaths.add(m.path);
+        }
+      });
+    } else {
+      managerMods.forEach(m => selectedComparePaths.add(m.path));
+    }
   } else if (mode === "default" || mode === "custom") {
     managerMods.forEach(m => {
       if (m.enabled_pack || (mode === "default" && m.enabled_default)) selectedComparePaths.add(m.path);
@@ -2346,6 +2463,10 @@ function updateModListInfo() {
 async function syncCompareMode(mode) {
   document.getElementById("custom_dir_row").classList.toggle("hidden", mode !== "custom");
   if (mode === "selected") {
+    if (managerMods.length === 0 && document.getElementById("mods_dir").value.trim()) {
+      await refreshModList(true);
+      return;
+    }
     updateModListInfo();
     return;
   }
@@ -2402,10 +2523,12 @@ async function refreshModList(silent = false) {
     const res = await api("/api/list_mods", "POST", { mods_dir: reqModsDir, manager_dir, pack });
     managerMods = res.mods || [];
     listSourceDir = mode === "custom" && compare_dir ? compare_dir : reqModsDir;
-    applySelectionForMode(mode === "selected" ? "all" : mode);
+    applySelectionForMode(mode);
+    modListLoaded = true;
     document.getElementById("mod_list").classList.remove("hidden");
     renderModList();
     updateModListInfo();
+    if (!silent) savePrefs();
   } catch (e) {
     if (!silent) alert("读取模组列表失败：" + e.message);
   }
@@ -2417,6 +2540,7 @@ function toggleCompareItem(path, checked) {
   const selRadio = document.querySelector('input[name="cmp_mode"][value="selected"]');
   if (selRadio) selRadio.checked = true;
   updateModListInfo();
+  savePrefs();
 }
 
 function selectAllCompareMods(checked) {
@@ -2427,6 +2551,7 @@ function selectAllCompareMods(checked) {
   if (selRadio) selRadio.checked = true;
   renderModList();
   updateModListInfo();
+  savePrefs();
 }
 
 function renderModList() {
@@ -2760,8 +2885,15 @@ async function inspectMod() {
   }
 }
 
-function renderModuleCards() {
+function renderModuleCards(preserveChecks = false) {
   if (!inspectData) return;
+  const prevMods = new Set();
+  const prevSubs = new Set();
+  if (preserveChecks) {
+    document.querySelectorAll(".mod-check:checked").forEach(el => prevMods.add(el.value));
+    document.querySelectorAll(".sub-check:checked").forEach(el => prevSubs.add(el.value));
+  }
+  const isSplit = activeView === "split";
   const grid = document.getElementById("modules_grid");
   grid.innerHTML = inspectData.modules.map(m => {
     const isFallback = m.key === "features";
@@ -2769,30 +2901,72 @@ function renderModuleCards() {
     const showSubs = !isFallback && subKeys.length > 1;
     const subHtml = showSubs ? `<div class="subtags">` + subKeys.map(sk => {
       const st = m.subtags[sk];
-      return `<label><input type="checkbox" class="sub-check" data-parent="${esc(m.key)}" value="${esc(st.key)}" onchange="onSubToggle('${esc(m.key)}')" /> ${esc(st.label)} (${st.count})</label>`;
+      const subChecked = preserveChecks && prevSubs.has(st.key) ? "checked" : "";
+      return `<label><input type="checkbox" class="sub-check" data-parent="${esc(m.key)}" value="${esc(st.key)}" ${subChecked} onchange="onSubToggle('${esc(m.key)}')" /> ${esc(st.label)} (${st.count})</label>`;
     }).join("") + `</div>` : "";
     const extra = ["weapons","characters","vehicles"].includes(m.key)
       ? ` · 新增 ${m.new_count} / 已有改造 ${m.modified_count}` : "";
+
+    const cardCls = "mod-card";
+    const badgeText = isFallback ? "自动汇总" : "按需勾选";
+    const metaText = isSplit && isFallback
+      ? "未勾选的其余内容会自动归入 -7_Features。"
+      : `${esc(m.desc)}${extra}`;
+    const isChecked = preserveChecks
+      ? prevMods.has(m.key)
+      : (!isSplit && m.count > 0);
     return `
-      <div class="mod-card">
+      <div class="${cardCls}">
         <div class="mod-card-head">
           <label style="display:flex;align-items:center;gap:6px;cursor:${isFallback ? "default" : "pointer"};min-width:0;">
-            ${isFallback ? "" : `<input type="checkbox" class="mod-check" data-key="${esc(m.key)}" value="${esc(m.key)}" ${m.count > 0 ? "checked" : ""} onchange="onParentToggle('${esc(m.key)}')" />`}
+            ${isFallback ? "" : `<input type="checkbox" class="mod-check" data-key="${esc(m.key)}" value="${esc(m.key)}" ${isChecked ? "checked" : ""} onchange="onParentToggle('${esc(m.key)}')" />`}
             <span>[${esc(m.num)}] ${esc(m.label)}</span>
-            <span class="badge-opt">${isFallback ? "自动兜底" : "按需勾选"}</span>
+            <span class="badge-opt">${badgeText}</span>
           </label>
-          <span class="muted">${m.count} 条 / ${fmtMB(m.stored_bytes)}</span>
+          <span class="muted" style="white-space:nowrap;flex-shrink:0;">${m.count} 条 / ${fmtMB(m.stored_bytes)}</span>
         </div>
-        <div class="mod-card-meta">${esc(m.desc)}${extra}</div>
+        <div class="mod-card-meta">${metaText}</div>
         ${subHtml}
       </div>
     `;
   }).join("");
+  updateSplitPreview();
+}
+
+function getSelectedModuleLabels() {
+  if (!inspectData) return [];
+  const labelMap = new Map();
+  inspectData.modules.forEach(m => {
+    labelMap.set(m.key, `[${m.num}] ${m.label}`);
+    Object.values(m.subtags || {}).forEach(st => {
+      labelMap.set(st.key, `[${m.num}] ${st.label}`);
+    });
+  });
+  return collectSelectedModules().map(k => labelMap.get(k) || k);
+}
+
+function updateSplitPreview() {
+  const el = document.getElementById("split_preview_line");
+  if (!el) return;
+  if (activeView !== "split" || !inspectData) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+  const labels = getSelectedModuleLabels();
+  el.classList.remove("hidden");
+  if (!labels.length) {
+    el.innerHTML = "当前尚未勾选：请勾选至少 1 个需要单独拆出的分类。";
+    return;
+  }
+  const listTxt = esc(labels.join("、"));
+  el.innerHTML = `<strong>导出预览：</strong>按勾选生成带后缀的独立包：<strong>${listTxt}</strong>，其余内容自动汇总到 <code>-7_Features</code>。`;
 }
 
 function onParentToggle(key) {
   const checked = document.querySelector(`.mod-check[data-key="${key}"]`).checked;
   if (checked) document.querySelectorAll(`.sub-check[data-parent="${key}"]`).forEach(el => { el.checked = false; });
+  updateSplitPreview();
 }
 function onSubToggle(parent) {
   const anySub = Array.from(document.querySelectorAll(`.sub-check[data-parent="${parent}"]`)).some(el => el.checked);
@@ -2800,10 +2974,12 @@ function onSubToggle(parent) {
     const pEl = document.querySelector(`.mod-check[data-key="${parent}"]`);
     if (pEl) pEl.checked = false;
   }
+  updateSplitPreview();
 }
 function selectAllPrimary(val) {
   document.querySelectorAll(".mod-check").forEach(el => { el.checked = val; });
   if (val) document.querySelectorAll(".sub-check").forEach(el => { el.checked = false; });
+  updateSplitPreview();
 }
 function collectSelectedModules() {
   const mods = [];
@@ -2868,7 +3044,7 @@ async function startSplit() {
   const frosty_dir = document.getElementById("frosty_dir").value.trim();
   const game_dir = document.getElementById("game_dir").value.trim();
   const shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
-  const no_features = document.getElementById("no_features").checked;
+  const no_features = false;
   const fuse_name = document.getElementById("fuse_name").value.trim() || "Fused";
   const max_part_mb = parseInt(document.getElementById("max_part_mb").value || "0", 10) || 0;
   const modules = collectSelectedModules();
@@ -3003,9 +3179,17 @@ function renderSplitResult(r) {
     ${skip}${warn}${fuseCleanHtml}${fuseConflictHtml}
   `;
   const rows = (r.modules_output || []).map(m => {
-    const tag = isFuse
-      ? (m.is_conflict_pack ? `<span class="tag-warn">冲突独立包</span> ` : `<span class="tag-on">融合包</span> `)
-      : "";
+    let tag = "";
+    if (isFuse) {
+      tag = m.is_conflict_pack ? `<span class="tag-warn">冲突独立包</span> ` : `<span class="tag-on">融合包</span> `;
+    } else {
+      const fname = String(m.filename || "");
+      const isShared = m.key === "shared" || fname.includes("0_Shared");
+      const isFeat = m.key === "features" || fname.includes("7_Features");
+      if (!isShared) {
+        tag = isFeat ? `<span class="tag-on">其余内容</span> ` : `<span class="tag-off">已拆出模块</span> `;
+      }
+    }
     return `<tr><td>${tag}${esc(m.filename)}</td><td>${esc(m.title || "")}</td><td>${m.non_embed_records}</td><td>${fmtMB(m.bytes)}</td><td>${esc(m.description || "")}</td></tr>`;
   }).join("");
   const ov = r.internal_overlap_summary || {};
@@ -3580,6 +3764,7 @@ def make_handler(job: JobState):
                                 combined_reminder = "没有实际完成拆包的文件（请检查是否缺少 Frosty Editor 目录或游戏目录）。"
 
                             job.finish({
+                                "no_features": no_features,
                                 "modules_output": all_outputs,
                                 "skipped_projects": skipped_projects,
                                 "shared_size_warning": "；".join(warnings) if warnings else None,
