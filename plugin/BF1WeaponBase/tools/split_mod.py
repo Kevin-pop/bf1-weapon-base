@@ -1498,10 +1498,10 @@ MODULE_DEFS: dict[str, dict] = {
     },
     "characters": {
         "num": "3",
-        "label": "兵种与角色模型相关",
+        "label": "兵种与角色相关",
         "suffix": "3_Characters",
         "subtags": ("characters.new", "characters.modified"),
-        "desc": "新增角色模型、新建兵种槽位与英雄单位、兵种天赋/专长、已有角色改造（新建角色强绑定的新建语音会自动带入）",
+        "desc": "士兵逻辑与预制体、角色模型、新建兵种槽位与共享装备、兵种天赋/专长、已有角色/兵种改造（强绑定的新增语音会自动带入）",
     },
     "voices": {
         "num": "4",
@@ -1541,8 +1541,8 @@ SUBTAG_DEFS: dict[str, dict] = {
     "weapons.modified": {"parent": "weapons", "label": "已有武器改造", "suffix": "1b_WeaponsModified"},
     "maps.assets": {"parent": "maps", "label": "地图场景资源", "suffix": "2a_MapsAssets"},
     "maps.config": {"parent": "maps", "label": "关卡加载配置", "suffix": "2b_MapsConfig"},
-    "characters.new": {"parent": "characters", "label": "新增角色模型", "suffix": "3a_CharactersNew"},
-    "characters.modified": {"parent": "characters", "label": "已有角色改造", "suffix": "3b_CharactersModified"},
+    "characters.new": {"parent": "characters", "label": "新增角色/兵种/逻辑", "suffix": "3a_CharactersNew"},
+    "characters.modified": {"parent": "characters", "label": "已有角色/兵种改造", "suffix": "3b_CharactersModified"},
     "voices": {"parent": "voices", "label": "角色语音", "suffix": "4_Voices"},
     "vehicles.new": {"parent": "vehicles", "label": "新增载具", "suffix": "5a_VehiclesNew"},
     "vehicles.modified": {"parent": "vehicles", "label": "已有载具改造", "suffix": "5b_VehiclesModified"},
@@ -1779,6 +1779,7 @@ def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> s
                 "ui/images/",
                 "ui/ingame/customization/lightrigs/",
                 "ui/ingame/deploy/",
+                "ui/ingame/eor/",
                 "ui/shared/logic/uioperationfactionstrings_",
                 "/loadinghints_",
                 "webbrowser/fonts/",
@@ -2470,7 +2471,11 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
         entry = by_module[parent]
         entry["count"] += 1
         entry["stored_bytes"] += r["stored_size"]
-        if r["kind"] in ("ebx", "res"):
+        if tag.endswith(".new"):
+            entry["new_count"] += 1
+        elif tag.endswith(".modified"):
+            entry["modified_count"] += 1
+        elif r["kind"] in ("ebx", "res"):
             if _is_added_record(r, added_ebx_names):
                 entry["new_count"] += 1
             else:
@@ -4678,8 +4683,9 @@ def fuse_mods(
     max_part_mb: int = 0,
     dry_run: bool = False,
     log_cb=None,
+    split_categories: bool = False,
 ) -> dict:
-    """Split each input mod into modules, isolate conflicting mods completely, and fuse the rest into 7 category packs."""
+    """Fuse non-conflicting mods into a single master pack (default) or 7 category packs, isolating only hard-conflicting mods."""
     if not input_paths:
         raise ValueError("input_paths must not be empty")
     selected = parse_module_selection(modules)
@@ -4849,8 +4855,12 @@ def fuse_mods(
             profile = first_rdr.profile if first_rdr is not None else "bf1"
             head = max((r.head for s in fused_sources for r in s["readers_by_bucket"].values()), default=0)
 
-            for bkt in bucket_order:
-                bucket_readers = [(s, s["readers_by_bucket"][bkt]) for s in fused_sources if bkt in s["readers_by_bucket"]]
+            fuse_buckets = bucket_order if split_categories else ["all"]
+            for bkt in fuse_buckets:
+                if split_categories:
+                    bucket_readers = [(s, s["readers_by_bucket"][bkt]) for s in fused_sources if bkt in s["readers_by_bucket"]]
+                else:
+                    bucket_readers = [(s, r) for s in fused_sources for r in s["readers_by_bucket"].values()]
                 if not bucket_readers:
                     continue
 
@@ -4895,8 +4905,12 @@ def fuse_mods(
                         embed_seen = True
 
                 bundle_specs = list(bundle_by_name.values())
-                suffix = _bucket_suffix(bkt)
-                label = _bucket_label(bkt)
+                if bkt == "all":
+                    suffix = "All"
+                    label = "融合总包"
+                else:
+                    suffix = _bucket_suffix(bkt)
+                    label = _bucket_label(bkt)
 
                 def _spec_bytes(s: dict) -> int:
                     if "payload_bytes" in s and s["payload_bytes"] is not None:
@@ -4915,7 +4929,11 @@ def fuse_mods(
                     for s, _, _ in items:
                         src_by_idx[s["idx"]] = s
                     if first_rec["handler"] != 0:
+                        seen_src_h: set[int] = set()
                         for s, rdr, rc in items:
+                            if s["idx"] in seen_src_h:
+                                continue
+                            seen_src_h.add(s["idx"])
                             per_src_handlers[s["idx"]].append((kind, nc, s, rdr, rc))
                     else:
                         m_info = merged_regular_ebx.get((kind, nc))
@@ -5016,7 +5034,7 @@ def fuse_mods(
                         shard_src_lists.append(cur_srcs)
 
                 n_parts = len(shard_src_lists)
-                base_fname = f"{safe_fuse}_{suffix}_1.fbmod"
+                base_fname = f"{safe_fuse}_1.fbmod" if bkt == "all" else f"{safe_fuse}_{suffix}_1.fbmod"
 
                 for pi, shard_sids in enumerate(shard_src_lists, start=1):
                     shard_regular: list[dict] = (list(shared_regular_specs) if pi == 1 else [])
@@ -5091,7 +5109,22 @@ def fuse_mods(
                             shard_sources.append(t)
                     shard_src_desc = "、".join(shard_sources) if shard_sources else fused_names_short
 
-                    if n_parts > 1:
+                    if bkt == "all":
+                        if n_parts > 1:
+                            fname = f"{safe_fuse}_{pi}.fbmod"
+                            if pi == 1:
+                                title = f"{safe_fuse} [{label} · 基座 1/{n_parts}]"
+                                shard_note = f"【融合基座 1/{n_parts}】可单独启用；启用后续分片（_2~_{n_parts}）时必须同时勾选本包"
+                                if shared_regular_specs:
+                                    shard_note += f"（含 {len(shared_regular_specs)} 条跨分片共享基础资产）"
+                            else:
+                                title = f"{safe_fuse} [{label} · 扩展 {pi}/{n_parts}]"
+                                shard_note = f"【融合扩展 {pi}/{n_parts}】启用本包时请同时勾选基座 {base_fname}"
+                        else:
+                            fname = f"{safe_fuse}.fbmod"
+                            title = f"{safe_fuse} [{label}]"
+                            shard_note = "所有不冲突来源已直合为单个总包"
+                    elif n_parts > 1:
                         fname = f"{safe_fuse}_{suffix}_{pi}.fbmod"
                         if pi == 1:
                             title = f"{safe_fuse} [{label} · 融合基座 1/{n_parts}]"
@@ -5117,7 +5150,7 @@ def fuse_mods(
                     desc += "。"
 
                     requires_base_shard = base_fname if (n_parts > 1 and pi > 1) else None
-                    is_standalone = (shared_policy != "shared" or bkt == "shared") and not requires_base_shard
+                    is_standalone = (bkt == "all" or shared_policy != "shared" or bkt == "shared") and not requires_base_shard
 
                     fb_fuse = _to_frosty_ascii(safe_fuse, "Fused")
                     fb_sources = []
@@ -5126,7 +5159,21 @@ def fuse_mods(
                         if ast and ast not in fb_sources:
                             fb_sources.append(ast)
                     fb_src_desc = ", ".join(fb_sources) if fb_sources else f"{len(shard_sources)} mod(s)"
-                    if n_parts > 1:
+                    if bkt == "all":
+                        if n_parts > 1:
+                            if pi == 1:
+                                fb_title = f"{fb_fuse} [All - Base 1/{n_parts}]"
+                                fb_shard = f"Base Shard 1/{n_parts} (standalone; required by _2.._{n_parts}"
+                                if shared_regular_specs:
+                                    fb_shard += f", +{len(shared_regular_specs)} shared assets"
+                                fb_shard += ")"
+                            else:
+                                fb_title = f"{fb_fuse} [All - Part {pi}/{n_parts}]"
+                                fb_shard = f"Extension Shard {pi}/{n_parts} (requires {base_fname})"
+                        else:
+                            fb_title = f"{fb_fuse} [Fused All]"
+                            fb_shard = "Single master fused pack"
+                    elif n_parts > 1:
                         if pi == 1:
                             fb_title = f"{fb_fuse} [{suffix} - Base 1/{n_parts}]"
                             fb_shard = f"Base Shard 1/{n_parts} (standalone; required by _2.._{n_parts}"
@@ -5189,6 +5236,127 @@ def fuse_mods(
             peer_txt = "、".join(peers[:5])
             if len(peers) > 5:
                 peer_txt += f" 等 {len(peers)} 个 Mod"
+            if not split_categories:
+                # Default master-pack mode: emit each hard-conflicting mod as ONE standalone pack
+                all_rdrs = list(src["readers_by_bucket"].values())
+                if not all_rdrs:
+                    continue
+                base_rdr = all_rdrs[0]
+                embed_specs_c: list[dict] = []
+                embed_seen_c = False
+                bundle_by_name_c: dict[str, dict] = {}
+                rec_by_key_c: dict[tuple[str, str], dict] = {}
+                for rdr in all_rdrs:
+                    for rec in rdr.records:
+                        if rec["kind"] == "embed":
+                            if not embed_seen_c:
+                                embed_specs_c.append({
+                                    "kind": rec["kind"],
+                                    "name": rec["name"],
+                                    "size": rec["size"],
+                                    "flags": rec["flags"],
+                                    "handler": rec["handler"],
+                                    "user_data": rec["user_data"],
+                                    "bundles": rec["bundles"],
+                                    "extra_bytes": rec["extra_bytes"],
+                                    "payload_slice": (str(rdr.path), rec["file_offset"], rec["stored_size"], rec["sha1"]) if rec["index"] >= 0 else None,
+                                })
+                            continue
+                        if rec["kind"] == "bundle":
+                            bn = rec["name"].casefold()
+                            if bn not in bundle_by_name_c:
+                                bundle_by_name_c[bn] = {
+                                    "kind": "bundle",
+                                    "name": rec["name"],
+                                    "size": 0,
+                                    "flags": 0,
+                                    "handler": 0,
+                                    "user_data": "",
+                                    "bundles": (),
+                                    "extra_bytes": rec["extra_bytes"],
+                                    "payload_slice": None,
+                                }
+                            continue
+                        key = (rec["kind"], rec["name"].casefold())
+                        if key not in rec_by_key_c:
+                            rec_by_key_c[key] = {
+                                "kind": rec["kind"],
+                                "name": rec["name"],
+                                "size": rec["size"],
+                                "flags": rec["flags"],
+                                "handler": rec["handler"],
+                                "user_data": rec["user_data"],
+                                "bundles": rec["bundles"],
+                                "extra_bytes": rec["extra_bytes"],
+                                "payload_slice": (str(rdr.path), rec["file_offset"], rec["stored_size"], rec["sha1"]) if rec["index"] >= 0 else None,
+                            }
+                        else:
+                            cur = rec_by_key_c[key]
+                            if rec["bundles"]:
+                                merged_b = list(cur["bundles"])
+                                seen_b_c = set(merged_b)
+                                for bh in rec["bundles"]:
+                                    if bh not in seen_b_c:
+                                        seen_b_c.add(bh)
+                                        merged_b.append(bh)
+                                cur["bundles"] = tuple(merged_b)
+                    if embed_specs_c:
+                        embed_seen_c = True
+
+                non_embed_c = list(rec_by_key_c.values())
+                specs = list(embed_specs_c)
+                if bundle_by_name_c and any(bool(s.get("bundles")) for s in non_embed_c):
+                    specs.extend(bundle_by_name_c.values())
+                specs.extend(non_embed_c)
+                suffix = "Conflict"
+                label = "冲突独立包"
+                fname = f"{out_stem}-{suffix}.fbmod"
+                out_path = out_dir / fname
+                title_zh = f"{src['title']} [冲突独立包]"
+                reason_txt = (
+                    f"【已整包隔离 · 未并入融合总包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的硬冲突，"
+                    f"其全部功能保留在此独立包中，请按需在 Frosty Mod Manager 自行决定加载哪一方。"
+                )
+                fb_src_title = _to_frosty_ascii(src["title"], _to_frosty_ascii(src["stem"], f"Mod_{sidx + 1}"))
+                fb_peers = ", ".join(filter(None, (_to_frosty_ascii(p, "") for p in peers[:5]))) or f"{len(peers)} mod(s)"
+                fb_title = f"{fb_src_title} [Conflict Isolated]"
+                fb_reason = (
+                    f"[Isolated Conflicting Mod - Not Fused] {c_count} hard non-mergeable conflict(s) with: {fb_peers}. "
+                    f"Kept standalone; enable only one side in Frosty Mod Manager."
+                )
+                meta = [
+                    fb_title,
+                    _to_frosty_ascii(base_rdr.details[1], ""),
+                    _to_frosty_ascii(base_rdr.details[2], suffix),
+                    _to_frosty_ascii(base_rdr.details[3], "1.0"),
+                    fb_reason,
+                    _to_frosty_ascii(base_rdr.details[5], ""),
+                ]
+                slots = size = 0
+                if not dry_run:
+                    _log(f"写入冲突独立包：{fname}（未并入融合总包）...")
+                    slots, size = write_fbmod_streaming(out_path, base_rdr.profile, base_rdr.head, meta, specs)
+                modules_output.append({
+                    "bucket": "all",
+                    "label": label,
+                    "suffix": suffix,
+                    "title": title_zh,
+                    "fbmod_title": fb_title,
+                    "description": reason_txt,
+                    "fbmod_description": fb_reason,
+                    "standalone": True,
+                    "is_conflict_pack": True,
+                    "source_mods": [src["display"]],
+                    "stats": _describe_specs(non_embed_c),
+                    "output": str(out_path) if not dry_run else None,
+                    "filename": fname,
+                    "records": len(specs),
+                    "non_embed_records": len(non_embed_c),
+                    "slots": slots,
+                    "bytes": size,
+                })
+                continue
+
             for bkt, rdr in src["readers_by_bucket"].items():
                 orig_m = src["meta_by_bucket"][bkt]
                 suffix = orig_m["suffix"]
@@ -5255,10 +5423,11 @@ def fuse_mods(
                     "bytes": size,
                 })
 
+    mode_label = "7 类分包融合" if split_categories else "直合总包融合"
     post_reminder = (
-        f"融合完成！共融合 {len(fused_sources)} 个不冲突 Mod"
+        f"{mode_label}完成！共融合 {len(fused_sources)} 个不冲突 Mod"
         + (f"（含 {ebx_merged_total} 处同名 EBX 自动三方合并）" if ebx_merged_total else "")
-        + (f"，并整包隔离了 {len(conflict_sources)} 个存在直接覆盖冲突的 Mod（其全部功能均未进入融合包，请按需自行勾选）。" if conflict_sources else "。")
+        + (f"，并仅隔离了 {len(conflict_sources)} 个存在硬冲突的 Mod（其全部功能均未进入融合包，请按需自行勾选）。" if conflict_sources else "。")
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
 
@@ -5268,6 +5437,7 @@ def fuse_mods(
         "fused_sources": [s["display"] for s in fused_sources],
         "conflicting_sources": [s["display"] for s in conflict_sources],
         "fuse_name": safe_fuse,
+        "split_categories": bool(split_categories),
         "max_part_mb": max(0, int(max_part_mb)),
         "mode": "fuse",
         "selected_modules": selected,
@@ -6575,6 +6745,7 @@ def main() -> int:
     parser.add_argument("--inputs", nargs="+", type=Path, help="Multiple input .fbmod files for --fuse")
     parser.add_argument("--fuse", action="store_true", help="Fuse non-conflicting mods into unified category packs and isolate conflicting mods")
     parser.add_argument("--fuse-name", default="Fused", help="Output filename prefix for --fuse mode")
+    parser.add_argument("--split-categories", action="store_true", help="In --fuse mode, split outputs into 7 category packs instead of direct single master pack")
     parser.add_argument("--max-part-mb", type=int, default=0, help="Optional shard size cap in MB for --fuse mode (0 = unlimited)")
     parser.add_argument("--base-dir", dest="base_dir", type=Path, help="Directory with base game reference EBX/loc/ant/tex assets")
     parser.add_argument("--out-dir", type=Path, help="Output directory")
@@ -6672,6 +6843,7 @@ def main() -> int:
             max_part_mb=args.max_part_mb,
             dry_run=args.dry_run,
             log_cb=print,
+            split_categories=args.split_categories,
         )
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -6679,6 +6851,7 @@ def main() -> int:
         print(json.dumps({
             "mode": "fuse",
             "fuse_name": report["fuse_name"],
+            "split_categories": report["split_categories"],
             "max_part_mb": report["max_part_mb"],
             "fused_sources": report["fused_sources"],
             "conflicting_sources": report["conflicting_sources"],

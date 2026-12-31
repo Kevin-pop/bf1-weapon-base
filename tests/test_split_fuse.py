@@ -189,6 +189,7 @@ class FuseModsTests(unittest.TestCase):
                 out_dir=out_dir,
                 modules=["weapons"],
                 fuse_name="Fused",
+                split_categories=True,
             )
             self.assertEqual(len(rep["fused_sources"]), 2)
             self.assertEqual(len(rep["conflicting_sources"]), 2)
@@ -253,6 +254,7 @@ class FuseModsTests(unittest.TestCase):
                 modules=["weapons"],
                 fuse_name="Shard",
                 max_part_mb=1,
+                split_categories=True,
             )
             names = [m["filename"] for m in rep["modules_output"]]
             self.assertEqual(names, ["Shard_1_Weapons_1.fbmod", "Shard_1_Weapons_2.fbmod"])
@@ -299,7 +301,8 @@ class FuseModsTests(unittest.TestCase):
                     time.sleep(0.1)
                 self.assertEqual(st["status"], "done", st.get("error"))
                 self.assertEqual(st["report"]["mode"], "fuse")
-                self.assertTrue((out_dir / "Pack" / "Pack_1_Weapons.fbmod").exists())
+                self.assertFalse(st["report"]["split_categories"])
+                self.assertTrue((out_dir / "Pack" / "Pack.fbmod").exists())
                 self.assertTrue((out_dir / "Pack" / "README.md").exists())
 
     def test_new_kit_slot_routed_to_characters_module(self):
@@ -572,6 +575,7 @@ class FuseModsTests(unittest.TestCase):
                 modules=["weapons"],
                 fuse_name="FusedTest",
                 no_features=True,
+                split_categories=True,
             )
             self.assertTrue(any(m["bucket"] == "weapons" for m in rep["modules_output"]))
             self.assertTrue((td / "out" / "FusedTest_1_Weapons.fbmod").exists())
@@ -661,6 +665,7 @@ class FuseModsTests(unittest.TestCase):
                 modules=["weapons"],
                 fuse_name="BaseShard",
                 max_part_mb=1,
+                split_categories=True,
             )
             outs = rep["modules_output"]
             self.assertEqual([m["filename"] for m in outs], ["BaseShard_1_Weapons_1.fbmod", "BaseShard_1_Weapons_2.fbmod"])
@@ -716,8 +721,76 @@ class FuseModsTests(unittest.TestCase):
                 modules=["weapons"],
                 fuse_name="Over",
                 max_part_mb=1,
+                split_categories=True,
             )
             self.assertEqual([m["filename"] for m in rep_big["modules_output"]], ["Over_1_Weapons.fbmod"])
+
+    def test_fuse_mods_default_single_master_pack_and_hard_conflict_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base_dir = td / "base"
+            (base_dir / "ebx").mkdir(parents=True)
+            base_kit = _make_kit([b"\x10" * 32], [], [])
+            (base_dir / "ebx" / "gameplay__kits__ahuassault.ebx").write_bytes(base_kit)
+
+            kit_a = _make_kit([b"\x10" * 32, b"\xAA" * 32], [1], [])
+            kit_b = _make_kit([b"\x10" * 32, b"\xBB" * 32], [1], [])
+
+            mod_a = td / "ModA.fbmod"
+            mod_b = td / "ModB.fbmod"
+            mod_c = td / "ModC.fbmod"
+            mod_d = td / "ModD.fbmod"
+
+            _write_fbmod(mod_a, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(kit_a), "size": len(kit_a)},
+                {"kind": "ebx", "name": "weapons/a_only/rifle", "payload": _make_cas_raw(b"WEP_A"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "levels/mp/mp_amiens/prop_a", "payload": _make_cas_raw(b"MAP_A"), "size": 5, "flags": 0x08},
+            ], title="ModA")
+            _write_fbmod(mod_b, [
+                {"kind": "ebx", "name": "gameplay/kits/ahuassault", "payload": _make_cas_raw(kit_b), "size": len(kit_b)},
+                {"kind": "ebx", "name": "weapons/b_only/rifle", "payload": _make_cas_raw(b"WEP_B"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/rules/feat_b", "payload": _make_cas_raw(b"FEA_B"), "size": 5},
+            ], title="ModB")
+            _write_fbmod(mod_c, [
+                {"kind": "ebx", "name": "weapons/c_only/unique", "payload": _make_cas_raw(b"WEP_C"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/shared/conflict_rule", "payload": _make_cas_raw(b"RULE_C"), "size": 6},
+            ], title="ModC")
+            _write_fbmod(mod_d, [
+                {"kind": "ebx", "name": "weapons/d_only/unique", "payload": _make_cas_raw(b"WEP_D"), "size": 5, "flags": 0x08},
+                {"kind": "ebx", "name": "gameplay/shared/conflict_rule", "payload": _make_cas_raw(b"RULE_D"), "size": 6},
+            ], title="ModD")
+
+            out_dir = td / "fused_master"
+            rep = split_mod.fuse_mods(
+                input_paths=[mod_a, mod_b, mod_c, mod_d],
+                base_dir=base_dir,
+                out_dir=out_dir,
+                modules=["weapons", "maps"],
+                fuse_name="Master",
+            )
+            self.assertFalse(rep["split_categories"])
+            self.assertEqual(len(rep["fused_sources"]), 2)
+            self.assertEqual(len(rep["conflicting_sources"]), 2)
+
+            non_conflict = [m for m in rep["modules_output"] if not m.get("is_conflict_pack")]
+            self.assertEqual([m["filename"] for m in non_conflict], ["Master.fbmod"])
+            self.assertEqual(non_conflict[0]["bucket"], "all")
+
+            master_rdr = split_mod.FbmodReader(out_dir / "Master.fbmod")
+            m_names = {r["name"].casefold() for r in master_rdr.records if r["kind"] == "ebx"}
+            self.assertIn("weapons/a_only/rifle", m_names)
+            self.assertIn("levels/mp/mp_amiens/prop_a", m_names)
+            self.assertIn("weapons/b_only/rifle", m_names)
+            self.assertIn("gameplay/rules/feat_b", m_names)
+            self.assertIn("gameplay/kits/ahuassault", m_names)
+            self.assertNotIn("weapons/c_only/unique", m_names)
+            self.assertNotIn("weapons/d_only/unique", m_names)
+            self.assertNotIn("gameplay/shared/conflict_rule", m_names)
+
+            c_packs = sorted(m["filename"] for m in rep["modules_output"] if m.get("is_conflict_pack"))
+            self.assertEqual(c_packs, ["ModC-Conflict.fbmod", "ModD-Conflict.fbmod"])
+            for cf in c_packs:
+                self.assertTrue((out_dir / cf).exists())
 
     def _make_weapon_ebx(
         self,

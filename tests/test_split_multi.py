@@ -602,7 +602,8 @@ class MultiModuleSplitTests(unittest.TestCase):
             # Both EBX (flags=8), companion RES (flags=0), and linked tex chunk MUST all belong to 1a (weapons.new)
             self.assertEqual(by_key["weapons"]["subtags"]["weapons.new"]["count"], 3)
             self.assertEqual(by_key["weapons"]["subtags"]["weapons.modified"]["count"], 0)
-            self.assertEqual(by_key["weapons"]["new_count"], 2)
+            # Align card summary new_count/modified_count with subtag counts (including linked chunks)
+            self.assertEqual(by_key["weapons"]["new_count"], 3)
             self.assertEqual(by_key["weapons"]["modified_count"], 0)
             # Localization chunks MUST NOT pollute 7_Features
             self.assertEqual(by_key["features"]["count"], 0)

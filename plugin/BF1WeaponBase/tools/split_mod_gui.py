@@ -169,7 +169,7 @@ _PREF_KEYS = (
     "fuse_name",
 )
 
-_PREF_BOOL_KEYS = ("input_recursive", "no_features")
+_PREF_BOOL_KEYS = ("input_recursive", "no_features", "split_categories")
 _PREF_LIST_KEYS = ("selected_input_paths", "selected_compare_paths")
 _PREF_CHOICE_KEYS = {
     "cmp_mode": ("all", "default", "custom", "selected"),
@@ -201,6 +201,7 @@ def load_prefs() -> dict:
     defaults: dict = {k: "" for k in _PREF_KEYS}
     defaults["input_recursive"] = False
     defaults["no_features"] = False
+    defaults["split_categories"] = False
     defaults["cmp_mode"] = "all"
     defaults["shared_policy"] = "duplicate"
     defaults["output_mode"] = "split"
@@ -1689,12 +1690,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="field-grid-2">
         <div class="field-col">
           <label><span>融合包名称前缀</span><span class="badge-opt">可选</span></label>
-          <input type="text" id="fuse_name" value="Fused" placeholder="例如 Fused（输出 Fused_1_Weapons.fbmod、Fused_2_Maps.fbmod 等）" />
+          <input type="text" id="fuse_name" value="Fused" placeholder="例如 Fused（默认直合总包 Fused.fbmod；勾选 7 类分包后输出 Fused_1_Weapons.fbmod 等）" />
         </div>
         <div class="field-col">
           <label><span>单包体积上限（超限自动分片 _1 / _2）</span><span class="badge-opt">可选</span></label>
           <select id="max_part_mb">
-            <option value="0">不限制（每类单文件）</option>
+            <option value="0">不限制（单文件）</option>
             <option value="1024">1 GB（超出拆 _1 / _2 ...）</option>
             <option value="2048">2 GB（超出拆 _1 / _2 ...）</option>
             <option value="3072">3 GB（超出拆 _1 / _2 ...）</option>
@@ -1706,8 +1707,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </select>
         </div>
       </div>
+      <div class="shared-box" style="margin-top:10px;">
+        <label class="shared-box-main">
+          <input type="checkbox" id="fuse_split_categories" />
+          <strong>按 7 类分包输出</strong> <span class="badge-opt">可选</span>
+        </label>
+        <div class="muted" style="margin-top:4px;">
+          默认关闭：所有不冲突 Mod <strong>直合为单个总包</strong>（<code>&lt;前缀&gt;.fbmod</code>），硬冲突 Mod 仅隔离为单个独立包（<code>&lt;Mod&gt;-Conflict.fbmod</code>）。勾选后按 <code>1_Weapons</code> ~ <code>7_Features</code> 分类输出。
+        </div>
+      </div>
       <div class="muted" style="margin-top:8px;">
-        若某个 Mod 与其他 Mod 存在不可自动合并的直接覆盖冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是单独输出为「冲突独立包」，供你在 Mod Manager 按需启用。
+        若某个 Mod 与其他 Mod 存在不可自动合并的硬冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是单独输出为「冲突独立包」，供你在 Mod Manager 按需启用。
       </div>
     </section>
 
@@ -1731,11 +1741,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
         <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
       </div>
-      <div class="toolbar">
+      <div class="toolbar" style="align-items:flex-start;">
         <button id="btn_inspect" type="button" class="btn-primary" style="min-width:112px;" onclick="inspectMod()">分析包含内容</button>
         <button type="button" onclick="selectAllPrimary(true)">全选 1~6</button>
         <button type="button" onclick="selectAllPrimary(false)">清空</button>
-        <span id="inspect_summary" class="muted" style="flex:1; min-width:200px;"></span>
+        <span id="inspect_summary" class="muted" style="flex:1; min-width:200px; padding-top:4px; line-height:1.45;"></span>
       </div>
       <div id="coupling_warn"></div>
       <div id="modules_grid" class="grid-mods">
@@ -1909,7 +1919,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <td>可按「场景资源 / 关卡配置」细分。举例：若地图里直接摆了该 Mod 新建的英雄箱或固定武器，只勾 2 时会自动把那几个必需的新建资源带进 2 防进图闪退（不会把其他武器/兵种混进来）；若只改天气、光照或原版建筑，则什么都不会多带。</td>
           </tr>
           <tr>
-            <td><strong>[3] 兵种与角色模型相关</strong><br><span class="muted">3_Characters</span></td>
+            <td><strong>[3] 兵种与角色相关</strong><br><span class="muted">3_Characters</span></td>
             <td>只管「外观与兵种」：新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图及原版角色改造（不含原版语音替换；但新建角色强绑定的新建语音会自动随角色带入 3 防静音/报错）。</td>
             <td>可按「新增 / 已有改造」细分。与 [4] 语音分开：想「要新角色外观、保留原版语音」时，只勾 3、不勾 4。若该 Mod 给新建角色强绑定了新建语音，只勾 3 时会自动带入这些绑定语音（同时勾 3 和 4 且启用 0_Shared 时则抽入 0_Shared）。</td>
           </tr>
@@ -2447,6 +2457,7 @@ document.getElementById("use_shared_base").addEventListener("change", () => {
   updateSharedPolicyHint();
   savePrefs();
 });
+document.getElementById("fuse_split_categories").addEventListener("change", savePrefs);
 document.getElementById("max_part_mb").addEventListener("change", savePrefs);
 ["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name"].forEach(id => {
   document.getElementById(id).addEventListener("change", () => {
@@ -2467,6 +2478,7 @@ async function loadPrefs() {
     if (!document.getElementById("fuse_name").value.trim()) document.getElementById("fuse_name").value = "Fused";
     document.getElementById("input_recursive").checked = !!p.input_recursive;
     document.getElementById("use_shared_base").checked = (p.shared_policy === "shared");
+    document.getElementById("fuse_split_categories").checked = !!p.split_categories;
     savedSelectedInputPaths = Array.isArray(p.selected_input_paths) ? p.selected_input_paths : null;
     savedSelectedComparePaths = Array.isArray(p.selected_compare_paths) ? p.selected_compare_paths : null;
     const initMode = p.output_mode === "fuse" ? "fuse" : "split";
@@ -2507,6 +2519,7 @@ async function savePrefs() {
   PREF_KEYS.forEach(k => { body[k] = document.getElementById(k).value.trim(); });
   body.input_recursive = document.getElementById("input_recursive").checked;
   body.shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
+  body.split_categories = document.getElementById("fuse_split_categories").checked;
   body.output_mode = document.getElementById("output_mode").value;
   body.active_view = activeView;
   body.max_part_mb = document.getElementById("max_part_mb").value;
@@ -3316,7 +3329,6 @@ async function inspectMod() {
   }
   inspectBusy = true;
   const btn = document.getElementById("btn_inspect");
-  const prevBtnTop = btn ? btn.getBoundingClientRect().top : null;
   if (btn) {
     btn.disabled = true;
     btn.textContent = "分析中...";
@@ -3377,13 +3389,6 @@ async function inspectMod() {
     if (grid) {
       grid.style.minHeight = "";
       grid.classList.remove("is-loading");
-    }
-    if (btn && prevBtnTop !== null) {
-      const afterTop = btn.getBoundingClientRect().top;
-      const delta = afterTop - prevBtnTop;
-      if (Math.abs(delta) > 1) {
-        window.scrollBy(0, delta);
-      }
     }
   }
 }
@@ -3640,6 +3645,7 @@ async function startSplit() {
   const shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   const no_features = false;
   const fuse_name = document.getElementById("fuse_name").value.trim() || "Fused";
+  const split_categories = document.getElementById("fuse_split_categories").checked;
   const max_part_mb = parseInt(document.getElementById("max_part_mb").value || "0", 10) || 0;
   const modules = collectSelectedModules();
   if (!targetInputs.length) {
@@ -3662,12 +3668,12 @@ async function startSplit() {
   document.getElementById("split_reminder").innerHTML = "";
   document.getElementById("split_outputs").innerHTML = "";
   const startMsg = output_mode === "fuse"
-    ? `正在启动 Mod 融合任务（待处理 ${inputs.length} 个 + 已启用 ${compare_files.length} 个，去重后共 ${targetInputs.length} 个）...`
+    ? `正在启动 Mod 融合任务（${split_categories ? "7 类分包" : "直合总包"}，待处理 ${inputs.length} 个 + 已启用 ${compare_files.length} 个，去重后共 ${targetInputs.length} 个）...`
     : "正在启动 Mod 拆分任务...";
   document.getElementById("log_box").textContent = startMsg;
   updateLogLatest(startMsg);
   try {
-    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, max_part_mb });
+    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, split_categories, max_part_mb });
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
@@ -4271,6 +4277,7 @@ def make_handler(job: JobState):
                     shared_policy = "shared" if str(body.get("shared_policy", "duplicate")) == "shared" else "duplicate"
                     output_mode = "fuse" if (body.get("output_mode") == "fuse" or body.get("fuse")) else "split"
                     fuse_name = str(body.get("fuse_name", "Fused")).strip() or "Fused"
+                    split_categories = bool(body.get("split_categories", False))
                     try:
                         max_part_mb = max(0, int(body.get("max_part_mb", 0) or 0))
                     except (TypeError, ValueError):
@@ -4286,8 +4293,9 @@ def make_handler(job: JobState):
                         self._send_json(400, {"error": "未选择任何模块"})
                         return
                     parsed_mods = split_mod.parse_module_selection(modules)
+                    fuse_mode_desc = "7 类分包" if split_categories else "直合总包"
                     start_label = (
-                        f"开始 Mod 融合：待处理 {len(inputs)} 个 + 选中已有 {len(compare_files)} 个（去重后共 {len(fuse_targets)} 个） -> 7 类包 ({fuse_name})"
+                        f"开始 Mod 融合：待处理 {len(inputs)} 个 + 选中已有 {len(compare_files)} 个（去重后共 {len(fuse_targets)} 个） -> {fuse_mode_desc} ({fuse_name})"
                         if output_mode == "fuse"
                         else f"开始 Mod 拆分：{len(inputs)} 个文件 -> 模块 {','.join(parsed_mods)}"
                     )
@@ -4308,7 +4316,7 @@ def make_handler(job: JobState):
                         try:
                             _emit(f"共享策略：{shared_policy}" + ("，不生成 7_Features" if no_features else ""))
                             if output_mode == "fuse":
-                                _emit(f"融合模式：前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
+                                _emit(f"融合模式：{fuse_mode_desc}，前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
                                 _emit(f"融合范围：待处理 {len(inputs)} 个 + 已启用 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
                                 dup_fuse = split_mod.detect_mod_version_duplicates(
                                     [{"path": str(p), "filename": p.name, "title": "", "source": "pending"} for p in inputs],
@@ -4350,6 +4358,7 @@ def make_handler(job: JobState):
                                         shared_policy=shared_policy,
                                         max_part_mb=max_part_mb,
                                         log_cb=_emit,
+                                        split_categories=split_categories,
                                     )
                                 _check_cancel()
                                 for m in rep.get("modules_output", []):
