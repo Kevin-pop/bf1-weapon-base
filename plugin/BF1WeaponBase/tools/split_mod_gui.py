@@ -8,8 +8,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +35,123 @@ def _prefs_path() -> Path:
     if local_app:
         return Path(local_app) / "BF1WeaponBase" / "gui_prefs.json"
     return Path(tempfile.gettempdir()) / "bf1_weapon_base_gui_prefs.json"
+
+
+def _find_qa_path() -> Path | None:
+    """Locate standalone QA.md (prefers external file next to exe/script for hot-reload)."""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "QA.md")
+    candidates.append(TOOLS_DIR / "QA.md")
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "QA.md")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _render_qa_inline(text: str) -> str:
+    """Escape HTML and format inline `code` and **bold** spans safely."""
+    escaped = html.escape(text)
+    escaped = re.sub(r"`([^`]+)`", lambda m: f"<code>{m.group(1)}</code>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", lambda m: f"<strong>{m.group(1)}</strong>", escaped)
+    return escaped
+
+
+def _parse_qa_markdown(raw_md: str) -> tuple[str, list[dict]]:
+    """Parse QA.md headings (`## Q1 | ...`) and blocks into structured HTML items."""
+    intro_lines: list[str] = []
+    items: list[dict] = []
+    cur_num = ""
+    cur_q = ""
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        if not cur_q:
+            return
+        body_parts: list[str] = []
+        list_buf: list[str] = []
+        para_buf: list[str] = []
+
+        def _flush_para() -> None:
+            if para_buf:
+                body_parts.append("<p style='margin:0 0 6px;'>" + "<br>".join(_render_qa_inline(x) for x in para_buf) + "</p>")
+                para_buf.clear()
+
+        def _flush_list() -> None:
+            if list_buf:
+                body_parts.append("<ul>" + "".join(f"<li>{_render_qa_inline(x)}</li>" for x in list_buf) + "</ul>")
+                list_buf.clear()
+
+        for line in cur_lines:
+            st = line.strip()
+            if not st:
+                _flush_para()
+                _flush_list()
+                continue
+            if st.startswith("- ") or st.startswith("* "):
+                _flush_para()
+                list_buf.append(st[2:].strip())
+            else:
+                _flush_list()
+                para_buf.append(st)
+        _flush_para()
+        _flush_list()
+        items.append({
+            "num": cur_num or f"Q{len(items) + 1}",
+            "question": cur_q,
+            "body_html": "".join(body_parts),
+            "default_open": len(items) < 3,
+        })
+
+    for raw_line in raw_md.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if raw_line.startswith("## "):
+            _flush()
+            head = raw_line[3:].strip()
+            m_q = re.match(r"^(Q\d+)\s*[|｜:\-]\s*(.+)$", head, re.I)
+            if m_q:
+                cur_num = m_q.group(1).upper()
+                cur_q = m_q.group(2).strip()
+            else:
+                cur_num = f"Q{len(items) + 1}"
+                cur_q = head
+            cur_lines = []
+        elif not cur_q:
+            st = raw_line.strip()
+            if st.startswith(">"):
+                intro_lines.append(st.lstrip(">").strip())
+        else:
+            cur_lines.append(raw_line)
+    _flush()
+    intro_html = "<br>".join(_render_qa_inline(x) for x in intro_lines if x)
+    return intro_html, items
+
+
+def load_qa_doc() -> dict:
+    """Read QA.md freshly from disk (supports hot-reload on every request)."""
+    qa_path = _find_qa_path()
+    if qa_path is None:
+        return {
+            "ok": False,
+            "path": str(TOOLS_DIR / "QA.md"),
+            "mtime_str": "",
+            "intro_html": "未找到独立的 <code>QA.md</code> 文档，请将 <code>QA.md</code> 放在工具同级目录下后点击「热刷新」。",
+            "items": [],
+        }
+    stat = qa_path.stat()
+    raw_md = qa_path.read_text(encoding="utf-8", errors="replace")
+    intro_html, items = _parse_qa_markdown(raw_md)
+    mtime_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime))
+    return {
+        "ok": True,
+        "path": str(qa_path),
+        "mtime": stat.st_mtime,
+        "mtime_str": mtime_str,
+        "intro_html": intro_html,
+        "items": items,
+    }
 
 
 _PREF_KEYS = (
@@ -434,6 +553,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     gap: 12px;
     min-width: 0;
   }
+  #panel_modules { overflow-anchor: none; }
 
   /* Cards */
   .card {
@@ -839,21 +959,63 @@ HTML_PAGE = r"""<!DOCTYPE html>
     grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
     gap: 9px;
     margin-top: 10px;
+    transition: opacity 0.15s;
   }
+  .grid-mods.is-loading { opacity: 0.55; pointer-events: none; }
   .mod-card {
     background: #ffffff;
     border: 1px solid var(--border);
     border-radius: 9px;
     padding: 10px 12px;
-    transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+    transition: border-color 0.14s, box-shadow 0.14s, background 0.14s, opacity 0.14s;
   }
-  .mod-card:hover { border-color: #93c5fd; }
-  .mod-card:has(.mod-check:checked) { border-color: #7dd3fc; background: #f0f9ff; }
+  .mod-card.has-items {
+    background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%);
+    border-color: #38bdf8;
+    box-shadow: inset 4px 0 0 #0284c7, 0 2px 8px rgba(2, 132, 199, 0.08);
+  }
+  .mod-card.has-items:hover {
+    border-color: #0284c7;
+    box-shadow: inset 4px 0 0 #0284c7, 0 4px 12px rgba(2, 132, 199, 0.14);
+  }
+  .mod-card.has-items:has(.mod-check:checked) {
+    border-color: #0284c7;
+    background: linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 100%);
+    box-shadow: inset 4px 0 0 #0369a1, 0 0 0 2px rgba(14, 165, 233, 0.18);
+  }
+  .mod-card.is-empty {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    opacity: 0.62;
+  }
+  .mod-card.is-empty:hover { opacity: 0.88; border-color: #cbd5e1; }
+  .mod-card.is-empty:has(.mod-check:checked) {
+    opacity: 0.94;
+    border-color: #93c5fd;
+    background: #f8fafc;
+  }
+  .mod-card.is-empty .mod-card-head { color: #64748b; }
   .mod-card-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     font-size: 13px; font-weight: 600; color: var(--text-strong);
   }
+  .mod-stat { font-size: 11.5px; white-space: nowrap; flex-shrink: 0; }
+  .mod-stat.has-items {
+    color: #0369a1;
+    background: #e0f2fe;
+    border: 1px solid #bae6fd;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .mod-stat.is-empty { color: #94a3b8; font-weight: 400; }
+  .badge-has, .badge-empty {
+    font-size: 11px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
+  }
+  .badge-has { background: #dcfce7; color: #15803d; border: 1px solid #86efac; font-weight: 600; }
+  .badge-empty { background: #f1f5f9; color: #94a3b8; border: 1px solid #e2e8f0; font-weight: 500; }
   .mod-card-meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+  .mod-card.is-empty .mod-card-meta { color: #94a3b8; }
   .split-preview {
     margin-top: 10px;
     padding: 8px 12px;
@@ -867,9 +1029,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .subtags {
     margin-top: 7px; padding-top: 6px;
     border-top: 1px dashed #cbd5e1;
-    display: flex; flex-wrap: wrap; gap: 9px; font-size: 11.5px;
+    display: flex; flex-wrap: wrap; gap: 7px; font-size: 11.5px;
   }
-  .subtags label { display: flex; align-items: center; gap: 4px; cursor: pointer; color: #334155; }
+  .subtags label { display: flex; align-items: center; gap: 4px; cursor: pointer; color: #334155; border-radius: 6px; padding: 2px 6px; }
+  .subtags label.subtag-has {
+    background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-weight: 600;
+  }
+  .subtags label.subtag-empty {
+    color: #94a3b8; opacity: 0.78; padding: 2px 4px;
+  }
+  .sub-code {
+    display: inline-block;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.06);
+    color: inherit;
+  }
 
   /* Fixed Bottom Action Dock + Collapsible Log Drawer */
   .footer-dock {
@@ -975,6 +1153,49 @@ HTML_PAGE = r"""<!DOCTYPE html>
     line-height: 1.55;
   }
   .concept-card strong { color: var(--text-strong); display: block; margin-bottom: 3px; font-size: 12.5px; }
+  .qa-list { display: flex; flex-direction: column; gap: 9px; }
+  .qa-card {
+    background: var(--panel-inset);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0;
+    overflow: hidden;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .qa-card[open] { background: #ffffff; border-color: #cbd5e1; }
+  .qa-card summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 10px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-strong);
+    user-select: none;
+  }
+  .qa-card summary::-webkit-details-marker { display: none; }
+  .qa-card summary::after { content: "▸"; color: var(--muted); font-size: 12px; flex-shrink: 0; }
+  .qa-card[open] summary::after { content: "▾"; color: var(--accent-2); }
+  .qa-q { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .qa-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 1px 7px; border-radius: 999px; flex-shrink: 0;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px; font-weight: 700;
+    background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe;
+  }
+  .qa-body {
+    padding: 9px 13px 11px 13px;
+    border-top: 1px dashed #e2e8f0;
+    font-size: 12.2px;
+    color: #334155;
+    line-height: 1.65;
+  }
+  .qa-body ul { margin: 5px 0 0 18px; padding: 0; }
+  .qa-body li { margin-bottom: 3px; }
 
   @media (max-width: 960px) {
     .app-shell { grid-template-columns: 1fr; padding-bottom: 170px; }
@@ -1242,6 +1463,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <span class="nav-sub">多包合为 7 类 · 冲突隔离</span>
           </span>
         </button>
+        <div class="nav-divider"></div>
+        <button type="button" id="nav_qa" class="nav-btn" onclick="openQaModal()">
+          <span class="nav-ico" style="background:#f5f3ff; color:#6d28d9;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">常见问答 (QA)</span>
+            <span class="nav-sub">冲突原因 · 拆分与融合原理</span>
+          </span>
+        </button>
       </div>
     </div>
 
@@ -1391,10 +1622,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <h3 id="modules_panel_title">包含内容与模块勾选（0~7 分类）</h3>
       </div>
       <div id="modules_hint_line" class="hint-line">
-        先点「分析包含内容」查看分类，勾选要拆出的模块即可——会按勾选模块生成带对应后缀的 Mod（如 -1_Weapons、-3_Characters），其余内容自动归入 -7_Features；导出后在 Mod Manager 按需启用即可。
+        先点「分析包含内容」查看分类：勾选大项（如 [3]）导出合并包（-3_Characters）；改勾下方子项（如 3a / 3b）则单独拆出 -3a_CharactersNew / -3b_CharactersModified，其余内容自动归入 -7_Features。
       </div>
       <div class="toolbar">
-        <button type="button" class="btn-primary" onclick="inspectMod()">分析包含内容</button>
+        <button id="btn_inspect" type="button" class="btn-primary" style="min-width:112px;" onclick="inspectMod()">分析包含内容</button>
         <button type="button" onclick="selectAllPrimary(true)">全选 1~6</button>
         <button type="button" onclick="selectAllPrimary(false)">清空</button>
         <span id="inspect_summary" class="muted" style="flex:1; min-width:200px;"></span>
@@ -1624,6 +1855,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<!-- Principle & FAQ (QA) Modal (hot-loaded from QA.md) -->
+<div id="qa_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeQaModal()">
+  <div class="modal-box" style="width:min(880px, 95vw); max-height:86vh;">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon" style="background:#f5f3ff; color:#6d28d9; border-color:#ddd6fe;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        </span>
+        <span>常见问答 (QA) · Mod 冲突原因与拆分/融合原理</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button id="btn_refresh_qa" type="button" class="btn-ghost" style="padding:4px 10px; font-size:12px;" onclick="refreshQaDoc(true)">🔄 热刷新</button>
+        <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeQaModal()">×</button>
+      </div>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div id="qa_meta_bar" class="hint-line" style="margin-bottom:10px;">正在读取 QA.md ...</div>
+      <div id="qa_list" class="qa-list"></div>
+    </div>
+    <div class="modal-foot">
+      <span id="qa_path_hint" class="muted" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:72%;">来源：QA.md（支持修改后热刷新）</span>
+      <button type="button" class="btn-primary" onclick="closeQaModal()">我知道了</button>
+    </div>
+  </div>
+</div>
+
 <script>
 let activeView = "split";
 let inputFiles = [];
@@ -1687,6 +1944,58 @@ function openGuideModal() {
 }
 function closeGuideModal() {
   const el = document.getElementById("guide_modal");
+  if (el) el.classList.add("hidden");
+}
+let qaLoading = false;
+async function refreshQaDoc(showFeedback = false) {
+  if (qaLoading) return;
+  qaLoading = true;
+  const btn = document.getElementById("btn_refresh_qa");
+  if (btn) { btn.disabled = true; btn.textContent = "刷新中..."; }
+  try {
+    const data = await api("/api/qa");
+    const metaBar = document.getElementById("qa_meta_bar");
+    const listEl = document.getElementById("qa_list");
+    const pathEl = document.getElementById("qa_path_hint");
+    if (metaBar) {
+      metaBar.innerHTML = data.intro_html || "支持编辑独立 <code>QA.md</code> 后点击右上角「热刷新」立即生效。";
+    }
+    if (pathEl) {
+      pathEl.textContent = data.mtime_str
+        ? `文档：${data.path}（更新于 ${data.mtime_str}）`
+        : `文档：${data.path || "QA.md"}`;
+      pathEl.title = data.path || "";
+    }
+    if (listEl) {
+      if (!data.items || !data.items.length) {
+        listEl.innerHTML = `<div class="empty-state">暂无 QA 条目，请检查 <code>QA.md</code> 内容格式（使用 <code>## Q1 | 问题标题</code> 分节）。</div>`;
+      } else {
+        listEl.innerHTML = data.items.map(it => `
+          <details class="qa-card"${it.default_open ? " open" : ""}>
+            <summary><span class="qa-q"><span class="qa-num">${esc(it.num)}</span><span>${esc(it.question)}</span></span></summary>
+            <div class="qa-body">${it.body_html || ""}</div>
+          </details>
+        `).join("");
+      }
+    }
+    if (showFeedback) {
+      logMsg(`已热刷新 QA 文档（${(data.items || []).length} 条，更新时间 ${data.mtime_str || "未知"}）。`);
+    }
+  } catch (e) {
+    const metaBar = document.getElementById("qa_meta_bar");
+    if (metaBar) metaBar.textContent = "读取 QA.md 失败：" + e.message;
+  } finally {
+    qaLoading = false;
+    if (btn) { btn.disabled = false; btn.textContent = "🔄 热刷新"; }
+  }
+}
+function openQaModal() {
+  const el = document.getElementById("qa_modal");
+  if (el) el.classList.remove("hidden");
+  refreshQaDoc(false);
+}
+function closeQaModal() {
+  const el = document.getElementById("qa_modal");
   if (el) el.classList.add("hidden");
 }
 
@@ -1798,7 +2107,7 @@ function updateViewUI() {
     if (titleEl) titleEl.textContent = "Mod 拆分";
     if (descEl) descEl.textContent = "按勾选的分类把待处理 Mod 拆成带对应后缀的独立包，方便只保留或剔除其中某几项。";
     if (modPanelTitle) modPanelTitle.textContent = "包含内容与模块勾选（0~7 分类）";
-    if (modHintLine) modHintLine.textContent = "先点「分析包含内容」查看分类，勾选要拆出的模块即可——会按勾选模块生成带对应后缀的 Mod（如 -1_Weapons、-3_Characters），其余内容自动归入 -7_Features；导出后在 Mod Manager 按需启用即可。";
+    if (modHintLine) modHintLine.textContent = "先点「分析包含内容」查看分类：勾选大项（如 [3]）导出合并包（-3_Characters）；改勾下方子项（如 3a / 3b）则单独拆出 -3a_CharactersNew / -3b_CharactersModified，其余内容自动归入 -7_Features。";
     if (footerScope) footerScope.textContent = `仅拆分待处理 Mod：${pendingCnt} 个`;
     if (btn && !btn.disabled) btn.textContent = "开始 Mod 拆分";
   } else {
@@ -2067,6 +2376,7 @@ async function loadPrefs() {
     updateEnvSummary();
     updateSharedPolicyHint();
     switchView(initView, true);
+    refreshQaDoc(false);
     const coreFilled = !!(p.manager_dir && p.base_dir && p.out_dir);
     if (!coreFilled) openEnvModal();
     if (p.manager_dir || p.moddata_dir) refreshPacks(true);
@@ -2277,6 +2587,8 @@ document.addEventListener("keydown", e => {
     if (fsModal && !fsModal.classList.contains("hidden")) { closeFsPicker(""); return; }
     const guideModal = document.getElementById("guide_modal");
     if (guideModal && !guideModal.classList.contains("hidden")) { closeGuideModal(); return; }
+    const qaModal = document.getElementById("qa_modal");
+    if (qaModal && !qaModal.classList.contains("hidden")) { closeQaModal(); return; }
     const envModal = document.getElementById("env_modal");
     if (envModal && !envModal.classList.contains("hidden")) { closeEnvModal(); return; }
   }
@@ -2843,7 +3155,9 @@ async function copyCleanToManager() {
 }
 
 // ---- Content Analysis (Inspect) & Module Selection ----
+let inspectBusy = false;
 async function inspectMod() {
+  if (inspectBusy) return;
   const inputs = getModeTargetInputs();
   if (!inputs.length) {
     alert(activeView === "fuse"
@@ -2851,9 +3165,24 @@ async function inspectMod() {
       : "请先在「待处理 Mod」中选择文件夹并勾选，或选择单个 Mod。");
     return;
   }
+  inspectBusy = true;
+  const btn = document.getElementById("btn_inspect");
+  const prevBtnTop = btn ? btn.getBoundingClientRect().top : null;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "分析中...";
+  }
+  const grid = document.getElementById("modules_grid");
+  const prevGridH = grid ? grid.offsetHeight : 0;
+  if (grid && prevGridH > 0) grid.style.minHeight = prevGridH + "px";
+  if (grid) {
+    grid.classList.add("is-loading");
+    const emptyEl = grid.querySelector(".empty-state");
+    if (emptyEl && grid.children.length === 1) {
+      emptyEl.textContent = `正在分析 ${inputs.length} 个 Mod 的包含内容...`;
+    }
+  }
   document.getElementById("inspect_summary").textContent = `正在分析 ${inputs.length} 个 Mod 的包含内容...`;
-  document.getElementById("modules_grid").innerHTML = "";
-  document.getElementById("coupling_warn").innerHTML = "";
   try {
     inspectData = await api("/api/inspect", "POST", { inputs });
     const ct = inspectData.convertible_tables;
@@ -2876,12 +3205,37 @@ async function inspectMod() {
           <ul style="margin:6px 0 0 18px; padding:0;">${warns.join("")}</ul>
         </div>
       `;
+    } else {
+      document.getElementById("coupling_warn").innerHTML = "";
     }
     renderModuleCards();
     logMsg(`包含内容分析完成：${countLabel}（${inspectData.total_records} 条记录）。`);
   } catch (e) {
     document.getElementById("inspect_summary").textContent = "";
+    if (grid && !inspectData) {
+      const emptyEl = grid.querySelector(".empty-state");
+      if (emptyEl) {
+        emptyEl.innerHTML = '点击上方 <strong>「分析包含内容」</strong>，此处会列出每个分类包含的记录数与体积，供你自由勾选。';
+      }
+    }
     alert("分析失败：" + e.message);
+  } finally {
+    inspectBusy = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "分析包含内容";
+    }
+    if (grid) {
+      grid.style.minHeight = "";
+      grid.classList.remove("is-loading");
+    }
+    if (btn && prevBtnTop !== null) {
+      const afterTop = btn.getBoundingClientRect().top;
+      const delta = afterTop - prevBtnTop;
+      if (Math.abs(delta) > 1) {
+        window.scrollBy(0, delta);
+      }
+    }
   }
 }
 
@@ -2894,36 +3248,48 @@ function renderModuleCards(preserveChecks = false) {
     document.querySelectorAll(".sub-check:checked").forEach(el => prevSubs.add(el.value));
   }
   const isSplit = activeView === "split";
+  const nonEmptyPrimary = inspectData.modules.filter(m => m.key !== "features" && Number(m.count || 0) > 0);
+  const featMod = inspectData.modules.find(m => m.key === "features");
+  const featEmpty = !featMod || Number(featMod.count || 0) === 0;
+  const soleAutoKey = (isSplit && !preserveChecks && nonEmptyPrimary.length === 1 && featEmpty)
+    ? nonEmptyPrimary[0].key : "";
   const grid = document.getElementById("modules_grid");
   grid.innerHTML = inspectData.modules.map(m => {
     const isFallback = m.key === "features";
+    const hasItems = Number(m.count || 0) > 0;
     const subKeys = Object.keys(m.subtags || {});
     const showSubs = !isFallback && subKeys.length > 1;
     const subHtml = showSubs ? `<div class="subtags">` + subKeys.map(sk => {
       const st = m.subtags[sk];
       const subChecked = preserveChecks && prevSubs.has(st.key) ? "checked" : "";
-      return `<label><input type="checkbox" class="sub-check" data-parent="${esc(m.key)}" value="${esc(st.key)}" ${subChecked} onchange="onSubToggle('${esc(m.key)}')" /> ${esc(st.label)} (${st.count})</label>`;
+      const subCls = Number(st.count || 0) > 0 ? "subtag-has" : "subtag-empty";
+      const subCode = (st.suffix || "").split("_")[0] || st.key;
+      return `<label class="${subCls}" title="单独拆出 -${esc(st.suffix)}（标题 [${esc(st.suffix)}]）"><input type="checkbox" class="sub-check" data-parent="${esc(m.key)}" value="${esc(st.key)}" ${subChecked} onchange="onSubToggle('${esc(m.key)}')" /> <span class="sub-code">${esc(subCode)}</span> ${esc(st.label)} (${st.count})</label>`;
     }).join("") + `</div>` : "";
     const extra = ["weapons","characters","vehicles"].includes(m.key)
       ? ` · 新增 ${m.new_count} / 已有改造 ${m.modified_count}` : "";
 
-    const cardCls = "mod-card";
-    const badgeText = isFallback ? "自动汇总" : "按需勾选";
+    const stateCls = hasItems ? "has-items" : "is-empty";
+    const cardCls = `mod-card ${stateCls}`;
+    const badgeCls = hasItems ? "badge-has" : "badge-empty";
+    const badgeText = isFallback
+      ? (hasItems ? "待汇总" : "无其余内容")
+      : (hasItems ? "含资源" : "无资源");
     const metaText = isSplit && isFallback
       ? "未勾选的其余内容会自动归入 -7_Features。"
       : `${esc(m.desc)}${extra}`;
     const isChecked = preserveChecks
       ? prevMods.has(m.key)
-      : (!isSplit && m.count > 0);
+      : (isSplit ? (soleAutoKey === m.key) : (m.count > 0));
     return `
       <div class="${cardCls}">
         <div class="mod-card-head">
           <label style="display:flex;align-items:center;gap:6px;cursor:${isFallback ? "default" : "pointer"};min-width:0;">
             ${isFallback ? "" : `<input type="checkbox" class="mod-check" data-key="${esc(m.key)}" value="${esc(m.key)}" ${isChecked ? "checked" : ""} onchange="onParentToggle('${esc(m.key)}')" />`}
             <span>[${esc(m.num)}] ${esc(m.label)}</span>
-            <span class="badge-opt">${badgeText}</span>
+            <span class="${badgeCls}">${badgeText}</span>
           </label>
-          <span class="muted" style="white-space:nowrap;flex-shrink:0;">${m.count} 条 / ${fmtMB(m.stored_bytes)}</span>
+          <span class="mod-stat ${stateCls}">${m.count} 条 / ${fmtMB(m.stored_bytes)}</span>
         </div>
         <div class="mod-card-meta">${metaText}</div>
         ${subHtml}
@@ -2937,9 +3303,10 @@ function getSelectedModuleLabels() {
   if (!inspectData) return [];
   const labelMap = new Map();
   inspectData.modules.forEach(m => {
-    labelMap.set(m.key, `[${m.num}] ${m.label}`);
+    labelMap.set(m.key, `[${m.num}] ${m.label} (-${m.suffix})`);
     Object.values(m.subtags || {}).forEach(st => {
-      labelMap.set(st.key, `[${m.num}] ${st.label}`);
+      const code = (st.suffix || "").split("_")[0] || m.num;
+      labelMap.set(st.key, `[${code}] ${st.label} (-${st.suffix})`);
     });
   });
   return collectSelectedModules().map(k => labelMap.get(k) || k);
@@ -2959,8 +3326,24 @@ function updateSplitPreview() {
     el.innerHTML = "当前尚未勾选：请勾选至少 1 个需要单独拆出的分类。";
     return;
   }
+  const selectedKeys = new Set(collectSelectedModules());
+  const hasLeftover = (inspectData.modules || []).some(m => {
+    const cnt = Number(m.count || 0);
+    if (cnt <= 0) return false;
+    if (m.key === "features") return true;
+    if (selectedKeys.has(m.key)) return false;
+    const subEntries = Object.values(m.subtags || {}).filter(st => Number(st.count || 0) > 0);
+    if (subEntries.length > 0) {
+      return subEntries.some(st => !selectedKeys.has(st.key));
+    }
+    return true;
+  });
   const listTxt = esc(labels.join("、"));
-  el.innerHTML = `<strong>导出预览：</strong>按勾选生成带后缀的独立包：<strong>${listTxt}</strong>，其余内容自动汇总到 <code>-7_Features</code>。`;
+  if (!hasLeftover) {
+    el.innerHTML = `<strong>导出预览：</strong>将直接输出：<strong>${listTxt}</strong>（无其余内容，不会生成 <code>-7_Features</code>）。`;
+  } else {
+    el.innerHTML = `<strong>导出预览：</strong>按勾选生成带后缀的独立包：<strong>${listTxt}</strong>，其余内容自动汇总到 <code>-7_Features</code>。`;
+  }
 }
 
 function onParentToggle(key) {
@@ -3190,7 +3573,11 @@ function renderSplitResult(r) {
         tag = isFeat ? `<span class="tag-on">其余内容</span> ` : `<span class="tag-off">已拆出模块</span> `;
       }
     }
-    return `<tr><td>${tag}${esc(m.filename)}</td><td>${esc(m.title || "")}</td><td>${m.non_embed_records}</td><td>${fmtMB(m.bytes)}</td><td>${esc(m.description || "")}</td></tr>`;
+    const displayTitle = m.fbmod_title || m.title || "";
+    const titleExtra = (m.title && m.fbmod_title && m.title !== m.fbmod_title)
+      ? `<div class="muted" style="font-size:11px;">${esc(m.title)}</div>` : "";
+    const displayFile = m.subdir ? `${m.subdir}/${m.filename}` : m.filename;
+    return `<tr><td>${tag}${esc(displayFile)}</td><td>${esc(displayTitle)}${titleExtra}</td><td>${m.non_embed_records}</td><td>${fmtMB(m.bytes)}</td><td>${esc(m.description || "")}</td></tr>`;
   }).join("");
   const ov = r.internal_overlap_summary || {};
   const readmeInfo = r.readme_output ? ` · 已生成详细说明文件：<code>${esc(r.readme_output)}</code>` : "";
@@ -3394,6 +3781,9 @@ def make_handler(job: JobState):
                 return
             if path == "/api/status":
                 self._send_json(200, job.snapshot())
+                return
+            if path == "/api/qa":
+                self._send_json(200, load_qa_doc())
                 return
             self._send_json(404, {"error": "not found"})
 
@@ -3689,10 +4079,12 @@ def make_handler(job: JobState):
                                     if not fbmod_inputs:
                                         job.fail("没有可用于融合的 .fbmod 文件。")
                                         return
+                                    safe_fuse = re.sub(r'[\\/:*?"<>|]+', "_", (fuse_name or "Fused").strip()) or "Fused"
+                                    fuse_out_dir = out_dir / safe_fuse
                                     rep = split_mod.fuse_mods(
                                         input_paths=fbmod_inputs,
                                         base_dir=base_dir,
-                                        out_dir=out_dir,
+                                        out_dir=fuse_out_dir,
                                         modules=parsed_mods,
                                         fuse_name=fuse_name,
                                         no_features=no_features,
@@ -3700,6 +4092,8 @@ def make_handler(job: JobState):
                                         max_part_mb=max_part_mb,
                                         log_cb=job.log,
                                     )
+                                for m in rep.get("modules_output", []):
+                                    m["subdir"] = safe_fuse
                                 rep["skipped_projects"] = skipped_projects
                                 job.finish(rep)
                                 return
@@ -3713,6 +4107,7 @@ def make_handler(job: JobState):
                             int_conflict = 0
                             split_orig_names: list[str] = []
                             sub_reports: list[dict] = []
+                            used_subdirs: set[str] = set()
                             with tempfile.TemporaryDirectory(prefix="bf1_proj_export_") as td:
                                 for idx, ip in enumerate(inputs, 1):
                                     src_fbmod = ip
@@ -3725,11 +4120,19 @@ def make_handler(job: JobState):
                                         job.log(f"[{idx}/{len(inputs)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
                                         tmp_fbmod = Path(td) / (ip.stem + ".fbmod")
                                         src_fbmod = split_mod.export_fbproject_to_fbmod(ip, tmp_fbmod, frosty_dir, game_dir)
-                                    job.log(f"[{idx}/{len(inputs)}] 正在拆包 {ip.name} ...")
+                                    raw_stem = re.sub(r'[\\/:*?"<>|]+', "_", ip.stem.strip()) or f"mod_{idx}"
+                                    sub_name = raw_stem
+                                    suffix_n = 2
+                                    while sub_name.casefold() in used_subdirs:
+                                        sub_name = f"{raw_stem}_{suffix_n}"
+                                        suffix_n += 1
+                                    used_subdirs.add(sub_name.casefold())
+                                    mod_out_dir = out_dir / sub_name
+                                    job.log(f"[{idx}/{len(inputs)}] 正在拆包 {ip.name} -> {sub_name}/ ...")
                                     rep = split_mod.split_mod(
                                         input_path=src_fbmod,
                                         base_dir=base_dir,
-                                        out_dir=out_dir,
+                                        out_dir=mod_out_dir,
                                         modules=parsed_mods,
                                         no_features=no_features,
                                         shared_policy=shared_policy,
@@ -3737,8 +4140,9 @@ def make_handler(job: JobState):
                                     sub_reports.append(rep)
                                     split_orig_names.append(ip.name)
                                     for m in rep.get("modules_output", []):
+                                        m["subdir"] = sub_name
                                         all_outputs.append(m)
-                                        job.log(f"  已导出：{m['filename']} | 标题：{m.get('title','')} | {m['bytes'] / (1024 * 1024):.2f} MB")
+                                        job.log(f"  已导出：{sub_name}/{m['filename']} | 标题：{m.get('title','')} | {m['bytes'] / (1024 * 1024):.2f} MB")
                                     if rep.get("shared_size_warning"):
                                         warnings.append(f"{ip.name}: {rep['shared_size_warning']}")
                                     if rep.get("post_split_reminder"):
@@ -3749,9 +4153,13 @@ def make_handler(job: JobState):
                                     int_conflict += ov.get("conflict_count", 0)
 
                             readme_out = None
-                            if sub_reports:
+                            if len(sub_reports) == 1:
+                                readme_out = sub_reports[0].get("readme_output")
+                                if readme_out:
+                                    job.log(f"已生成说明文件：{readme_out}")
+                            elif len(sub_reports) > 1:
                                 readme_out = str(split_mod.write_output_readme(out_dir, sub_reports))
-                                job.log(f"已生成输出目录说明文件：{readme_out}")
+                                job.log(f"已生成本批总览说明文件：{readme_out}（各 Mod 子目录内也已单独保留 README.md）")
 
                             if len(split_orig_names) == 1 and reminders:
                                 combined_reminder = reminders[0]

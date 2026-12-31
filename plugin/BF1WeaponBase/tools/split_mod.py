@@ -211,11 +211,24 @@ class FbmodReader:
             pos = end + 1
             return s
 
+        def nul_detail():
+            nonlocal pos
+            end = meta.index(0, pos)
+            raw = meta[pos:end]
+            pos = end + 1
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                try:
+                    return raw.decode("gb18030")
+                except UnicodeDecodeError:
+                    return raw.decode("utf-8", errors="replace")
+
         plen = u8()
         self.profile = meta[pos:pos + plen].decode("ascii")
         pos += plen
         self.head = u32()
-        self.details = [nul() for _ in range(6)]
+        self.details = [nul_detail() for _ in range(6)]
         rec_count = u32()
         self.records = []
         for _ in range(rec_count):
@@ -1520,6 +1533,7 @@ SUBTAG_DEFS: dict[str, dict] = {
 }
 
 NUM_TO_MODULE = {v["num"]: k for k, v in MODULE_DEFS.items()}
+CODE_TO_SUBTAG = {v["suffix"].split("_", 1)[0].casefold(): k for k, v in SUBTAG_DEFS.items() if k != "features"}
 DUP_SIZE_WARN_BYTES = 100 * 1024 * 1024
 
 
@@ -1561,6 +1575,8 @@ def parse_module_selection(spec: str | list[str]) -> list[str]:
     for tok in raw_tokens:
         if tok in NUM_TO_MODULE:
             canon = NUM_TO_MODULE[tok]
+        elif tok in CODE_TO_SUBTAG:
+            canon = CODE_TO_SUBTAG[tok]
         elif tok in MODULE_DEFS:
             canon = tok
         elif tok in SUBTAG_DEFS:
@@ -1603,13 +1619,29 @@ def _tag_to_bucket(tag: str, selected_buckets: list[str]) -> str:
     return "features"
 
 
-def classify_record_tag(rec: dict) -> str:
+def _collect_added_ebx_names(records: list[dict]) -> set[str]:
+    """Return casefolded names of EBX assets flagged as Added (0x08); companion RES share their new-asset status."""
+    return {
+        r["name"].casefold()
+        for r in records
+        if r["kind"] == "ebx" and r.get("index", 0) >= 0 and (r["flags"] & 0x08)
+    }
+
+
+def _is_added_record(rec: dict, added_ebx_names: set[str] | None = None) -> bool:
+    """True for Added (0x08) EBX assets and companion RES payloads sharing the same asset path."""
+    if rec["flags"] & 0x08:
+        return True
+    return bool(added_ebx_names and rec["kind"] == "res" and rec["name"].casefold() in added_ebx_names)
+
+
+def classify_record_tag(rec: dict, added_ebx_names: set[str] | None = None) -> str:
     """Classify a non-embed, non-bundle, non-shared-table record into a fine-grained tag."""
     kind = rec["kind"]
     if kind == "chunk":
         return "unassigned"
     nc = rec["name"].casefold()
-    is_new = bool(rec["flags"] & 0x08)
+    is_new = _is_added_record(rec, added_ebx_names)
 
     # 1. Voices (kept separately selectable by design)
     if any(p in nc for p in ("sound/vo/", "/vo/", "audio/vo/", "voiceover", "/dialogue/", "/chatter/", "/announcer/")):
@@ -1626,6 +1658,7 @@ def classify_record_tag(rec: dict) -> str:
                 "/attachments/",
                 "/optics/",
                 "/gadgets/",
+                "/fieldkits/",
                 "/melee/",
                 "sound/weapon",
                 "medicalcrate",
@@ -1680,7 +1713,8 @@ def classify_record_tag(rec: dict) -> str:
     # 4. Characters, soldier models, teams, specializations & new kit/hero slots (including character/kit UI icons)
     if (
         nc.startswith(("characters/", "gameplay/characters/", "soldiers/", "gameplay/soldiers/", "gameplay/teams/", "gameplay/gamemodes/teams/", "gameplay/specializations/", "gameplay/perks/", "gameplay/traits/", "fx/soldier/"))
-        or (is_new and (nc.startswith("gameplay/kits/") or "/kits/" in nc))
+        or nc.startswith("gameplay/kits/")
+        or (is_new and "/kits/" in nc)
         or (nc.startswith("ui/") and "/kits/" in nc)
         or any(p in nc for p in ("/characters/", "/soldiers/", "/specializations/", "/perks/", "specialization", "mpsoldier", "kitpickup", "kitcategories"))
     ):
@@ -1884,7 +1918,12 @@ def analyze_dependencies(
     }
 
 
-def _find_hard_coupled_deps(reader: FbmodReader, tags: dict[int, str], edges: dict[int, set[int]]) -> list[dict]:
+def _find_hard_coupled_deps(
+    reader: FbmodReader,
+    tags: dict[int, str],
+    edges: dict[int, set[int]],
+    added_ebx_names: set[str] | None = None,
+) -> list[dict]:
     """Identify cross-category hard references from a source record to a new asset in another category."""
     pairs: dict[tuple[str, str], int] = collections.Counter()
     samples: dict[tuple[str, str], list[str]] = collections.defaultdict(list)
@@ -1897,7 +1936,7 @@ def _find_hard_coupled_deps(reader: FbmodReader, tags: dict[int, str], edges: di
             tgt_rec = reader.records[tgt_idx]
             if tgt_rec["kind"] == "chunk":
                 continue
-            if not (tgt_rec["flags"] & 0x08):
+            if not _is_added_record(tgt_rec, added_ebx_names):
                 continue
             tgt_tag = tags.get(tgt_idx, "unassigned")
             if tgt_tag in ("unassigned", "features"):
@@ -1926,12 +1965,41 @@ _ABSORBABLE_TAGS = frozenset({"ui.icons", "audio.bgm", "features"})
 _PRIMARY_SUBJECT_PARENTS = frozenset({"weapons", "vehicles", "characters", "maps"})
 
 
-def _absorb_exclusive_deps(reader: FbmodReader, tags: dict[int, str], edges: dict[int, set[int]]) -> None:
+def _absorb_exclusive_deps(
+    reader: FbmodReader,
+    tags: dict[int, str],
+    edges: dict[int, set[int]],
+    added_ebx_names: set[str] | None = None,
+) -> None:
     """Re-home new generic-path assets (ui.icons/audio.bgm/features) exclusively referenced by one subject."""
     incoming: dict[int, set[int]] = collections.defaultdict(set)
     for src_idx, targets in edges.items():
         for tgt_idx in targets:
             incoming[tgt_idx].add(src_idx)
+
+    # Weapon/accessory UI metadata names its icons by path string (often inside a table-handler
+    # text payload), which the binary dependency graph cannot see: re-home those new icons to weapons.
+    meta_blobs: list[bytes] = []
+    for rec in reader.records:
+        if rec["kind"] != "ebx" or rec.get("index", -1) < 0:
+            continue
+        if not rec["name"].casefold().endswith(("uiweaponmetadata", "uiweaponaccessorymetadata")):
+            continue
+        try:
+            raw = reader.read_stored(rec) if rec["handler"] != 0 else reader.read_unpacked(rec)
+        except Exception:
+            continue
+        meta_blobs.append(raw.lower())
+    if meta_blobs:
+        for idx, tag in list(tags.items()):
+            if tag != "ui.icons":
+                continue
+            rec = reader.records[idx]
+            if rec["kind"] == "chunk" or not _is_added_record(rec, added_ebx_names):
+                continue
+            needle = rec["name"].casefold().encode("utf-8")
+            if any(needle in b for b in meta_blobs):
+                tags[idx] = "weapons.new"
 
     for _ in range(8):
         changed = False
@@ -1939,7 +2007,7 @@ def _absorb_exclusive_deps(reader: FbmodReader, tags: dict[int, str], edges: dic
             if tag not in _ABSORBABLE_TAGS:
                 continue
             rec = reader.records[idx]
-            if rec["kind"] == "chunk" or not (rec["flags"] & 0x08):
+            if rec["kind"] == "chunk" or not _is_added_record(rec, added_ebx_names):
                 continue
             src_tags = {
                 tags[s]
@@ -2270,6 +2338,8 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
     is_project = input_path.suffix.casefold() == ".fbproject"
     if is_project:
         scan_deps = False
+    added_ebx_names = _collect_added_ebx_names(reader.records)
+    dropped_loc_chunks: set[str] = set()
     tags: dict[int, str] = {}
     convertible = {"kits_netreg": 0, "uiweaponmetadata": 0, "mvdb": 0, "level": 0, "loc": 0, "ant": 0, "tex_candidates": 0}
     total_bytes = input_path.stat().st_size
@@ -2282,6 +2352,14 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
         if kind == "ebx" and not (r["flags"] & 0x08) and r["handler"] == 0 and _is_shared_table_ebx(nc):
             if is_loc_ebx(nc):
                 convertible["loc"] += 1
+                if not is_project and hasattr(reader, "read_unpacked"):
+                    try:
+                        bin_g, hist_g = extract_loc_guids(reader.read_unpacked(r))
+                        for lg in (bin_g, hist_g):
+                            if lg:
+                                dropped_loc_chunks.add(lg.casefold())
+                    except Exception:
+                        pass
             elif is_kit_or_netreg(nc):
                 convertible["kits_netreg"] += 1
             elif nc == "ui/metadata/uiweaponmetadata":
@@ -2311,14 +2389,19 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
             continue
         if kind == "res" and r.get("res_type") == H_TEX and r["handler"] == 0 and "ui/" in nc:
             convertible["tex_candidates"] += 1
-        tags[i] = classify_record_tag(r)
+        tags[i] = classify_record_tag(r, added_ebx_names=added_ebx_names)
+
+    if dropped_loc_chunks:
+        for i, r in enumerate(reader.records):
+            if r["kind"] == "chunk" and r["name"].casefold() in dropped_loc_chunks:
+                tags[i] = "shared_table"
 
     hard_coupled: list[dict] = []
     if scan_deps:
-        graph = analyze_dependencies(reader)
-        _absorb_exclusive_deps(reader, tags, graph["edges"])
+        graph = analyze_dependencies(reader, dropped_chunks=dropped_loc_chunks)
+        _absorb_exclusive_deps(reader, tags, graph["edges"], added_ebx_names=added_ebx_names)
         _resolve_chunk_tags_via_graph(reader, tags, graph["edges"])
-        hard_coupled = _find_hard_coupled_deps(reader, tags, graph["edges"])
+        hard_coupled = _find_hard_coupled_deps(reader, tags, graph["edges"], added_ebx_names=added_ebx_names)
     else:
         for i, r in enumerate(reader.records):
             if r["kind"] == "chunk" and tags.get(i) == "unassigned":
@@ -2352,7 +2435,7 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
         entry["count"] += 1
         entry["stored_bytes"] += r["stored_size"]
         if r["kind"] in ("ebx", "res"):
-            if r["flags"] & 0x08:
+            if _is_added_record(r, added_ebx_names):
                 entry["new_count"] += 1
             else:
                 entry["modified_count"] += 1
@@ -2962,12 +3045,49 @@ _HANDLER_LABELS = {
     H_ANT: "AntHandler（动画银行差量合并）",
 }
 
+_HANDLER_ASCII_LABELS = {
+    H_TABLE: "TableHandler",
+    H_MVDB: "MvdbHandler",
+    H_TEXT: "TextHandler",
+    H_TEX: "TexPatchHandler",
+    H_ANT: "AntHandler",
+}
+
+_FROSTY_PUNCT_MAP = str.maketrans({
+    "「": "[", "」": "]", "『": "[", "』": "]",
+    "【": "[", "】": "]", "（": "(", "）": ")",
+    "：": ": ", "；": "; ", "，": ", ", "、": ", ",
+    "。": ".", "·": " - ", "—": "-", "–": "-",
+    "×": "x", "“": '"', "”": '"', "‘": "'", "’": "'",
+})
+
+
+def _to_frosty_ascii(text: str | None, fallback: str = "") -> str:
+    """Normalize .fbmod header metadata to pure ASCII (Frosty Mod Manager reads details as 1-byte Latin-1)."""
+    if not text:
+        return fallback
+    cleaned_lines: list[str] = []
+    for raw_line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        s = raw_line.translate(_FROSTY_PUNCT_MAP)
+        s = "".join(ch for ch in s if ch == "\t" or (32 <= ord(ch) < 127))
+        s = re.sub(r"[ \t]{2,}", " ", s).strip()
+        s = re.sub(r"\[\s*\]|\(\s*\)", "", s).strip(" \t|,:;-")
+        if s and re.search(r"[A-Za-z0-9]", s):
+            cleaned_lines.append(s)
+    joined = "\n".join(cleaned_lines).strip()
+    return joined or fallback
+
 
 def _describe_specs(specs: list[dict]) -> dict:
     n_new = 0
     n_mod = 0
     n_chunk = 0
     n_bundle = 0
+    added_names = {
+        s["name"].casefold()
+        for s in specs
+        if s["kind"] == "ebx" and (s.get("flags", 0) & 0x08)
+    }
     handlers: collections.Counter[int] = collections.Counter()
     for s in specs:
         k = s["kind"]
@@ -2979,7 +3099,7 @@ def _describe_specs(specs: list[dict]) -> dict:
             n_chunk += 1
         elif s.get("handler", 0) != 0:
             handlers[s["handler"]] += 1
-        elif s.get("flags", 0) & 0x08:
+        elif _is_added_record(s, added_names):
             n_new += 1
         else:
             n_mod += 1
@@ -2990,7 +3110,43 @@ def _describe_specs(specs: list[dict]) -> dict:
         "bundle_count": n_bundle,
         "handlers": {f"0x{h:08x}": c for h, c in sorted(handlers.items())},
         "handler_labels": [f"{_HANDLER_LABELS.get(h, f'0x{h:08x}')}×{c}" for h, c in sorted(handlers.items())],
+        "handler_ascii_labels": [f"{_HANDLER_ASCII_LABELS.get(h, f'0x{h:08x}')} x{c}" for h, c in sorted(handlers.items())],
     }
+
+
+def _describe_bucket_output_ascii(
+    bkt: str,
+    fb_orig_title: str,
+    stats: dict,
+    shared_policy: str,
+    hard_coupled: list[dict] | None = None,
+) -> str:
+    """Build ASCII description for Frosty Mod Manager's 1-byte Latin-1 ModDetails viewer."""
+    suffix = _bucket_suffix(bkt)
+    parts: list[str] = [f"[BF1WeaponBase Split] Source: {fb_orig_title} | Module: {suffix}"]
+    counts: list[str] = []
+    if stats.get("new_count"):
+        counts.append(f"New {stats['new_count']}")
+    if stats.get("modified_count"):
+        counts.append(f"Modified {stats['modified_count']}")
+    if stats.get("chunk_count"):
+        counts.append(f"Chunks {stats['chunk_count']}")
+    if counts:
+        parts.append(", ".join(counts))
+    if stats.get("handler_ascii_labels"):
+        parts.append("Handlers: " + ", ".join(stats["handler_ascii_labels"]))
+    if bkt == "shared":
+        parts.append("Shared base pack (required when enabling split packs)")
+    elif shared_policy == "shared":
+        parts.append("Requires matching 0_Shared base pack")
+    else:
+        parts.append("Standalone in Frosty Mod Manager")
+    if hard_coupled:
+        coupled_from = [h for h in hard_coupled if _tag_to_parent(bkt) == h["from_module"]]
+        if coupled_from:
+            targets = ", ".join(sorted({_bucket_suffix(h["to_module"]) for h in coupled_from}))
+            parts.append(f"Includes hard-coupled deps ({targets})")
+    return " | ".join(parts) + "."
 
 
 def _describe_bucket_output(
@@ -3607,6 +3763,7 @@ def fuse_mods(
                 no_features=no_features,
                 shared_policy=shared_policy,
                 dry_run=False,
+                _promote_sole_category=False,
             )
             readers_by_bucket: dict[str, FbmodReader] = {}
             meta_by_bucket: dict[str, dict] = {}
@@ -3930,7 +4087,35 @@ def fuse_mods(
                     requires_base_shard = base_fname if (n_parts > 1 and pi > 1) else None
                     is_standalone = (shared_policy != "shared" or bkt == "shared") and not requires_base_shard
 
-                    meta = [title, "BF1WeaponBase Fusion", label, "1.0", desc, ""]
+                    fb_fuse = _to_frosty_ascii(safe_fuse, "Fused")
+                    fb_sources = []
+                    for st_name in shard_sources:
+                        ast = _to_frosty_ascii(st_name, "")
+                        if ast and ast not in fb_sources:
+                            fb_sources.append(ast)
+                    fb_src_desc = ", ".join(fb_sources) if fb_sources else f"{len(shard_sources)} mod(s)"
+                    if n_parts > 1:
+                        if pi == 1:
+                            fb_title = f"{fb_fuse} [{suffix} - Base 1/{n_parts}]"
+                            fb_shard = f"Base Shard 1/{n_parts} (standalone; required by _2.._{n_parts}"
+                            if shared_regular_specs:
+                                fb_shard += f", +{len(shared_regular_specs)} shared assets"
+                            fb_shard += ")"
+                        else:
+                            fb_title = f"{fb_fuse} [{suffix} - Part {pi}/{n_parts}]"
+                            fb_shard = f"Extension Shard {pi}/{n_parts} (requires {base_fname})"
+                    else:
+                        fb_title = f"{fb_fuse} [{suffix} - Fused]"
+                        fb_shard = "Single fused pack"
+                    fb_feat = f"Records: {len(non_embed)}"
+                    if bkt_stats.get("handler_ascii_labels"):
+                        fb_feat += f" ({', '.join(bkt_stats['handler_ascii_labels'])})"
+                    fb_desc = f"[BF1WeaponBase Fusion] Sources: {fb_src_desc} ({suffix}) | {fb_shard} | {fb_feat}"
+                    if shard_handler_merged:
+                        fb_desc += f" | Merged handlers: {shard_handler_merged}"
+                    fb_desc += "."
+
+                    meta = [fb_title, "BF1WeaponBase Fusion", suffix, "1.0", fb_desc, ""]
                     out_path = out_dir / fname
                     slots = size = 0
                     if not dry_run:
@@ -3942,7 +4127,9 @@ def fuse_mods(
                         "label": label,
                         "suffix": suffix,
                         "title": title,
+                        "fbmod_title": fb_title,
                         "description": desc,
+                        "fbmod_description": fb_desc,
                         "standalone": is_standalone,
                         "requires_base_shard": requires_base_shard,
                         "is_conflict_pack": False,
@@ -3976,13 +4163,27 @@ def fuse_mods(
                 label = orig_m["label"]
                 fname = f"{out_stem}-{suffix}.fbmod"
                 out_path = out_dir / fname
-                meta = list(rdr.details)
-                meta[0] = f"{src['title']} [{suffix} - {label} · 冲突独立包]"
+                title_zh = f"{src['title']} [{suffix} - {label} · 冲突独立包]"
                 reason_txt = (
                     f"【已整包隔离 · 未并入融合包】此 Mod 与「{peer_txt}」存在 {c_count} 处不可自动合并的直接覆盖冲突，"
                     f"其全部功能均保留在独立拆分包中，请按需在 Frosty Mod Manager 自行决定加载哪一方。"
                 )
-                meta[4] = f"{reason_txt}\n\n{orig_m.get('description', '')}"
+                fb_src_title = _to_frosty_ascii(src["title"], _to_frosty_ascii(src["stem"], f"Mod_{sidx + 1}"))
+                fb_peers = ", ".join(filter(None, (_to_frosty_ascii(p, "") for p in peers[:5]))) or f"{len(peers)} mod(s)"
+                fb_title = f"{fb_src_title} [{suffix} - Conflict Isolated]"
+                fb_reason = (
+                    f"[Isolated Conflicting Mod - Not Fused] {c_count} non-mergeable direct conflict(s) with: {fb_peers}. "
+                    f"Kept standalone; enable only one side in Frosty Mod Manager."
+                )
+                fb_orig_desc = _to_frosty_ascii(orig_m.get("fbmod_description", orig_m.get("description", "")), "")
+                meta = [
+                    fb_title,
+                    _to_frosty_ascii(rdr.details[1], ""),
+                    _to_frosty_ascii(rdr.details[2], suffix),
+                    _to_frosty_ascii(rdr.details[3], "1.0"),
+                    f"{fb_reason}\n\n{fb_orig_desc}".strip(),
+                    _to_frosty_ascii(rdr.details[5], ""),
+                ]
 
                 specs: list[dict] = []
                 for rec in rdr.records:
@@ -4006,8 +4207,10 @@ def fuse_mods(
                     "bucket": bkt,
                     "label": label,
                     "suffix": suffix,
-                    "title": meta[0],
+                    "title": title_zh,
+                    "fbmod_title": fb_title,
                     "description": reason_txt,
+                    "fbmod_description": fb_reason,
                     "standalone": True,
                     "is_conflict_pack": True,
                     "source_mods": [src["display"]],
@@ -4093,6 +4296,7 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
                 all_entries.append({
                     "source": "、".join(m.get("source_mods", [])),
                     "filename": m["filename"],
+                    "subdir": m.get("subdir", ""),
                     "title": m.get("title", ""),
                     "label": m.get("label", m["bucket"]),
                     "bytes": m.get("bytes", 0),
@@ -4115,6 +4319,7 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
                 all_entries.append({
                     "source": src_disp,
                     "filename": m["filename"],
+                    "subdir": m.get("subdir", ""),
                     "title": m.get("title", ""),
                     "label": m.get("label", m["bucket"]),
                     "bytes": m.get("bytes", 0),
@@ -4198,8 +4403,9 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
     ])
     for e in all_entries:
         mb = f"{e['bytes'] / (1024 * 1024):.2f} MB"
+        fpath = f"{e['subdir']}/{e['filename']}" if e.get("subdir") else e["filename"]
         lines.append(
-            f"| `{e['filename']}` | {e['title']} | {e['label']} | {mb} | {e['records']} | {e['standalone']} | {e['description']} |"
+            f"| `{fpath}` | {e['title']} | {e['label']} | {mb} | {e['records']} | {e['standalone']} | {e['description']} |"
         )
 
     if fuse_conflicts:
@@ -4228,7 +4434,8 @@ def write_output_readme(out_dir: Path, reports: list[dict]) -> Path:
     lines.extend(["", sec_detail, ""])
     for e in all_entries:
         mb = f"{e['bytes'] / (1024 * 1024):.2f} MB"
-        lines.append(f"### `{e['filename']}`")
+        fpath = f"{e['subdir']}/{e['filename']}" if e.get("subdir") else e["filename"]
+        lines.append(f"### `{fpath}`")
         lines.append(f"- **来源 Mod**：`{e['source']}`")
         lines.append(f"- **Mod Manager 显示标题**：`{e['title']}`")
         lines.append(f"- **模块分类**：{e['label']}")
@@ -4262,6 +4469,7 @@ def _split_mod_multi(
     shared_policy: str = "duplicate",
     owner: str | None = None,
     dry_run: bool = False,
+    _promote_sole_category: bool = True,
 ) -> dict:
     """Split a full-replacement .fbmod into user-selected self-contained module packages."""
     selected = parse_module_selection(modules)
@@ -4340,6 +4548,7 @@ def _split_mod_multi(
                 tex_patch_chunks.add(nc)
 
     # Initial classification of non-shared records
+    added_ebx_names = _collect_added_ebx_names(reader.records)
     tags: dict[int, str] = {}
     prebuilt_handlers: list[dict] = []
     for i, r in enumerate(reader.records):
@@ -4363,15 +4572,44 @@ def _split_mod_multi(
         ):
             prebuilt_handlers.append(r)
             continue
-        tags[i] = classify_record_tag(r)
+        tags[i] = classify_record_tag(r, added_ebx_names=added_ebx_names)
 
     graph = analyze_dependencies(reader, dropped_chunks=dropped_chunks | tex_patch_chunks)
     edges = graph["edges"]
     ebx_fg_to_idx = graph["ebx_fileguid_to_idx"]
     ebx_id_tokens = graph["ebx_id_tokens"]
-    _absorb_exclusive_deps(reader, tags, edges)
+    _absorb_exclusive_deps(reader, tags, edges, added_ebx_names=added_ebx_names)
     _resolve_chunk_tags_via_graph(reader, tags, edges)
-    hard_coupled = _find_hard_coupled_deps(reader, tags, edges)
+    hard_coupled = _find_hard_coupled_deps(reader, tags, edges, added_ebx_names=added_ebx_names)
+
+    # If the mod only contains one category (no unassigned/other-category items) and nothing
+    # matched the caller's selection, output its sole category directly instead of 7_Features.
+    if _promote_sole_category and not no_features and tags:
+        real_parents = {_tag_to_parent(t) for t in tags.values() if t not in ("unassigned", "features")}
+        has_feat_or_unassigned = any(t in ("unassigned", "features") for t in tags.values())
+        any_selected_hit = any(_tag_to_bucket(t, selected) != "features" for t in tags.values() if t != "unassigned")
+        if not any_selected_hit and len(real_parents) == 1 and not has_feat_or_unassigned:
+            sole_parent = next(iter(real_parents))
+            has_other_cat = False
+            for tc_nc in tex_patch_chunks:
+                vt = find_base_tex_chunk(base_dir, tc_nc)
+                if vt is not None:
+                    tmeta = json.loads(vt[1].read_text(encoding="utf-8"))
+                    ttag = classify_record_tag({
+                        "kind": "res",
+                        "name": tmeta.get("res_name", ""),
+                        "flags": 0,
+                        "res_type": int(tmeta.get("res_type", H_TEX)),
+                    })
+                    if _tag_to_parent(ttag) != sole_parent:
+                        has_other_cat = True
+                        break
+            if not has_other_cat:
+                selected = [sole_parent]
+                notes.append(
+                    f"该 Mod 仅包含「{_bucket_label(sole_parent)}」单一分类（无其它可拆分内容），"
+                    f"已跳过 7_Features 并直接输出为 {_bucket_suffix(sole_parent)}。"
+                )
 
     # Map direct tag -> bucket (selected bucket or 'features')
     direct_bucket: dict[int, str] = {}
@@ -4399,7 +4637,7 @@ def _split_mod_multi(
                 if tgt not in direct_bucket:
                     continue
                 trec = reader.records[tgt]
-                if trec["kind"] != "chunk" and not (trec["flags"] & 0x08):
+                if trec["kind"] != "chunk" and not _is_added_record(trec, added_ebx_names):
                     continue  # Never pull existing-asset overrides from another category!
                 visited.add(tgt)
                 required_by[tgt].add(bkt)
@@ -4472,12 +4710,6 @@ def _split_mod_multi(
         guid_to_bucket[fg] = d_bkt if (d_bkt in targets) else sorted(targets)[0]
 
     # Pick logical owner buckets for single-target handlers (prefer buckets actually populated by this mod)
-    weapons_bucket = _tag_to_bucket("weapons.new", selected)
-    characters_bucket = _tag_to_bucket("characters.new", selected)
-    vehicles_bucket = _tag_to_bucket("vehicles.new", selected)
-    maps_assets_bucket = _tag_to_bucket("maps.assets", selected)
-    maps_cfg_bucket = _tag_to_bucket("maps.config", selected)
-    ui_bucket = _tag_to_bucket("ui.icons", selected)
     populated_buckets = {b for b, specs in bucket_specs.items() if specs}
 
     def _pick_populated_bucket(candidates: list[str]) -> str:
@@ -4487,10 +4719,22 @@ def _split_mod_multi(
                 return b
         return valid[0] if valid else "features"
 
+    weapons_bucket = _pick_populated_bucket([_tag_to_bucket("weapons.new", selected), _tag_to_bucket("weapons.modified", selected)])
+    characters_bucket = _pick_populated_bucket([_tag_to_bucket("characters.new", selected), _tag_to_bucket("characters.modified", selected)])
+    vehicles_bucket = _pick_populated_bucket([_tag_to_bucket("vehicles.new", selected), _tag_to_bucket("vehicles.modified", selected)])
+    maps_assets_bucket = _pick_populated_bucket([_tag_to_bucket("maps.assets", selected), _tag_to_bucket("maps.config", selected)])
+    maps_cfg_bucket = _pick_populated_bucket([_tag_to_bucket("maps.config", selected), _tag_to_bucket("maps.assets", selected)])
+    ui_bucket = _pick_populated_bucket([_tag_to_bucket("ui.icons", selected), _tag_to_bucket("audio.bgm", selected)])
+
     ant_bucket = _pick_populated_bucket([weapons_bucket, characters_bucket, vehicles_bucket])
     pool_target_buckets = [
         b for b in selected
-        if b in ("weapons", "weapons.new", "vehicles", "vehicles.new", "characters", "characters.new", "maps", "maps.assets", "maps.config")
+        if b in (
+            "weapons", "weapons.new", "weapons.modified",
+            "vehicles", "vehicles.new", "vehicles.modified",
+            "characters", "characters.new", "characters.modified",
+            "maps", "maps.assets", "maps.config",
+        )
     ]
 
     def _keep_bucket(bkt: str) -> bool:
@@ -4779,11 +5023,22 @@ def _split_mod_multi(
         suffix = _bucket_suffix(bkt)
         out_path = out_dir / f"{stem}-{suffix}.fbmod"
         orig_display_title = reader.details[0] or stem
+        title_zh = f"{orig_display_title} [{suffix} - {_bucket_label(bkt)}]"
         desc, bkt_stats = _describe_bucket_output(bkt, orig_display_title, specs, effective_policy, hard_coupled)
-        meta = list(reader.details)
-        meta[0] = f"{orig_display_title} [{suffix} - {_bucket_label(bkt)}]"
         orig_desc = (reader.details[4] or "").strip()
-        meta[4] = f"{desc}\n\n{orig_desc}" if orig_desc else desc
+
+        fb_base_title = _to_frosty_ascii(orig_display_title, _to_frosty_ascii(stem, "SplitMod"))
+        fb_title = f"{fb_base_title} [{suffix}]"
+        fb_desc = _describe_bucket_output_ascii(bkt, fb_base_title, bkt_stats, effective_policy, hard_coupled)
+        fb_orig_desc = _to_frosty_ascii(orig_desc, "")
+        meta = [
+            fb_title,
+            _to_frosty_ascii(reader.details[1], ""),
+            _to_frosty_ascii(reader.details[2], suffix),
+            _to_frosty_ascii(reader.details[3], "1.0"),
+            f"{fb_desc}\n\n{fb_orig_desc}" if fb_orig_desc else fb_desc,
+            _to_frosty_ascii(reader.details[5], ""),
+        ]
 
         slots = size = 0
         if not dry_run:
@@ -4799,8 +5054,10 @@ def _split_mod_multi(
             "bucket": bkt,
             "label": _bucket_label(bkt),
             "suffix": suffix,
-            "title": meta[0],
+            "title": title_zh,
+            "fbmod_title": fb_title,
             "description": desc,
+            "fbmod_description": fb_desc,
             "standalone": (effective_policy != "shared" or bkt == "shared"),
             "stats": bkt_stats,
             "output": str(out_path) if not dry_run else None,
@@ -5190,12 +5447,24 @@ def split_mod(
     orig_display_title = reader.details[0] or stem
     w_desc = f"源自「{orig_display_title}」的增量资源包，包含已转换的自动合并处理器（Table/Mvdb/Text/TexPatch/Ant）及新增模型、贴图与数据块，可与其它同类增量包共存。"
     f_desc = f"源自「{orig_display_title}」的功能配套包，包含未转换为增量合并器的其余功能与已有资产改动（共 {non_embed_features} 条），建议配合对应主包按需启用。"
-    w_meta = list(reader.details)
-    w_meta[0] = f"{orig_display_title} (Weapons)"
-    w_meta[4] = f"{w_desc}\n\n{reader.details[4]}".strip()
-    f_meta = list(reader.details)
-    f_meta[0] = f"{orig_display_title} (Features)"
-    f_meta[4] = f"{f_desc}\n\n{reader.details[4]}".strip()
+    fb_base_title = _to_frosty_ascii(orig_display_title, _to_frosty_ascii(stem, "SplitMod"))
+    fb_orig_desc = _to_frosty_ascii(reader.details[4], "")
+    fb_w_desc = f"[BF1WeaponBase Split - Weapons] Incremental package converted from {fb_base_title} (Table/Mvdb/Text/TexPatch/Ant handlers + new assets)."
+    fb_f_desc = f"[BF1WeaponBase Split - Features] Companion feature package from {fb_base_title} ({non_embed_features} remaining record(s))."
+    base_fb_meta = [
+        fb_base_title,
+        _to_frosty_ascii(reader.details[1], ""),
+        _to_frosty_ascii(reader.details[2], ""),
+        _to_frosty_ascii(reader.details[3], "1.0"),
+        fb_orig_desc,
+        _to_frosty_ascii(reader.details[5], ""),
+    ]
+    w_meta = list(base_fb_meta)
+    w_meta[0] = f"{fb_base_title} (Weapons)"
+    w_meta[4] = f"{fb_w_desc}\n\n{fb_orig_desc}".strip() if fb_orig_desc else fb_w_desc
+    f_meta = list(base_fb_meta)
+    f_meta[0] = f"{fb_base_title} (Features)"
+    f_meta[4] = f"{fb_f_desc}\n\n{fb_orig_desc}".strip() if fb_orig_desc else fb_f_desc
 
     w_slots = w_size = f_slots = f_size = 0
     if not dry_run:

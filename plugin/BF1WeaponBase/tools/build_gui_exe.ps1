@@ -21,6 +21,7 @@ if (-not $OutDir) {
     $OutDir = Join-Path $PluginDir "bin"
 }
 $EntryScript = Join-Path $ToolsDir "split_mod_gui.py"
+$QaDoc = Join-Path $ToolsDir "QA.md"
 if (-not (Test-Path $EntryScript)) {
     throw "Entry script not found: $EntryScript"
 }
@@ -87,6 +88,10 @@ New-Item -ItemType Directory -Path $SpecPath -Force | Out-Null
 
 try {
     Write-Host "Building standalone executable: $Name.exe ..."
+    $ExtraArgs = @()
+    if (Test-Path $QaDoc) {
+        $ExtraArgs += @("--add-data", "$QaDoc;.")
+    }
     & $PyExe -m PyInstaller `
         --noconfirm `
         --clean `
@@ -96,6 +101,7 @@ try {
         --paths $ToolsDir `
         --hidden-import split_mod `
         --hidden-import export_base_assets `
+        @ExtraArgs `
         --distpath $OutDir `
         --workpath $WorkPath `
         --specpath $SpecPath `
