@@ -2610,6 +2610,151 @@ def _is_convertible_record(rec: dict) -> bool:
     return False
 
 
+_MOD_BRACKET_VER_RE = re.compile(
+    r"[\[\(（【]\s*(?:v|ver|version|rev|r|u|update|build)?\d+(?:[._-]\d+)*[a-z0-9._-]*\s*[\]\)）】]",
+    re.IGNORECASE,
+)
+_MOD_TRAILING_VER_RE = re.compile(
+    r"[-_.\s]+(?:v|ver|version|rev|r|u|update|build)?\d+(?:[._-]\d+)*[a-z]?$",
+    re.IGNORECASE,
+)
+_MOD_TRAILING_TAG_RE = re.compile(
+    r"[-_.\s]+(?:u\d+|prototype|beta|alpha|test|final|full|lite|fix|hotfix|4k|2k|1k|hd|sd|repack|new|old)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_mod_family_key(filename: str) -> str:
+    """Normalize a mod filename by removing extension and trailing version/release tokens."""
+    stem = re.sub(r"\.(?:fbmod|fbproject)$", "", (filename or "").strip(), flags=re.IGNORECASE)
+    stem = _MOD_BRACKET_VER_RE.sub(" ", stem).strip()
+    for _ in range(6):
+        nxt = _MOD_TRAILING_VER_RE.sub("", stem)
+        nxt = _MOD_TRAILING_TAG_RE.sub("", nxt)
+        nxt = nxt.strip(" -_.")
+        if nxt == stem:
+            break
+        stem = nxt
+    key = re.sub(r"[\s\-_.]+", "_", stem).strip("_").casefold()
+    return key if len(key) >= 3 else ""
+
+
+def _normalize_mod_title_key(title: str) -> str:
+    """Normalize a mod display title by stripping bracketed and trailing version tokens."""
+    txt = _MOD_BRACKET_VER_RE.sub(" ", (title or "").strip()).strip()
+    for _ in range(6):
+        nxt = _MOD_TRAILING_VER_RE.sub("", txt)
+        nxt = _MOD_TRAILING_TAG_RE.sub("", nxt)
+        nxt = nxt.strip(" -_./|")
+        if nxt == txt:
+            break
+        txt = nxt
+    key = re.sub(r"[\s\-_./|]+", "_", txt).strip("_").casefold()
+    return key if len(key) >= 4 else ""
+
+
+def detect_mod_version_duplicates(pending_items: list[dict], existing_items: list[dict]) -> list[dict]:
+    """Detect multiple versions of the same mod inside pending, inside existing, or across both lists."""
+    combined: list[dict] = []
+    seen_paths: set[str] = set()
+    for default_src, src_list in (("pending", pending_items), ("existing", existing_items)):
+        for raw in (src_list or ()):
+            path_str = str(raw.get("path", "") or "").strip()
+            filename = str(raw.get("filename", "") or "").strip() or (Path(path_str).name if path_str else "")
+            if not filename:
+                continue
+            title = str(raw.get("title", "") or "").strip()
+            source = str(raw.get("source", default_src) or default_src)
+            if path_str:
+                try:
+                    norm_p = str(Path(path_str).resolve()).casefold()
+                except OSError:
+                    norm_p = path_str.replace("/", "\\").casefold()
+                if norm_p in seen_paths:
+                    continue
+                seen_paths.add(norm_p)
+            display = f"{filename} ({title})" if title else filename
+            combined.append({
+                "path": path_str,
+                "filename": filename,
+                "title": title,
+                "display": display,
+                "source": source,
+                "source_label": "待处理" if source == "pending" else "已启用",
+                "family_key": _normalize_mod_family_key(filename),
+                "title_key": _normalize_mod_title_key(title),
+            })
+
+    n = len(combined)
+    if n < 2:
+        return []
+
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_key: dict[tuple[str, str], int] = {}
+    for i, item in enumerate(combined):
+        for ktype, kval in (("fn", item["family_key"]), ("tt", item["title_key"])):
+            if not kval:
+                continue
+            k = (ktype, kval)
+            if k in by_key:
+                union(i, by_key[k])
+            else:
+                by_key[k] = i
+
+    groups_map: dict[int, list[dict]] = collections.defaultdict(list)
+    for i, item in enumerate(combined):
+        groups_map[find(i)].append(item)
+
+    scope_labels = {
+        "cross": "待处理 ↔ 已启用",
+        "pending_only": "待处理内部",
+        "existing_only": "已启用内部",
+    }
+    out: list[dict] = []
+    for members in groups_map.values():
+        if len(members) < 2:
+            continue
+        sources = {m["source"] for m in members}
+        if sources == {"pending", "existing"}:
+            scope = "cross"
+        elif sources == {"pending"}:
+            scope = "pending_only"
+        else:
+            scope = "existing_only"
+        family = next((m["family_key"] for m in members if m["family_key"]), "") or members[0]["filename"]
+        out.append({
+            "family": family,
+            "scope": scope,
+            "scope_label": scope_labels[scope],
+            "items": [
+                {
+                    "filename": m["filename"],
+                    "title": m["title"],
+                    "display": m["display"],
+                    "path": m["path"],
+                    "source": m["source"],
+                    "source_label": m["source_label"],
+                }
+                for m in members
+            ],
+        })
+    scope_rank = {"cross": 0, "pending_only": 1, "existing_only": 2}
+    out.sort(key=lambda g: (scope_rank.get(g["scope"], 9), g["family"]))
+    return out
+
+
 def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
     """Fast header-only conflict check of input_path (.fbmod or .fbproject) against target_mod_paths."""
     in_path = Path(input_path)
@@ -2629,6 +2774,8 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
     identical_overlaps: list[dict] = []
     convertible_overlaps: list[dict] = []
     direct_overlaps: list[dict] = []
+    direct_by_module: collections.Counter[str] = collections.Counter()
+    convertible_by_module: collections.Counter[str] = collections.Counter()
     per_mod_stats: dict[str, dict] = {}
     checked_mods: list[dict] = []
 
@@ -2666,6 +2813,8 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
                 continue
             seen_in_mod.add(key)
             in_rec = in_index[key]
+            mod_key = _tag_to_parent(classify_record_tag(in_rec))
+            mod_label = MODULE_DEFS.get(mod_key, MODULE_DEFS["features"])["label"]
             item = {
                 "kind": key[0],
                 "name": key[1],
@@ -2673,6 +2822,8 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
                 "other_display": t_display,
                 "input_handler": f"0x{in_rec['handler']:08x}" if in_rec["handler"] else "0x0",
                 "other_handler": f"0x{rec['handler']:08x}" if rec["handler"] else "0x0",
+                "module_key": mod_key,
+                "module_label": mod_label,
             }
             if in_rec["handler"] != 0 and rec["handler"] != 0:
                 handler_overlaps.append(item)
@@ -2682,9 +2833,11 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
                 stat["identical_count"] += 1
             elif _is_convertible_record(in_rec) or _is_convertible_record(rec):
                 convertible_overlaps.append(item)
+                convertible_by_module[mod_label] += 1
                 stat["convertible_count"] += 1
             else:
                 direct_overlaps.append(item)
+                direct_by_module[mod_label] += 1
                 stat["direct_count"] += 1
 
     conflicting_mods = [
@@ -2693,6 +2846,7 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
     ]
     conflicting_mods.sort(key=lambda s: (-(s["direct_count"] + s["convertible_count"]), s["filename"].casefold()))
     is_clean = len(convertible_overlaps) == 0 and len(direct_overlaps) == 0
+    auto_resolvable = len(direct_overlaps) == 0 and len(convertible_overlaps) > 0
     return {
         "input": str(in_path),
         "input_filename": in_path.name,
@@ -2703,10 +2857,13 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path]) -> dict:
         "checked_mod_count": len(checked_mods),
         "checked_mods": checked_mods,
         "is_clean": is_clean,
+        "auto_resolvable": auto_resolvable,
         "handler_overlap_count": len(handler_overlaps),
         "identical_overlap_count": len(identical_overlaps),
         "convertible_overlap_count": len(convertible_overlaps),
         "direct_overlap_count": len(direct_overlaps),
+        "direct_by_module": dict(direct_by_module.most_common()),
+        "convertible_by_module": dict(convertible_by_module.most_common()),
         "conflicting_mods": conflicting_mods,
         "convertible_overlaps": convertible_overlaps[:200],
         "direct_overlaps": direct_overlaps[:200],

@@ -52,7 +52,7 @@ _PREF_KEYS = (
 _PREF_BOOL_KEYS = ("input_recursive", "no_features")
 _PREF_CHOICE_KEYS = {
     "cmp_mode": ("all", "default", "custom", "selected"),
-    "shared_policy": ("duplicate", "shared", "fallback"),
+    "shared_policy": ("duplicate", "shared"),
     "output_mode": ("split", "fuse"),
     "max_part_mb": ("0", "1024", "2048", "3584"),
 }
@@ -296,10 +296,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>战地 1 Mod 冲突体检与多模块拆包工具</title>
+<title>战地 1 Mod 管理助手 · 冲突检查 / 拆分 / 融合</title>
 <style>
   :root {
-    --bg: #f4f7fb;
+    --bg: #f3f6fb;
     --bg-glow: rgba(14, 165, 233, 0.08);
     --bg-glow2: rgba(16, 185, 129, 0.07);
     --panel: #ffffff;
@@ -331,7 +331,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     --mod-bg: #e0f2fe;
     --mod-border: #bae6fd;
     --radius: 12px;
-    --shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+    --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
   }
   * { box-sizing: border-box; }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
@@ -343,73 +343,82 @@ HTML_PAGE = r"""<!DOCTYPE html>
     min-height: 100vh;
     font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
     background:
-      radial-gradient(900px 420px at 10% -8%, var(--bg-glow), transparent 62%),
-      radial-gradient(850px 420px at 92% -6%, var(--bg-glow2), transparent 62%),
+      radial-gradient(900px 420px at 8% -10%, var(--bg-glow), transparent 60%),
+      radial-gradient(820px 420px at 94% -8%, var(--bg-glow2), transparent 60%),
       var(--bg);
     color: var(--text);
     line-height: 1.48;
     font-size: 13px;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1240px; margin: 0 auto; padding: 16px 20px 36px; }
-  .layout-shell {
-    display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  .sidebar {
-    position: sticky;
-    top: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .main-col { min-width: 0; }
-  @media (max-width: 960px) {
-    .layout-shell { grid-template-columns: 1fr; }
-    .sidebar { position: static; }
-  }
 
-  /* Slim Topbar */
+  /* Slim Sticky Topbar */
   .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 200;
+    height: 54px;
+    padding: 0 20px;
+    background: rgba(255, 255, 255, 0.94);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 1px 6px rgba(15, 23, 42, 0.04);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
-    background: #ffffff;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 11px 16px;
-    margin-bottom: 12px;
-    box-shadow: var(--shadow);
   }
-  .topbar-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .topbar-icon {
-    width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
-    background: linear-gradient(135deg, #0ea5e9, #10b981);
+    width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
+    background: linear-gradient(135deg, #0ea5e9, #0284c7);
     color: #ffffff;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 3px 10px rgba(14, 165, 233, 0.24);
+    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.24);
   }
-  h1 {
-    font-size: 16.5px; margin: 0; font-weight: 700;
-    letter-spacing: 0.1px; color: var(--text-strong);
-  }
-  .topbar-right { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
-  .status-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    font-size: 12px; color: var(--ok-text);
-    background: var(--ok-bg);
-    border: 1px solid var(--ok-border);
-    border-radius: 999px;
-    padding: 4px 10px;
+  .topbar h1 {
+    margin: 0; font-size: 15px; font-weight: 700; color: var(--text-strong);
     white-space: nowrap;
   }
-  .status-dot {
-    width: 6.5px; height: 6.5px; border-radius: 50%; background: var(--ok);
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  .topbar-pill {
+    font-size: 11px; font-weight: 600; color: var(--accent-2);
+    background: var(--accent-bg); border: 1px solid var(--mod-border);
+    padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  }
+  .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+  .env-chips { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+  .env-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2.5px 8px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 500;
+    background: #f1f5f9; border: 1px solid var(--border);
+    color: var(--muted); cursor: pointer; white-space: nowrap;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .env-chip:hover { border-color: var(--accent); background: #f0f9ff; }
+  .env-chip.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+
+  /* 2-Column App Shell */
+  .app-shell {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 16px 20px 132px;
+    display: grid;
+    grid-template-columns: 218px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .nav-rail {
+    position: sticky;
+    top: 70px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
   }
 
   /* Cards */
@@ -418,8 +427,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 14px 16px;
-    margin-bottom: 12px;
     box-shadow: var(--shadow);
+    min-width: 0;
   }
   .card-head {
     display: flex;
@@ -427,96 +436,115 @@ HTML_PAGE = r"""<!DOCTYPE html>
     justify-content: space-between;
     gap: 10px;
     flex-wrap: wrap;
-    padding-bottom: 10px;
-    margin-bottom: 11px;
-    border-bottom: 1px solid #f1f5f9;
+    margin-bottom: 10px;
   }
-  .card h2 {
-    font-size: 14px;
-    margin: 0;
-    color: var(--text-strong);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-weight: 650;
-  }
-  .step-badge {
-    background: var(--accent-bg);
-    color: var(--accent-2);
-    border: 1px solid var(--mod-border);
-    font-size: 11.5px;
-    width: 21px; height: 21px;
-    display: inline-flex; align-items: center; justify-content: center;
-    border-radius: 6px;
-    font-weight: 700;
-  }
-
-  /* Collapsible Environment Paths Card */
-  .env-card { padding: 0; overflow: hidden; }
-  .env-summary {
-    list-style: none;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding: 11px 16px;
-    user-select: none;
-    transition: background 0.14s;
-  }
-  .env-summary::-webkit-details-marker { display: none; }
-  .env-summary:hover { background: #f8fafc; }
-  .env-summary-left { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0; }
-  .env-summary-title {
+  .card-head h3 {
+    margin: 0; font-size: 14px; font-weight: 700; color: var(--text-strong);
     display: inline-flex; align-items: center; gap: 7px;
-    font-size: 13.5px; font-weight: 650; color: var(--text-strong);
   }
-  .env-summary-title svg { color: var(--accent-2); }
-  .env-chips { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .env-chip {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 11.5px; padding: 2px 8px; border-radius: 999px;
-    background: #f1f5f9; color: var(--muted); border: 1px solid var(--border);
-  }
-  .env-chip.ok {
-    background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border);
-  }
-  .env-chevron {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 12px; color: var(--muted); font-weight: 500;
-  }
-  .env-chevron svg { transition: transform 0.18s; }
-  details[open] > .env-summary {
-    border-bottom: 1px solid var(--border);
-    background: #f8fafc;
-  }
-  details[open] > .env-summary .env-chevron svg { transform: rotate(180deg); }
-  .env-body { padding: 13px 16px 14px; }
 
-  /* Compact 2-Column Field Grid */
+  /* Left Navigation Buttons */
+  .nav-card { padding: 10px; }
+  .nav-group-title {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    letter-spacing: 0.4px; padding: 2px 6px 8px;
+  }
+  .nav-list { display: flex; flex-direction: column; gap: 5px; }
+  .nav-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    padding: 10px 11px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #334155;
+    cursor: pointer;
+    transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
+  }
+  .nav-btn:hover:not(:disabled) {
+    background: #f1f5f9;
+    border-color: var(--border);
+    color: var(--text-strong);
+  }
+  .nav-btn.active {
+    background: var(--accent-bg);
+    border-color: #7dd3fc;
+    color: var(--accent-2);
+    box-shadow: 0 2px 8px rgba(14, 165, 233, 0.12);
+  }
+  .nav-ico {
+    width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #f1f5f9; color: #475569;
+  }
+  .nav-btn.active .nav-ico { background: var(--accent-2); color: #ffffff; }
+  .nav-meta { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+  .nav-title { font-size: 13px; font-weight: 700; }
+  .nav-sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-weight: 400; white-space: normal; }
+  .nav-btn.active .nav-sub { color: #0369a1; }
+
+  .nav-stats { padding: 12px; display: flex; flex-direction: column; gap: 7px; }
+  .stat-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: #475569;
+    padding: 5px 8px; border-radius: 7px;
+    background: var(--panel-inset); border: 1px solid #f1f5f9;
+  }
+  .stat-val {
+    font-weight: 700; color: var(--text-strong);
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+  .nav-shortcuts { display: flex; flex-direction: column; gap: 6px; margin-top: 3px; }
+  .nav-shortcuts button { width: 100%; justify-content: flex-start; text-align: left; font-size: 12px; padding: 6px 9px; }
+
+  /* View Header */
+  .view-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 4px 2px 2px;
+  }
+  .view-header h2 {
+    margin: 0; font-size: 18px; font-weight: 750; color: var(--text-strong);
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  .view-header p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+  /* Picker Grid (1-col in split, 2-col in check & fuse) */
+  .picker-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+  .picker-grid.dual { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Forms */
   .field-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 14px;
+    gap: 10px 12px;
   }
   .field-span-2 { grid-column: 1 / -1; }
   .field-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .field-col > label {
     font-size: 12px; color: #334155; font-weight: 600;
-    display: flex; align-items: center; justify-content: flex-start; gap: 6px;
+    display: flex; align-items: center; gap: 6px;
   }
   .field-col.is-optional > label { color: #64748b; font-weight: 500; }
   .field-col.is-optional input[type="text"] { background: #fafcff; border-color: #e2e8f0; }
-  .field-col.is-optional input[type="text"]:focus { background: #ffffff; border-color: var(--accent); }
-  .badge-req, .badge-cond, .badge-opt {
+  .badge-req, .badge-opt {
     display: inline-flex; align-items: center;
     padding: 0.5px 6px; border-radius: 999px;
     font-size: 10.5px; font-weight: 600; line-height: 1.45;
     white-space: nowrap; flex-shrink: 0;
   }
   .badge-req { background: #fff1f2; color: #be123c; border: 1px solid #fecdd3; }
-  .badge-cond { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
   .badge-opt { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; font-weight: 500; }
   .field-legend {
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -527,10 +555,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .field-legend-item { display: inline-flex; align-items: center; gap: 5px; }
   .input-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .input-group input[type="text"], .input-group select { flex: 1; min-width: 0; }
-
-  @media (max-width: 760px) {
-    .field-grid-2 { grid-template-columns: 1fr; }
-  }
 
   input[type="text"], select {
     width: 100%;
@@ -552,6 +576,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); cursor: pointer; }
 
   button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
     background: #ffffff;
     color: #334155;
     border: 1px solid var(--border-hi);
@@ -577,7 +602,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     background: linear-gradient(135deg, #38bdf8, #0284c7);
     border-color: #0369a1;
     color: #ffffff;
-    box-shadow: 0 3px 12px rgba(2, 132, 199, 0.28);
   }
   .btn-ok {
     background: linear-gradient(135deg, #10b981, #059669);
@@ -599,25 +623,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 12px;
   }
   .btn-ghost:hover:not(:disabled) { background: #f1f5f9; border-color: var(--border-hi); color: var(--text-strong); }
-
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-    align-items: center;
-    margin-top: 9px;
+  .btn-help {
+    width: 19px; height: 19px; padding: 0; border-radius: 50%;
+    font-size: 11px; font-weight: 700; color: var(--accent-2);
+    background: var(--accent-bg); border: 1px solid var(--mod-border);
   }
+  .btn-help:hover:not(:disabled) { background: #bae6fd; border-color: var(--accent); color: var(--accent-2); }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 9px; }
   .toolbar-meta { margin-left: auto; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 9px; }
 
-  /* Segmented Control Radio Group */
-  .seg-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
+  /* Segmented Control */
   .radio-group {
     display: inline-flex;
     flex-wrap: wrap;
@@ -626,27 +643,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
     border: 1px solid var(--border);
     padding: 3px;
     border-radius: 9px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
   .radio-group label {
-    display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
-    padding: 4.5px 11px; border-radius: 6.5px;
-    color: #475569;
-    font-weight: 500;
-    transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+    padding: 4px 9px; border-radius: 6px;
+    color: #475569; font-weight: 500;
   }
   .radio-group label input { margin: 0; }
-  .radio-group label:hover { color: var(--text-strong); }
   .radio-group label:has(input:checked) {
-    background: #ffffff;
-    color: var(--accent-2);
-    font-weight: 600;
+    background: #ffffff; color: var(--accent-2); font-weight: 600;
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
   }
 
-  /* Compact Lists */
+  /* File Lists */
   .mod-list {
-    max-height: 175px;
+    max-height: 220px;
     overflow-y: auto;
     background: var(--panel-inset);
     border: 1px solid var(--border);
@@ -654,42 +666,141 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 4px;
     margin-top: 8px;
   }
-  #mod_list { max-height: 185px; }
   .mod-item {
     display: grid;
     grid-template-columns: auto 1fr auto auto;
-    gap: 9px;
+    gap: 8px;
     align-items: center;
-    padding: 5px 9px;
+    padding: 5px 8px;
     border-radius: 6px;
-    font-size: 12.5px;
+    font-size: 12px;
     border-bottom: 1px solid #f1f5f9;
     color: var(--text);
   }
   .mod-item:last-child { border-bottom: none; }
   .mod-item:hover { background: #f0f9ff; }
+  .mod-item > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .tag-on { background: var(--ok-bg); color: var(--ok-text); border: 1px solid var(--ok-border); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-  .tag-off { background: #f1f5f9; color: var(--muted); border: 1px solid var(--border); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; }
-  .tag-warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-  .tag-fbmod { background: var(--mod-bg); color: var(--mod); border: 1px solid var(--mod-border); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-  .tag-fbproj { background: var(--proj-bg); color: var(--proj); border: 1px solid var(--proj-border); padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .tag-on { background: var(--ok-bg); color: var(--ok-text); border: 1px solid var(--ok-border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag-off { background: #f1f5f9; color: var(--muted); border: 1px solid var(--border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+  .tag-warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag-fbmod { background: var(--mod-bg); color: var(--mod); border: 1px solid var(--mod-border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag-fbproj { background: var(--proj-bg); color: var(--proj); border: 1px solid var(--proj-border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag-auto { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tag-err { background: var(--err-bg); color: var(--err-text); border: 1px solid var(--err-border); padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .conflict-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .conflict-stat {
+    border-radius: 9px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    background: #ffffff;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .conflict-stat strong { display: block; font-size: 15px; margin-bottom: 2px; }
+  .conflict-stat.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+  .conflict-stat.auto { background: #f0f9ff; border-color: #bae6fd; color: #0369a1; }
+  .conflict-stat.err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-text); }
+  .conflict-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin: 8px 0 6px;
+  }
+  .conflict-filter-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background: #ffffff;
+    border: 1px solid var(--border-hi);
+    color: #475569;
+  }
+  .conflict-filter-pill.active {
+    background: var(--accent-bg);
+    border-color: var(--accent);
+    color: var(--accent-2);
+    font-weight: 650;
+  }
+  .conflict-detail-row > td {
+    background: #f8fafc !important;
+    padding: 10px 12px !important;
+  }
+  .conflict-detail-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .conflict-explain {
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    line-height: 1.55;
+  }
+  .conflict-explain strong { color: var(--text-strong); }
+  .conflict-subhead {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-strong);
+    margin-top: 2px;
+  }
+  @media (max-width: 760px) {
+    .conflict-summary-grid { grid-template-columns: 1fr; }
+  }
 
   .banner {
     border-radius: 9px;
     padding: 10px 13px;
-    margin-top: 10px;
+    margin-top: 9px;
     font-size: 12.5px;
     border: 1px solid transparent;
+    line-height: 1.55;
   }
+  .banner-info { background: #f0f9ff; border-color: #bae6fd; color: #0369a1; }
   .banner-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
   .banner-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
   .banner-err { background: var(--err-bg); border-color: var(--err-border); color: var(--err-text); }
+  .empty-state {
+    padding: 18px 16px;
+    border-radius: 9px;
+    background: var(--panel-inset);
+    border: 1px dashed var(--border-hi);
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.6;
+    text-align: center;
+  }
+  .empty-state strong { color: var(--text-strong); }
+
+  .hint-line {
+    font-size: 12px;
+    color: #475569;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 8px;
+    padding: 6px 10px;
+    line-height: 1.5;
+  }
+  .fuse-scope-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; font-weight: 600; color: var(--accent-2);
+    background: var(--accent-bg); border: 1px solid var(--mod-border);
+    padding: 2.5px 9px; border-radius: 999px;
+  }
 
   /* Modules Grid */
   .grid-mods {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
     gap: 9px;
     margin-top: 10px;
   }
@@ -700,19 +811,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 10px 12px;
     transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
   }
-  .mod-card:hover { border-color: #93c5fd; box-shadow: 0 3px 10px rgba(14, 165, 233, 0.08); }
-  .mod-card:has(.mod-check:checked) {
-    border-color: #7dd3fc;
-    background: #f0f9ff;
-  }
+  .mod-card:hover { border-color: #93c5fd; }
+  .mod-card:has(.mod-check:checked) { border-color: #7dd3fc; background: #f0f9ff; }
   .mod-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-strong);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 13px; font-weight: 600; color: var(--text-strong);
   }
   .mod-card-meta { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
   .subtags {
@@ -722,55 +825,73 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .subtags label { display: flex; align-items: center; gap: 4px; cursor: pointer; color: #334155; }
 
-  /* Footer Action Strip inside Card 3 */
-  .action-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-top: 12px;
-    padding: 10px 12px;
-    background: var(--panel-inset);
-    border: 1px solid var(--border);
-    border-radius: 9px;
+  /* Fixed Bottom Action Dock + Collapsible Log Drawer */
+  .footer-dock {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 300;
+    background: rgba(255, 255, 255, 0.97);
+    border-top: 1px solid var(--border-hi);
+    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
   }
-  .action-strip-left, .action-strip-right {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  }
-
-  /* Compact Light Log Console */
-  .log-wrap {
-    margin-top: 11px;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    overflow: hidden;
+  .log-drawer {
+    border-bottom: 1px solid var(--border);
     background: var(--panel-inset);
   }
-  .log-head {
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
+  .log-drawer-head {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 11px;
+    padding: 6px 20px;
     background: #f1f5f9;
     border-bottom: 1px solid var(--border);
-    font-size: 12px; font-weight: 600; color: #475569;
+    font-size: 12px; font-weight: 600; color: #334155;
   }
-  .log-head::-webkit-details-marker { display: none; }
-  .log-wrap:not([open]) .log-head { border-bottom: none; }
   .log-box {
-    padding: 9px 12px;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 8px 20px;
     font-family: "Cascadia Mono", Consolas, monospace;
     font-size: 11.5px;
-    max-height: 160px;
+    max-height: 170px;
     overflow-y: auto;
     white-space: pre-wrap;
     color: #334155;
     line-height: 1.55;
+  }
+  .footer-log-strip {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 5px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-size: 11.5px; color: var(--muted);
     background: #f8fafc;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer; user-select: none;
+  }
+  .footer-log-strip:hover { background: #f1f5f9; color: var(--text-strong); }
+  .log-latest {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+  .footer-main {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 9px 20px;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .footer-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+  .footer-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .footer-scope { font-size: 12px; font-weight: 600; color: var(--text-strong); white-space: nowrap; }
+  .footer-opts { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #475569; }
+  .footer-opts label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  .footer-shared-note {
+    font-size: 11.5px; color: var(--warn-text);
+    background: var(--warn-bg); border: 1px solid var(--warn-border);
+    padding: 2px 8px; border-radius: 6px;
   }
 
+  /* Tables & Code */
   table {
     width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 8px;
     font-size: 12px; border: 1px solid var(--border); border-radius: 8px;
@@ -779,7 +900,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   th, td {
     border-bottom: 1px solid #f1f5f9;
     border-right: 1px solid #f1f5f9;
-    padding: 6px 9px; text-align: left; color: var(--text);
+    padding: 6px 9px; text-align: left; color: var(--text); vertical-align: top;
   }
   tr:last-child td { border-bottom: none; }
   th:last-child, td:last-child { border-right: none; }
@@ -792,7 +913,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-family: Consolas, monospace; font-size: 11.5px;
   }
   .muted { color: var(--muted); font-size: 12px; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
+  .concept-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .concept-card {
+    background: var(--panel-inset);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .concept-card strong { color: var(--text-strong); display: block; margin-bottom: 3px; font-size: 12.5px; }
+
+  @media (max-width: 960px) {
+    .app-shell { grid-template-columns: 1fr; padding-bottom: 170px; }
+    .nav-rail { position: static; }
+    .nav-list { flex-direction: row; flex-wrap: wrap; }
+    .nav-btn { width: auto; flex: 1; min-width: 150px; }
+    .picker-grid.dual { grid-template-columns: 1fr; }
+    .field-grid-2, .concept-grid { grid-template-columns: 1fr; }
+    .env-chips { display: none; }
+  }
 
   /* Built-in Chinese File/Folder Picker Modal (Fresh Light, zero-blur fast rendering) */
   .modal-backdrop {
@@ -986,528 +1132,186 @@ HTML_PAGE = r"""<!DOCTYPE html>
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
 
-  /* Sticky Sidebar Workflow Stepper & Live Next-Step Guide */
-  .flow-card {
-    padding: 13px 13px;
-    margin-bottom: 0;
-  }
-  .side-title {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--muted);
-    letter-spacing: 0.4px;
-    margin: 0 0 9px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .stepper {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-  }
-  .step-pill {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    text-align: left;
-    padding: 8px 10px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
-    background: #f8fafc;
-    color: #475569;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
-  }
-  .step-pill:hover { background: #f1f5f9; color: var(--text-strong); border-color: var(--border-hi); }
-  .step-meta { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-  .step-sub { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 1px; }
-  .step-pill.active .step-sub { color: #0369a1; }
-  .step-pill.done .step-sub { color: var(--ok-text); }
-  .step-num {
-    width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 11.5px; font-weight: 700;
-    background: #e2e8f0; color: #475569;
-  }
-  .step-pill.active {
-    background: var(--accent-bg);
-    border-color: #38bdf8;
-    color: var(--accent-2);
-    box-shadow: 0 2px 8px rgba(14, 165, 233, 0.14);
-  }
-  .step-pill.active .step-num {
-    background: var(--accent-2); color: #ffffff;
-  }
-  .step-pill.done {
-    background: var(--ok-bg);
-    border-color: var(--ok-border);
-    color: var(--ok-text);
-  }
-  .step-pill.done .step-num {
-    background: var(--ok); color: #ffffff;
-  }
-  .step-line {
-    width: 2px;
-    height: 10px;
-    margin-left: 20px;
-    background: #e2e8f0;
-  }
-  .step-line.done { background: var(--ok-border); }
-  .guide-bar {
-    margin-top: 11px;
-    padding: 10px 11px;
-    border-radius: 9px;
-    background: #f0f9ff;
-    border: 1px solid #bae6fd;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #0369a1;
-  }
-  .guide-bar.ok {
-    background: var(--ok-bg);
-    border-color: var(--ok-border);
-    color: var(--ok-text);
-  }
-  .guide-text { font-weight: 500; }
-  .guide-bar button { width: 100%; justify-content: center; }
-  .side-quick {
-    padding: 12px 13px;
-    margin-bottom: 0;
-  }
-  .side-env-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    margin-bottom: 9px;
-  }
-  .side-env-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    color: #475569;
-    padding: 3px 6px;
-    border-radius: 6px;
-    background: #f8fafc;
-    border: 1px solid #f1f5f9;
-  }
-  .side-env-item.ok {
-    background: var(--ok-bg);
-    border-color: var(--ok-border);
-    color: var(--ok-text);
-  }
-  .side-shortcuts { display: flex; flex-direction: column; gap: 6px; }
-  .side-shortcuts button { width: 100%; text-align: left; justify-content: flex-start; font-size: 12px; padding: 5.5px 9px; }
-  .card-active {
-    border-color: #38bdf8 !important;
-    box-shadow: 0 4px 16px rgba(14, 165, 233, 0.11) !important;
-  }
-
-  /* Shared Policy Detail Hint & Comparison */
-  .policy-hint {
-    margin-top: 8px;
-    padding: 8px 11px;
-    border-radius: 8px;
-    background: #f8fafc;
-    border: 1px solid var(--border);
-    font-size: 12px;
-    color: #475569;
-    line-height: 1.55;
-  }
-  .policy-hint.warn {
-    background: var(--warn-bg);
-    border-color: var(--warn-border);
-    color: var(--warn-text);
-  }
-  .policy-hint-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-bottom: 3px;
-  }
-  .policy-hint-title { font-weight: 650; color: var(--text-strong); }
-  .policy-hint.warn .policy-hint-title { color: var(--warn-text); }
-  .policy-compare {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px dashed var(--border-hi);
-  }
-  .policy-compare summary {
-    cursor: pointer;
-    user-select: none;
-    color: var(--accent-2);
-    font-weight: 500;
-    font-size: 11.5px;
-    list-style: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .policy-compare summary::-webkit-details-marker { display: none; }
-  .policy-compare summary:hover { text-decoration: underline; }
-  .policy-compare table { margin-top: 6px; font-size: 11.5px; }
-  .policy-compare tr.active-row td { background: #f0f9ff; }
-
-  /* 1~7 Module Category Guide */
-  .mod-guide {
-    margin-top: 9px;
-    padding: 8px 11px;
-    border-radius: 9px;
-    background: #f8fafc;
-    border: 1px solid var(--border);
-    font-size: 12px;
-    color: #475569;
-  }
-  .mod-guide summary {
-    cursor: pointer;
-    user-select: none;
-    color: var(--accent-2);
-    font-weight: 600;
-    font-size: 12px;
-    list-style: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .mod-guide summary::-webkit-details-marker { display: none; }
-  .mod-guide summary:hover { text-decoration: underline; }
-  .mod-guide table { margin-top: 7px; font-size: 11.5px; }
-  .mod-guide td:first-child { white-space: nowrap; font-weight: 600; color: var(--text-strong); }
-  .mod-guide-note { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <!-- Slim Topbar -->
-  <header class="topbar">
-    <div class="topbar-left">
-      <div class="topbar-icon">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-          <polyline points="2 17 12 22 22 17"></polyline>
-          <polyline points="2 12 12 17 22 12"></polyline>
-        </svg>
-      </div>
-      <h1>战地 1 Mod 冲突体检与多模块拆包工具</h1>
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="topbar-icon">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+        <polyline points="2 17 12 22 22 17"></polyline>
+        <polyline points="2 12 12 17 22 12"></polyline>
+      </svg>
     </div>
-    <div class="topbar-right">
-      <span class="status-pill"><span class="status-dot"></span>本地运行 · 自动记忆</span>
-      <button class="btn-ghost" onclick="toggleEnvPanel()">⚙ 环境路径设置</button>
-    </div>
-  </header>
+    <h1>战地 1 Mod 管理助手</h1>
+    <span class="topbar-pill">冲突检查 · 拆分 · 融合</span>
+  </div>
+  <div class="topbar-right">
+    <div id="env_summary_chips" class="env-chips" title="点击打开环境路径设置"></div>
+    <button type="button" class="btn-ghost" onclick="openEnvModal()">⚙ 环境路径与原版资产</button>
+  </div>
+</header>
 
-  <div class="layout-shell">
-    <!-- Sticky Left Sidebar: Workflow Guidance -->
-    <aside class="sidebar">
-      <div class="card flow-card">
-        <div class="side-title">操作导向</div>
-        <div class="stepper">
-          <button type="button" id="flow_step_1" class="step-pill active" onclick="scrollToEl('card_inputs')">
-            <span class="step-num">1</span>
-            <span class="step-meta"><span>选择 Mod</span><span class="step-sub">批量或单个 Mod</span></span>
-          </button>
-          <div class="step-line" id="flow_line_1"></div>
-          <button type="button" id="flow_step_2" class="step-pill" onclick="scrollToEl('card_conflict')">
-            <span class="step-num">2</span>
-            <span class="step-meta"><span>冲突体检</span><span class="step-sub">无冲突可免拆直放</span></span>
-          </button>
-          <div class="step-line" id="flow_line_2"></div>
-          <button type="button" id="flow_step_3" class="step-pill" onclick="scrollToEl('card_split')">
-            <span class="step-num">3</span>
-            <span class="step-meta"><span>勾选模块</span><span class="step-sub">按 1~7 模块拆包</span></span>
-          </button>
-          <div class="step-line" id="flow_line_3"></div>
-          <button type="button" id="flow_step_4" class="step-pill" onclick="scrollToEl('action_strip_box')">
-            <span class="step-num">4</span>
-            <span class="step-meta"><span>拆包导出</span><span class="step-sub">生成子包与说明</span></span>
-          </button>
-        </div>
-        <div id="flow_guide_bar" class="guide-bar">
-          <span id="flow_guide_text" class="guide-text"></span>
-          <button type="button" id="flow_guide_btn" class="btn-primary" onclick="runGuideAction()"></button>
-        </div>
+<div class="app-shell">
+  <!-- Left Task Navigation -->
+  <aside class="nav-rail">
+    <div class="card nav-card">
+      <div class="nav-group-title">选择要做的任务</div>
+      <div class="nav-list">
+        <button type="button" id="nav_check" class="nav-btn" onclick="switchView('check')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">冲突检查</span>
+            <span class="nav-sub">新 Mod 会不会顶掉旧 Mod</span>
+          </span>
+        </button>
+        <button type="button" id="nav_split" class="nav-btn active" onclick="switchView('split')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">Mod 拆分</span>
+            <span class="nav-sub">单包拆成 0~7 独立子包</span>
+          </span>
+        </button>
+        <button type="button" id="nav_fuse" class="nav-btn" onclick="switchView('fuse')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">Mod 融合</span>
+            <span class="nav-sub">多包合为 7 类 · 冲突隔离</span>
+          </span>
+        </button>
       </div>
+    </div>
 
-      <div class="card side-quick">
-        <div class="side-title">环境状态</div>
-        <div id="side_env_status" class="side-env-list"></div>
-        <div class="side-shortcuts">
-          <button type="button" onclick="toggleEnvPanel()">⚙ 环境路径设置</button>
-          <button type="button" onclick="scrollToEl('log_box')">▸ 跳至运行日志</button>
-        </div>
+    <div class="card nav-stats">
+      <div class="nav-group-title" style="padding:0 0 2px;">当前选择</div>
+      <div class="stat-row"><span>待处理 Mod</span><span id="nav_cnt_pending" class="stat-val">0</span></div>
+      <div class="stat-row"><span>已启用 Mod</span><span id="nav_cnt_enabled" class="stat-val">0</span></div>
+      <div class="nav-shortcuts">
+        <button type="button" onclick="openEnvModal()">⚙ 环境路径设置</button>
+        <button type="button" onclick="openGuideModal()">📖 0~7 分类与规则</button>
       </div>
-    </aside>
+    </div>
+  </aside>
 
-    <main class="main-col">
-  <!-- Collapsible Environment Paths Panel -->
-  <details id="env_details" class="card env-card" open>
-    <summary class="env-summary">
-      <div class="env-summary-left">
-        <span class="env-summary-title">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-          </svg>
-          环境路径与原版资产
-        </span>
-        <span id="env_summary_chips" class="env-chips"></span>
-      </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <button class="btn-ghost" style="padding:3px 9px;" onclick="event.preventDefault(); event.stopPropagation(); triggerQuickExportBase();">一键导出原版资产</button>
-        <span class="env-chevron">
-          <span>展开 / 收起</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-        </span>
-      </div>
-    </summary>
-    <div class="env-body">
-      <div class="field-legend">
-        <span class="field-legend-item"><span class="badge-req">* 必填</span> 完整流程必填</span>
-        <span class="field-legend-item"><span class="badge-opt">可选</span> 可留空、自动填充或保持默认</span>
-      </div>
-      <div class="field-grid-2">
-        <div class="field-col">
-          <label><span>Mod Manager 安装目录</span><span class="badge-req">* 必填</span></label>
-          <div class="input-group">
-            <input type="text" id="manager_dir" placeholder="D:\FrostyTool\FrostyModManager（自动读取 Mods\bf1）" />
-            <button onclick="browse('dir','manager_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col is-optional">
-          <label><span>Mod Manager .fbmod 目录</span><span class="badge-opt">可选 · 自动填充</span></label>
-          <div class="input-group">
-            <input type="text" id="mods_dir" placeholder="默认自动填充 <Mod Manager>\Mods\bf1" />
-            <button onclick="browse('dir','mods_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col is-optional">
-          <label><span>战地 1 ModData 目录</span><span class="badge-opt">可选 · 预设比对用</span></label>
-          <div class="input-group">
-            <input type="text" id="moddata_dir" placeholder="...\Battlefield 1\ModData" />
-            <button onclick="browse('dir','moddata_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col">
-          <label><span>《战地 1》游戏目录</span><span class="badge-req">* 必填</span></label>
-          <div class="input-group">
-            <input type="text" id="game_dir" placeholder="导出原版资产或自动导出 .fbproject 时需要" />
-            <button onclick="browse('dir','game_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col is-optional">
-          <label><span>Frosty Editor 目录</span><span class="badge-opt">可选 · 自动检测</span></label>
-          <div class="input-group">
-            <input type="text" id="frosty_dir" placeholder="同级 FrostyEditor 自动识别，也可手动选择" />
-            <button onclick="browse('dir','frosty_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col">
-          <label><span>拆分后新 Mod 保存目录</span><span class="badge-req">* 必填</span></label>
-          <div class="input-group">
-            <input type="text" id="out_dir" placeholder="保存拆分后的 .fbmod 和 README 说明文件" />
-            <button onclick="browse('dir','out_dir')">浏览</button>
-          </div>
-        </div>
-        <div class="field-col field-span-2">
-          <label><span>原版资产对照缓存目录</span><span class="badge-req">* 必填</span></label>
-          <div class="input-group">
-            <input type="text" id="base_dir" placeholder="由「一键导出原版资产」生成（含 ebx/loc/ant/tex，导出一次可永久复用）" />
-            <button onclick="browse('dir','base_dir')">浏览</button>
-            <button class="btn-primary" id="btn_export_base" onclick="exportBaseAssets()">一键导出原版资产</button>
-          </div>
-          <div id="export_base_status"></div>
-        </div>
+  <!-- Right Dedicated Task Workspace -->
+  <main class="workspace">
+    <div class="view-header">
+      <div>
+        <h2 id="view_title">Mod 拆分</h2>
+        <p id="view_desc"></p>
       </div>
     </div>
-  </details>
+    <div id="dup_version_warn"></div>
 
-  <!-- Card 1: Pending Files -->
-  <section id="card_inputs" class="card">
-    <div class="card-head">
-      <h2><span class="step-badge">1</span> 待处理的 Mod</h2>
-      <span class="muted">支持文件夹批量勾选或单个 .fbmod / .fbproject</span>
-    </div>
-    <div class="field-grid-2">
-      <div class="field-col">
-        <label><span>待处理的 Mod 文件夹（批量）</span><span class="badge-req">* 二选一必填</span></label>
-        <div class="input-group">
-          <input type="text" id="input_dir" placeholder="选择包含 .fbmod / .fbproject 的文件夹" />
-          <button onclick="browse('dir','input_dir')">选择文件夹</button>
+    <!-- Picker Panels (1-col in Split; 2-col in Check & Fuse) -->
+    <div id="picker_grid" class="picker-grid">
+      <section id="panel_pending" class="card">
+        <div class="card-head">
+          <h3>待处理 Mod</h3>
+          <span class="muted">支持文件夹批量勾选或单个 .fbmod / .fbproject</span>
         </div>
-      </div>
-      <div class="field-col">
-        <label><span>或单个待处理的 Mod</span><span class="badge-req">* 二选一必填</span></label>
-        <div class="input-group">
-          <input type="text" id="input_mod" placeholder="选择单个 .fbmod 或 .fbproject 文件" />
-          <button onclick="browse('file','input_mod')">浏览文件</button>
-        </div>
-      </div>
-    </div>
-    <div class="toolbar">
-      <button onclick="refreshInputList()">扫描文件夹</button>
-      <label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; color:#475569;">
-        <input type="checkbox" id="input_recursive" /> 包含子目录 <span class="badge-opt">可选</span>
-      </label>
-      <button onclick="selectAllInputs(true)">全选</button>
-      <button onclick="selectAllInputs(false)">全不选</button>
-      <input type="text" id="input_filter" placeholder="搜索待处理的 Mod..." style="max-width:210px;" oninput="renderInputList()" />
-      <span id="input_list_info" class="muted toolbar-meta"></span>
-    </div>
-    <div id="input_list" class="mod-list hidden"></div>
-  </section>
-
-  <!-- Card 2: Conflict Check -->
-  <section id="card_conflict" class="card">
-    <div class="card-head">
-      <h2><span class="step-badge">2</span> 冲突体检</h2>
-      <span class="muted">与 Mod Manager 已有模组比对，无冲突可直接入库</span>
-    </div>
-    <div class="seg-bar">
-      <div class="radio-group">
-        <label><input type="radio" name="cmp_mode" value="all" checked /> 全部 Mod</label>
-        <label><input type="radio" name="cmp_mode" value="default" /> Default 已启用</label>
-        <label><input type="radio" name="cmp_mode" value="custom" /> ModData 其它预设</label>
-        <label><input type="radio" name="cmp_mode" value="selected" /> 手动勾选</label>
-      </div>
-      <button class="btn-primary" onclick="checkConflicts()">开始冲突体检</button>
-    </div>
-    <div id="custom_dir_row" class="hidden" style="margin-top:9px;">
-      <div class="field-grid-2">
-        <div class="field-col">
-          <label>快速选择预设（Pack）</label>
-          <div class="input-group">
-            <select id="moddata_pack_select" onchange="onPackSelectChange()">
-              <option value="">（点击刷新或手动选择下方目录）</option>
-            </select>
-            <button onclick="refreshPacks()">刷新预设</button>
+        <div class="field-grid-2">
+          <div class="field-col">
+            <label><span>Mod 文件夹（批量）</span><span class="badge-req">* 二选一</span></label>
+            <div class="input-group">
+              <input type="text" id="input_dir" placeholder="选择包含 .fbmod / .fbproject 的文件夹" />
+              <button type="button" onclick="browse('dir','input_dir')">选择</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或单个 Mod 文件</span><span class="badge-req">* 二选一</span></label>
+            <div class="input-group">
+              <input type="text" id="input_mod" placeholder="选择单个 .fbmod 或 .fbproject" />
+              <button type="button" onclick="browse('file','input_mod')">浏览</button>
+            </div>
           </div>
         </div>
-        <div class="field-col">
-          <label>ModData 子目录 / 其它目录</label>
-          <div class="input-group">
-            <input type="text" id="compare_dir" placeholder="...\Battlefield 1\ModData\Editor 或 .fbmod 目录" />
-            <button onclick="browse('dir','compare_dir')">浏览</button>
+        <div class="toolbar">
+          <button type="button" onclick="refreshInputList()">扫描文件夹</button>
+          <label style="font-size:12px; display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#475569;">
+            <input type="checkbox" id="input_recursive" /> 含子目录
+          </label>
+          <button type="button" onclick="selectAllInputs(true)">全选</button>
+          <button type="button" onclick="selectAllInputs(false)">全不选</button>
+          <input type="text" id="input_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderInputList()" />
+        </div>
+        <div id="input_list_info" class="muted" style="margin-top:6px;"></div>
+        <div id="input_list" class="mod-list hidden"></div>
+      </section>
+
+      <section id="panel_enabled" class="card hidden">
+        <div class="card-head">
+          <h3>已启用 Mod（Mod Manager）</h3>
+          <span class="muted" id="enabled_panel_hint">用于比对或参与融合</span>
+        </div>
+        <div class="radio-group">
+          <label><input type="radio" name="cmp_mode" value="all" checked /> 全部 Mod</label>
+          <label><input type="radio" name="cmp_mode" value="default" /> Default 已启用</label>
+          <label><input type="radio" name="cmp_mode" value="custom" /> 其它预设</label>
+          <label><input type="radio" name="cmp_mode" value="selected" /> 手动勾选</label>
+        </div>
+        <div id="custom_dir_row" class="hidden" style="margin-top:8px;">
+          <div class="field-grid-2">
+            <div class="field-col">
+              <label>快速选择预设（Pack）</label>
+              <div class="input-group">
+                <select id="moddata_pack_select" onchange="onPackSelectChange()">
+                  <option value="">（点击刷新或手动选择）</option>
+                </select>
+                <button type="button" onclick="refreshPacks()">刷新</button>
+              </div>
+            </div>
+            <div class="field-col">
+              <label>ModData 子目录 / 其它目录</label>
+              <div class="input-group">
+                <input type="text" id="compare_dir" placeholder="...\ModData\Editor 或 .fbmod 目录" />
+                <button type="button" onclick="browse('dir','compare_dir')">浏览</button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+        <div class="toolbar">
+          <button type="button" onclick="refreshModList()">刷新列表</button>
+          <button type="button" onclick="selectAllCompareMods(true)">全选</button>
+          <button type="button" onclick="selectAllCompareMods(false)">全不选</button>
+          <input type="text" id="mod_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderModList()" />
+        </div>
+        <div id="mod_list_info" class="muted" style="margin-top:6px;"></div>
+        <div id="mod_list" class="mod-list hidden"></div>
+      </section>
     </div>
-    <div class="toolbar">
-      <button onclick="refreshModList()">刷新列表</button>
-      <button onclick="selectAllCompareMods(true)">全选</button>
-      <button onclick="selectAllCompareMods(false)">全不选</button>
-      <input type="text" id="mod_filter" placeholder="搜索文件名或标题..." style="max-width:220px;" oninput="renderModList()" />
-      <span id="mod_list_info" class="muted toolbar-meta"></span>
-    </div>
-    <div id="mod_list" class="mod-list hidden"></div>
-    <div id="conflict_result"></div>
-  </section>
 
-  <!-- Card 3: Module Split & Execute -->
-  <section id="card_split" class="card">
-    <div class="card-head">
-      <h2><span class="step-badge">3</span> 模块拆包与执行</h2>
-      <span class="muted">未选中的模块将自动汇入「7 其它功能」</span>
-    </div>
-    <div class="toolbar" style="margin-top:0;">
-      <button class="btn-primary" onclick="inspectMod()">扫描模块内容</button>
-      <button onclick="selectAllPrimary(true)">全选 1~6</button>
-      <button onclick="selectAllPrimary(false)">清空</button>
-      <span id="inspect_summary" class="muted" style="flex:1; min-width:220px;"></span>
-    </div>
-    <details open id="module_guide_details" class="mod-guide">
-      <summary>▸ 1~7 模块分类详细说明（点击展开 / 收起）</summary>
-      <table>
-        <thead>
-          <tr><th>编号与模块</th><th>包含内容</th><th>拆分 / 勾选说明</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>[1] 武器与配备相关<br><span class="muted">1_Weapons</span></td>
-            <td>新增武器、兵种配备（医疗箱/弹药箱/榴弹/火箭筒等）、配件与反射镜、槽位、皮肤、枪声/武器动画及专属 UI 图标，以及对已有武器与配备模型/逻辑的改造。</td>
-            <td>可按「新增 / 已有改造」细分；兵种表、菜单元数据、材质变体、本地化自动转为增量合并补丁，不会整表覆盖其他 Mod。</td>
-          </tr>
-          <tr>
-            <td>[2] 地图资源相关<br><span class="muted">2_Maps</span></td>
-            <td>地图地形、建筑、环境光照、场景资源与关卡加载配置。</td>
-            <td>可按「场景资源 / 关卡配置」细分；若存在指向新增角色/武器的硬引用，单选时会自动保留必需依赖防止进图报错。</td>
-          </tr>
-          <tr>
-            <td>[3] 兵种与角色模型相关<br><span class="muted">3_Characters</span></td>
-            <td>新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图，以及对原版角色的改造。</td>
-            <td>可按「新增 / 已有改造」细分；可单独启用或与其他角色包共存。</td>
-          </tr>
-          <tr>
-            <td>[4] 角色语音相关<br><span class="muted">4_Voices</span></td>
-            <td>角色语音包、战场喊话、旁白与对话音频。</td>
-            <td>与角色模型可分开导出；若有绑定角色的新增硬引用，会自动附带所需依赖以防缺失语音报错。</td>
-          </tr>
-          <tr>
-            <td>[5] 载具与重装备相关<br><span class="muted">5_Vehicles</span></td>
-            <td>新增或改造的坦克、飞机、船只、固定重武器及其专属音效与物理数据。</td>
-            <td>可按「新增 / 已有改造」细分；涉及关卡动画库与队伍注册表时会转为增量合并。</td>
-          </tr>
-          <tr>
-            <td>[6] 背景音与图标/UI<br><span class="muted">6_AudioUI</span></td>
-            <td>背景音乐、全局 UI 音效、字体、加载图与图标贴图。</td>
-            <td>可按「背景音 / 图标/UI」细分；共享 UI 贴图块自动转为块级差量补丁。</td>
-          </tr>
-          <tr>
-            <td>[7] 其它功能（兜底）<br><span class="muted">7_Features</span></td>
-            <td>① 不属于 1~6 的全局玩法、平衡修改、HUD 控件、按键绑定、镜头/模式逻辑等；② 你在 1~6 中<strong>未勾选</strong>的模块。</td>
-            <td><strong>自动生成，无需手动勾选。</strong>若只想保留勾选的 1~6 模块而彻底不要原 Mod 其余功能，勾选下方「不生成 7_Features 兜底包」即可（或在 Mod Manager 中不启用它）。</td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="mod-guide-note" style="color:#334155; line-height:1.6;">
-        <strong>拆分的两种常见用法：</strong>
-        <ul style="margin:4px 0 4px 18px; padding:0;">
-          <li><strong>只让其中几项生效：</strong>例如只想要某个 Mod 的武器或兵种/角色模型，只需勾选 <code>1</code> 或 <code>3</code> 并勾选下方「不生成 7_Features 兜底包」，导出后只启用这些包，其余功能完全不会生效。</li>
-          <li><strong>剔除 1~6 中的某几项功能：</strong>勾选全部 1~6 导出后，在 Frosty Mod Manager 中<strong>取消勾选不想要的那几个子包</strong>即可剔除（或者拆包时只勾要保留的项并勾选「不生成 7_Features 兜底包」）。</li>
-        </ul>
-        <span class="muted">点击上方「扫描模块内容」后，下方会按当前选中的 Mod 列出实际包含的模块数量与体积，供自由勾选（扫描后此说明自动收起，可随时再展开查看）。</span>
+    <!-- Conflict Check Result Panel (check view only) -->
+    <section id="panel_conflict_result" class="card hidden">
+      <div class="card-head">
+        <h3>检查结果</h3>
+        <span class="muted">无冲突可直接放入 Mod Manager；有冲突可切去「Mod 拆分」或「Mod 融合」</span>
       </div>
-    </details>
-    <div id="coupling_warn"></div>
-    <div id="modules_grid" class="grid-mods"></div>
+      <div id="conflict_result">
+        <div class="empty-state">
+          点击右下角 <strong>「检查是否冲突」</strong>，工具会比对左侧「待处理 Mod」与右侧「已启用 Mod」之间有没有互相覆盖的游戏资源。<br>
+          （这一步只读检查，<strong>不会修改</strong>任何原文件。）
+        </div>
+      </div>
+    </section>
 
-    <div id="action_strip_box" class="action-strip">
-      <div class="action-strip-left">
-        <label class="muted" style="white-space:nowrap; display:inline-flex; align-items:center; gap:5px;">输出方式</label>
-        <select id="output_mode" style="width:auto; min-width:230px;" onchange="updateOutputModeUI(); savePrefs();">
-          <option value="split">独立拆包（每个 Mod 各自拆出）</option>
-          <option value="fuse">多包融合（不冲突 Mod 融合成 7 类）</option>
-        </select>
-        <label class="muted" style="white-space:nowrap; display:inline-flex; align-items:center; gap:5px;">共享依赖 <span class="badge-opt">默认即可</span></label>
-        <select id="shared_policy" style="width:auto; min-width:255px;">
-          <option value="duplicate">独立内置 · duplicate（推荐，各包单独启用）</option>
-          <option value="shared">提取共享底座 · shared（省体积，配 0_Shared）</option>
-          <option value="fallback">归入兜底包 · fallback（配 7_Features）</option>
-        </select>
-        <label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; color:#475569; white-space:nowrap;">
-          <input type="checkbox" id="no_features" /> 不生成 7_Features 兜底包 <span class="badge-opt">可选</span>
-        </label>
+    <!-- Fuse Options Panel (fuse view only) -->
+    <section id="panel_fuse_opts" class="card hidden">
+      <div class="card-head">
+        <h3>融合输出设置</h3>
+        <span id="fuse_scope_badge" class="fuse-scope-pill"></span>
       </div>
-      <div class="action-strip-right">
-        <button onclick="openOutDir()">打开保存目录</button>
-        <button onclick="openModsDir()">打开模组目录</button>
-        <button class="btn-primary" id="btn_split" onclick="startSplit()">开始批量拆包导出</button>
-      </div>
-    </div>
-    <div id="fuse_opts_row" class="policy-hint hidden">
       <div class="field-grid-2">
         <div class="field-col">
           <label><span>融合包名称前缀</span><span class="badge-opt">可选</span></label>
-          <input type="text" id="fuse_name" value="Fused" placeholder="例如 Fused（输出 Fused_1_Weapons.fbmod 等）" />
+          <input type="text" id="fuse_name" value="Fused" placeholder="例如 Fused（输出 Fused_1_Weapons.fbmod、Fused_2_Maps.fbmod 等）" />
         </div>
         <div class="field-col">
           <label><span>单包体积上限（超限自动分片 _1 / _2）</span><span class="badge-opt">可选</span></label>
@@ -1519,28 +1323,255 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </select>
         </div>
       </div>
-      <div class="muted" style="margin-top:6px;">
-        <strong>冲突隔离规则：</strong>所有不冲突 Mod 的功能会融合成 7 类包；若某个 Mod 与其他 Mod 存在不可自动合并的直接覆盖冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是单独输出为「冲突独立包」，供你在 Mod Manager 按需自行决定加载哪一方。
+      <div class="muted" style="margin-top:8px;">
+        若某个 Mod 与其他 Mod 存在不可自动合并的直接覆盖冲突，该 Mod 的<strong>全部功能都不会进入融合包</strong>，而是单独输出为「冲突独立包」，供你在 Mod Manager 按需启用。
+      </div>
+    </section>
+
+    <!-- Content Analysis & Module Selection Panel (split & fuse views) -->
+    <section id="panel_modules" class="card">
+      <div class="card-head">
+        <h3>包含内容与模块勾选（0~7 分类）</h3>
+        <button type="button" class="btn-ghost" onclick="openGuideModal()">📖 0~7 分类与依赖说明</button>
+      </div>
+      <div class="hint-line">
+        <strong>分析包含内容：</strong>只读查看当前所选 Mod 里装了哪些武器、地图、角色、语音、载具、UI 资源（不修改原文件），方便你决定只保留或剔除哪些分类。
+      </div>
+      <div class="toolbar">
+        <button type="button" class="btn-primary" onclick="inspectMod()">分析包含内容</button>
+        <button type="button" onclick="selectAllPrimary(true)">全选 1~6</button>
+        <button type="button" onclick="selectAllPrimary(false)">清空</button>
+        <span id="inspect_summary" class="muted" style="flex:1; min-width:200px;"></span>
+      </div>
+      <div id="coupling_warn"></div>
+      <div id="modules_grid" class="grid-mods">
+        <div class="empty-state" style="grid-column:1 / -1;">
+          点击上方 <strong>「分析包含内容」</strong>，此处会列出每个分类包含的记录数与体积，供你自由勾选。
+        </div>
+      </div>
+      <div id="split_reminder"></div>
+      <div id="split_outputs"></div>
+    </section>
+  </main>
+</div>
+
+<!-- Fixed Bottom Action Dock + Collapsible Log Drawer -->
+<footer class="footer-dock">
+  <div id="log_drawer" class="log-drawer hidden">
+    <div class="log-drawer-head">
+      <span>运行日志</span>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="btn-ghost" style="padding:2px 8px; font-size:11px;" onclick="clearLogBox()">清空</button>
+        <button type="button" class="btn-ghost" style="padding:2px 8px; font-size:11px;" onclick="toggleLogDrawer(false)">收起</button>
       </div>
     </div>
-    <div id="shared_policy_hint" class="policy-hint"></div>
+    <div id="log_box" class="log-box">就绪。</div>
+  </div>
+  <div class="footer-log-strip" onclick="toggleLogDrawer()">
+    <span style="display:inline-flex; align-items:center; gap:6px; min-width:0; flex:1;">
+      <span id="log_toggle_icon">▸</span>
+      <strong>日志</strong>
+      <span id="log_latest_line" class="log-latest">就绪。</span>
+    </span>
+    <span>展开 / 收起</span>
+  </div>
+  <div class="footer-main">
+    <input type="hidden" id="output_mode" value="split" />
+    <div class="footer-left">
+      <span id="footer_scope_text" class="footer-scope"></span>
+      <div id="footer_split_opts" class="footer-opts">
+        <label>
+          <input type="checkbox" id="use_shared_base" /> 启用 0_Shared 共享底座 <span class="badge-opt">可选</span>
+        </label>
+        <button type="button" class="btn-help" title="查看 0_Shared 说明" onclick="openGuideModal()">?</button>
+        <label>
+          <input type="checkbox" id="no_features" /> 不生成 7_Features 兜底包 <span class="badge-opt">可选</span>
+        </label>
+        <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
+      </div>
+    </div>
+    <div class="footer-right">
+      <button type="button" onclick="openOutDir()">打开保存目录</button>
+      <button type="button" onclick="openModsDir()">打开模组目录</button>
+      <button type="button" class="btn-primary" id="btn_primary_action" onclick="runPrimaryAction()">开始 Mod 拆分</button>
+    </div>
+  </div>
+</footer>
 
-    <div id="split_reminder"></div>
-    <div id="split_outputs"></div>
+<!-- Environment Paths & Base Asset Export Modal -->
+<div id="env_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeEnvModal()">
+  <div class="modal-box" style="width:min(760px, 95vw);">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+        </span>
+        <span>环境路径与原版资产</span>
+      </div>
+      <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeEnvModal()">×</button>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div class="field-legend">
+        <span class="field-legend-item"><span class="badge-req">* 必填</span> 完整流程必填</span>
+        <span class="field-legend-item"><span class="badge-opt">可选</span> 可留空、自动填充或保持默认</span>
+        <span class="muted">所有路径自动记住，下次打开无需重填。</span>
+      </div>
+      <div class="field-grid-2">
+        <div class="field-col">
+          <label><span>Mod Manager 安装目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="manager_dir" placeholder="D:\FrostyTool\FrostyModManager" />
+            <button type="button" onclick="browse('dir','manager_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>Mod Manager .fbmod 目录</span><span class="badge-opt">可选 · 自动填充</span></label>
+          <div class="input-group">
+            <input type="text" id="mods_dir" placeholder="默认自动填充 <Mod Manager>\Mods\bf1" />
+            <button type="button" onclick="browse('dir','mods_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>战地 1 ModData 目录</span><span class="badge-opt">可选 · 预设比对</span></label>
+          <div class="input-group">
+            <input type="text" id="moddata_dir" placeholder="...\Battlefield 1\ModData" />
+            <button type="button" onclick="browse('dir','moddata_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col">
+          <label><span>《战地 1》游戏目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="game_dir" placeholder="导出原版资产或自动导出 .fbproject 时需要" />
+            <button type="button" onclick="browse('dir','game_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>Frosty Editor 目录</span><span class="badge-opt">可选 · 自动检测</span></label>
+          <div class="input-group">
+            <input type="text" id="frosty_dir" placeholder="同级 FrostyEditor 自动识别，也可手动选择" />
+            <button type="button" onclick="browse('dir','frosty_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col">
+          <label><span>输出保存目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="out_dir" placeholder="保存拆分/融合后的 .fbmod 和 README" />
+            <button type="button" onclick="browse('dir','out_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col field-span-2">
+          <label><span>原版资产对照缓存目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="base_dir" placeholder="由「一键导出原版资产」生成（含 ebx/loc/ant/tex，导出一次可永久复用）" />
+            <button type="button" onclick="browse('dir','base_dir')">浏览</button>
+            <button type="button" class="btn-primary" id="btn_export_base" onclick="exportBaseAssets()">一键导出原版资产</button>
+          </div>
+          <div id="export_base_status"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted">若仅做「冲突检查」，只需配置 Mod Manager 目录即可。</span>
+      <button type="button" class="btn-primary" onclick="closeEnvModal()">完成</button>
+    </div>
+  </div>
+</div>
 
-    <details open class="log-wrap">
-      <summary class="log-head">
-        <span>运行日志</span>
-        <button class="btn-ghost" style="padding:1.5px 8px; font-size:11px;" onclick="event.preventDefault(); event.stopPropagation(); document.getElementById('log_box').textContent='就绪。'">清空</button>
-      </summary>
-      <div id="log_box" class="log-box">就绪。</div>
-    </details>
-  </section>
-    </main>
+<!-- 0~7 Module Guide & Concept Explanation Modal -->
+<div id="guide_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeGuideModal()">
+  <div class="modal-box" style="width:min(860px, 95vw); max-height:86vh;">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        </span>
+        <span>功能名词与 0~7 分类说明</span>
+      </div>
+      <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeGuideModal()">×</button>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div class="concept-grid">
+        <div class="concept-card">
+          <strong>冲突检查（只看会不会打架）</strong>
+          把「待处理 Mod」和「已启用 Mod」做对比，告诉你哪些 Mod 改到了同一份游戏文件、能不能自动合并。<strong>无冲突</strong>可直接放进 Mod Manager；<strong>有冲突</strong>再去「Mod 拆分」或「Mod 融合」。
+        </div>
+        <div class="concept-card">
+          <strong>分析包含内容（只看里面装了啥）</strong>
+          不改任何文件，拆开目录统计所选 Mod 里分别有多少武器、地图、角色、语音、载具、UI 内容，方便你按需勾选要保留或剔除的分类。
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>编号与模块</th><th>包含内容</th><th>使用与举例说明</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>[0] 共享底座</strong><br><span class="muted">0_Shared（可选）</span></td>
+            <td>多个拆出模块共同依赖的新增资产（共用贴图、声音、模型、数据表等）。</td>
+            <td><strong>可选：</strong>勾选「启用 0_Shared 共享底座」后，共用新增资产会统一抽离到 <code>0_Shared.fbmod</code>，可以减少单个模块体积，但启用任意子包时<strong>必须同时勾选</strong> <code>0_Shared.fbmod</code>。默认不勾选（各子包独立内置，可任意单勾）。</td>
+          </tr>
+          <tr>
+            <td><strong>[1] 武器与配备相关</strong><br><span class="muted">1_Weapons</span></td>
+            <td>新增武器、兵种配备（医疗箱/弹药箱/榴弹/火箭筒等）、配件与反射镜、槽位、皮肤、枪声/武器动画及专属 UI 图标，以及对已有武器与配备模型/逻辑的改造。</td>
+            <td>可按「新增 / 已有改造」细分；兵种表、菜单元数据、材质变体、本地化自动转为增量合并补丁，不会整表覆盖其他 Mod。</td>
+          </tr>
+          <tr>
+            <td><strong>[2] 地图资源相关</strong><br><span class="muted">2_Maps</span></td>
+            <td>地图地形、建筑、环境光照、场景资源与关卡加载配置。</td>
+            <td>可按「场景资源 / 关卡配置」细分。举例：若地图里直接摆了该 Mod 新建的英雄箱或固定武器，只勾 2 时会自动把那几个必需的新建资源带进 2 防进图闪退（不会把其他武器/兵种混进来）；若只改天气、光照或原版建筑，则什么都不会多带。</td>
+          </tr>
+          <tr>
+            <td><strong>[3] 兵种与角色模型相关</strong><br><span class="muted">3_Characters</span></td>
+            <td>只管「外观与兵种」：新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图及原版角色改造（不含语音）。</td>
+            <td>可按「新增 / 已有改造」细分。与 [4] 语音分开：想「要新角色外观、保留原版语音」时，只勾 3、不勾 4。</td>
+          </tr>
+          <tr>
+            <td><strong>[4] 角色语音相关</strong><br><span class="muted">4_Voices</span></td>
+            <td>只管「声音台词」：士兵战场喊话、角色配音、旁白与播报员语音（不含角色模型）。</td>
+            <td>与 [3] 模型分开：想「只换语音、保留原版模型」或「保留模型、去掉外语/二次元语音」时可单独开关。替换原版士兵喊话的语音永远只归 4，不会被 3 带走。</td>
+          </tr>
+          <tr>
+            <td><strong>[5] 载具与重装备相关</strong><br><span class="muted">5_Vehicles</span></td>
+            <td>新增或改造的坦克、飞机、船只、固定重武器及其专属音效与物理数据。</td>
+            <td>可按「新增 / 已有改造」细分；涉及关卡动画库与队伍注册表时会转为增量合并。</td>
+          </tr>
+          <tr>
+            <td><strong>[6] 背景音与图标/UI</strong><br><span class="muted">6_AudioUI</span></td>
+            <td>背景音乐、全局 UI 音效、字体、加载图与图标贴图。</td>
+            <td>可按「背景音 / 图标/UI」细分；共享 UI 贴图块自动转为块级差量补丁。</td>
+          </tr>
+          <tr>
+            <td><strong>[7] 其它功能（兜底）</strong><br><span class="muted">7_Features</span></td>
+            <td>① 不属于 1~6 的全局玩法、平衡修改、HUD 控件、按键绑定、镜头/模式逻辑等；② 你在 1~6 中<strong>未勾选</strong>的模块。</td>
+            <td><strong>自动生成，无需手动勾选。</strong>若只想保留勾选的 1~6 模块而彻底不要其余功能，勾选底部「不生成 7_Features 兜底包」即可。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="concept-card" style="margin-top:10px;">
+        <strong>拆分的两种常见用法</strong>
+        · <strong>只让其中几项生效：</strong>只勾 <code>1</code> 或 <code>3</code> 并勾选「不生成 7_Features 兜底包」，导出后只启用这些包，其余功能完全不会生效。<br>
+        · <strong>剔除 1~6 中的某几项：</strong>全部勾选 1~6 导出后，在 Frosty Mod Manager 中取消勾选不想要的那几个子包即可。
+      </div>
+      <div class="concept-card" style="margin-top:8px;">
+        <strong>跨模块依赖会分到哪？（举例说明）</strong>
+        · <strong>替换原版内容</strong>（如替换原版士兵喊话、改原版角色外观）：永远只留在各自模块（例如语音替换只归 <code>4</code>），绝对不会被其他模块拉走。<br>
+        · <strong>一个模块直接用到了另一个模块「新建」的资源</strong>（例如：新建角色直接绑定了新建语音，或地图里摆了新建英雄箱/新建机枪）：<br>
+        　① 只勾其中一个模块 → 被用到的那几个新建资源自动跟进该包（防进图闪退/静音，不带无关内容）；<br>
+        　② 两个模块都勾且不启用 <code>0_Shared</code>（默认）→ 两边各存一份（同时启用不冲突，单独开一个也能进游戏）；<br>
+        　③ 两个模块都勾且启用 <code>0_Shared</code> → 统一抽进 <code>0_Shared.fbmod</code> 省体积（启用任意子包时必须同时勾 <code>0_Shared.fbmod</code>）。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted">按 Esc 可随时关闭此说明</span>
+      <button type="button" class="btn-primary" onclick="closeGuideModal()">我知道了</button>
+    </div>
   </div>
 </div>
 
 <script>
+let activeView = "split";
 let inputFiles = [];
 let selectedInputPaths = new Set();
 let managerMods = [];
@@ -1550,179 +1581,6 @@ let inspectData = null;
 let lastCleanFiles = [];
 let pollTimer = null;
 let activeJobAction = "";
-let conflictChecked = false;
-let conflictAllClean = false;
-let splitFinished = false;
-let currentGuideAction = null;
-
-function scrollToEl(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  if (el.tagName === "DETAILS") el.open = true;
-  const parentDetails = el.closest ? el.closest("details") : null;
-  if (parentDetails) parentDetails.open = true;
-  el.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function resetFlowProgress() {
-  conflictChecked = false;
-  conflictAllClean = false;
-  splitFinished = false;
-}
-
-function runGuideAction() {
-  if (typeof currentGuideAction === "function") currentGuideAction();
-}
-
-function setStepState(num, state) {
-  const el = document.getElementById("flow_step_" + num);
-  if (!el) return;
-  el.classList.toggle("active", state === "active");
-  el.classList.toggle("done", state === "done");
-  const numEl = el.querySelector(".step-num");
-  if (numEl) numEl.textContent = state === "done" ? "✓" : String(num);
-}
-
-function updateFlowGuide() {
-  const bar = document.getElementById("flow_guide_bar");
-  const textEl = document.getElementById("flow_guide_text");
-  const btn = document.getElementById("flow_guide_btn");
-  if (!bar || !textEl || !btn) return;
-
-  const inputs = getActiveInputs();
-  const hasManager = !!(document.getElementById("manager_dir").value.trim() || document.getElementById("mods_dir").value.trim());
-  const hasBase = !!document.getElementById("base_dir").value.trim();
-  const hasOut = !!document.getElementById("out_dir").value.trim();
-  const selectedMods = collectSelectedModules();
-
-  ["card_inputs", "card_conflict", "card_split", "env_details"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.classList.remove("card-active");
-  });
-
-  let activeStep = 1;
-  let doneSteps = new Set();
-  let activeCard = "card_inputs";
-  let msg = "";
-  let cta = "";
-  let isOk = false;
-  let action = null;
-
-  if (!inputs.length) {
-    activeStep = 1;
-    activeCard = "card_inputs";
-    msg = "下一步：请先选择包含 .fbmod / .fbproject 的 Mod 文件夹，或选择单个 Mod。";
-    cta = "选择 Mod 文件夹";
-    action = () => { scrollToEl("card_inputs"); browse("dir", "input_dir"); };
-  } else if (!hasManager) {
-    doneSteps.add(1);
-    activeStep = 2;
-    activeCard = "env_details";
-    msg = "下一步：已选 " + inputs.length + " 个文件，请先配置 Mod Manager 目录以便执行冲突体检。";
-    cta = "展开配置 Mod Manager 目录";
-    action = () => {
-      const envEl = document.getElementById("env_details");
-      if (envEl) envEl.open = true;
-      scrollToEl("env_details");
-      const md = document.getElementById("manager_dir");
-      if (md) md.focus();
-    };
-  } else if (!conflictChecked) {
-    doneSteps.add(1);
-    activeStep = 2;
-    activeCard = "card_conflict";
-    msg = "下一步：已选 " + inputs.length + " 个待处理的 Mod，执行冲突体检确认是否需要拆包。";
-    cta = "开始冲突体检";
-    action = () => { scrollToEl("card_conflict"); checkConflicts(); };
-  } else if (conflictAllClean) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    activeStep = 2;
-    activeCard = "card_conflict";
-    isOk = true;
-    msg = "体检通过：全部 " + inputs.length + " 个文件均无冲突，无需拆包，可直接放入 Mod Manager 目录。";
-    cta = "直接放入 Mod Manager";
-    action = () => copyCleanToManager();
-  } else if (!inspectData) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    activeStep = 3;
-    activeCard = "card_split";
-    msg = "检测到冲突：下一步扫描模块内容，选择要独立拆出的功能包（1~6 模块）。";
-    cta = "扫描模块内容";
-    action = () => { scrollToEl("card_split"); inspectMod(); };
-  } else if (!hasBase) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    if (selectedMods.length) doneSteps.add(3);
-    activeStep = 4;
-    activeCard = "env_details";
-    msg = "下一步：尚未设置原版资产对照缓存目录，点击一键导出原版资产（导出一次永久复用）。";
-    cta = "一键导出原版资产";
-    action = () => exportBaseAssets();
-  } else if (!hasOut) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    if (selectedMods.length) doneSteps.add(3);
-    activeStep = 4;
-    activeCard = "env_details";
-    msg = "下一步：请先选择拆分后新 Mod 保存目录，用于存放拆出的 .fbmod 与 README。";
-    cta = "选择保存目录";
-    action = () => {
-      const envEl = document.getElementById("env_details");
-      if (envEl) envEl.open = true;
-      browse("dir", "out_dir");
-    };
-  } else if (selectedMods.length === 0) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    activeStep = 3;
-    activeCard = "card_split";
-    msg = "下一步：请至少勾选 1 个要拆出的模块（或一键全选 1~6 模块）。";
-    cta = "全选 1~6 模块";
-    action = () => { scrollToEl("card_split"); selectAllPrimary(true); };
-  } else if (splitFinished) {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    doneSteps.add(3);
-    doneSteps.add(4);
-    activeStep = 4;
-    activeCard = "card_split";
-    isOk = true;
-    msg = "拆包已完成！请在保存目录查看新 .fbmod 与 README，并在 Mod Manager 中取消勾选原 Mod。";
-    cta = "打开保存目录";
-    action = () => openOutDir();
-  } else {
-    doneSteps.add(1);
-    doneSteps.add(2);
-    doneSteps.add(3);
-    activeStep = 4;
-    activeCard = "card_split";
-    const isFuseMode = document.getElementById("output_mode") && document.getElementById("output_mode").value === "fuse";
-    msg = isFuseMode
-      ? "全部就绪：已勾选 " + selectedMods.length + " 个模块，点击即可开始多包融合（冲突 Mod 将整包隔离）。"
-      : "全部就绪：已勾选 " + selectedMods.length + " 个模块，点击即可开始批量拆包导出。";
-    cta = isFuseMode ? "开始融合导出" : "开始批量拆包导出";
-    action = () => { scrollToEl("action_strip_box"); startSplit(); };
-  }
-
-  for (let i = 1; i <= 4; i++) {
-    setStepState(i, doneSteps.has(i) ? "done" : (i === activeStep ? "active" : "pending"));
-  }
-  for (let i = 1; i <= 3; i++) {
-    const line = document.getElementById("flow_line_" + i);
-    if (line) line.classList.toggle("done", doneSteps.has(i));
-  }
-  bar.classList.toggle("ok", isOk);
-  btn.classList.toggle("btn-ok", isOk);
-  btn.classList.toggle("btn-primary", !isOk);
-  textEl.textContent = msg;
-  btn.textContent = cta;
-  currentGuideAction = action;
-
-  const targetCard = document.getElementById(activeCard);
-  if (targetCard) targetCard.classList.add("card-active");
-}
 
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1730,11 +1588,48 @@ function esc(s) {
 function fmtMB(bytes) {
   return (Number(bytes || 0) / (1024 * 1024)).toFixed(2) + " MB";
 }
+function updateLogLatest(text) {
+  const el = document.getElementById("log_latest_line");
+  if (!el) return;
+  const parts = String(text || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  el.textContent = parts.length ? parts[parts.length - 1] : "就绪。";
+}
 function logMsg(s) {
   const box = document.getElementById("log_box");
   box.textContent += (box.textContent === "就绪。" ? "" : "\n") + s;
   box.scrollTop = box.scrollHeight;
+  updateLogLatest(box.textContent);
 }
+function clearLogBox() {
+  const box = document.getElementById("log_box");
+  if (box) box.textContent = "就绪。";
+  updateLogLatest("就绪。");
+}
+function toggleLogDrawer(forceOpen) {
+  const drawer = document.getElementById("log_drawer");
+  const icon = document.getElementById("log_toggle_icon");
+  if (!drawer) return;
+  const willOpen = typeof forceOpen === "boolean" ? forceOpen : drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !willOpen);
+  if (icon) icon.textContent = willOpen ? "▾" : "▸";
+}
+function openEnvModal() {
+  const el = document.getElementById("env_modal");
+  if (el) el.classList.remove("hidden");
+}
+function closeEnvModal() {
+  const el = document.getElementById("env_modal");
+  if (el) el.classList.add("hidden");
+}
+function openGuideModal() {
+  const el = document.getElementById("guide_modal");
+  if (el) el.classList.remove("hidden");
+}
+function closeGuideModal() {
+  const el = document.getElementById("guide_modal");
+  if (el) el.classList.add("hidden");
+}
+
 async function api(url, method = "GET", body = null) {
   const opts = { method, headers: {} };
   if (body !== null) {
@@ -1753,6 +1648,255 @@ let saveTimer = null;
 function scheduleSavePrefs() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(savePrefs, 350);
+}
+
+function getActiveInputs() {
+  if (selectedInputPaths.size > 0) return Array.from(selectedInputPaths);
+  const single = document.getElementById("input_mod").value.trim();
+  return single ? [single] : [];
+}
+
+function getFuseScope() {
+  const pending = getActiveInputs();
+  const existing = Array.from(selectedComparePaths);
+  const seen = new Set();
+  const combined = [];
+  [...pending, ...existing].forEach(p => {
+    const key = String(p || "").trim().replace(/\//g, "\\").toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    combined.push(p);
+  });
+  return { pending, existing, combined };
+}
+
+function getModeTargetInputs() {
+  return activeView === "fuse" ? getFuseScope().combined : getActiveInputs();
+}
+
+function switchView(view, skipSave = false) {
+  if (!["check", "split", "fuse"].includes(view)) view = "split";
+  activeView = view;
+  const modeEl = document.getElementById("output_mode");
+  if (view === "split" || view === "fuse") {
+    if (modeEl) modeEl.value = view;
+    if (!skipSave) savePrefs();
+  }
+  updateViewUI();
+}
+
+function runPrimaryAction() {
+  if (activeView === "check") checkConflicts();
+  else startSplit();
+}
+
+function updateViewUI() {
+  const isCheck = activeView === "check";
+  const isSplit = activeView === "split";
+  const isFuse = activeView === "fuse";
+
+  ["check", "split", "fuse"].forEach(v => {
+    const btn = document.getElementById("nav_" + v);
+    if (btn) btn.classList.toggle("active", activeView === v);
+  });
+
+  const grid = document.getElementById("picker_grid");
+  if (grid) grid.classList.toggle("dual", isCheck || isFuse);
+  document.getElementById("panel_enabled").classList.toggle("hidden", isSplit);
+  document.getElementById("panel_conflict_result").classList.toggle("hidden", !isCheck);
+  document.getElementById("panel_fuse_opts").classList.toggle("hidden", !isFuse);
+  document.getElementById("panel_modules").classList.toggle("hidden", isCheck);
+  document.getElementById("footer_split_opts").classList.toggle("hidden", isCheck);
+
+  const hintEl = document.getElementById("enabled_panel_hint");
+  if (hintEl) hintEl.textContent = isFuse ? "勾选后会与左侧待处理 Mod 一并融合" : "用于与左侧待处理 Mod 比对冲突";
+
+  const scope = getFuseScope();
+  const pendingCnt = scope.pending.length;
+  const enabledCnt = scope.existing.length;
+  const totalFuseCnt = scope.combined.length;
+
+  const navPending = document.getElementById("nav_cnt_pending");
+  const navEnabled = document.getElementById("nav_cnt_enabled");
+  if (navPending) navPending.textContent = String(pendingCnt);
+  if (navEnabled) navEnabled.textContent = String(enabledCnt);
+
+  const titleEl = document.getElementById("view_title");
+  const descEl = document.getElementById("view_desc");
+  const footerScope = document.getElementById("footer_scope_text");
+  const fuseBadge = document.getElementById("fuse_scope_badge");
+  const btn = document.getElementById("btn_primary_action");
+
+  if (isCheck) {
+    if (titleEl) titleEl.textContent = "冲突检查";
+    if (descEl) descEl.textContent = "比对「待处理 Mod」和「已启用 Mod」有没有互相覆盖的资源；无冲突可直接放入 Mod Manager，有冲突再切去拆分或融合。";
+    if (footerScope) footerScope.textContent = `待检查 ${pendingCnt} 个 · 比对 ${enabledCnt} 个已启用`;
+    if (btn && !btn.disabled) btn.textContent = "检查是否冲突";
+  } else if (isSplit) {
+    if (titleEl) titleEl.textContent = "Mod 拆分";
+    if (descEl) descEl.textContent = "仅把「待处理 Mod」按武器、地图、角色等 0~7 分类各自拆开（例：mod1 → mod1-1_Weapons、mod1-2_Maps），不会混入已启用 Mod。";
+    if (footerScope) footerScope.textContent = `仅拆分待处理 Mod：${pendingCnt} 个`;
+    if (btn && !btn.disabled) btn.textContent = "开始 Mod 拆分";
+  } else {
+    if (titleEl) titleEl.textContent = "Mod 融合";
+    if (descEl) descEl.textContent = "把「待处理 Mod + 已启用 Mod」按 7 个分类融合成 7 个 Mod；存在不可自动合并冲突的 Mod 会整包隔离为冲突独立包。";
+    if (fuseBadge) fuseBadge.textContent = `待处理 ${pendingCnt} + 已启用 ${enabledCnt} = 去重 ${totalFuseCnt} 个`;
+    if (footerScope) footerScope.textContent = `融合范围：去重后共 ${totalFuseCnt} 个 Mod`;
+    if (btn && !btn.disabled) btn.textContent = "开始 Mod 融合";
+  }
+  renderDupVersionWarn();
+}
+
+// ---- Multi-Version / Duplicate Mod Detection (live client mirror of split_mod.detect_mod_version_duplicates) ----
+const MOD_BRACKET_VER_RE = /[\[\(（【]\s*(?:v|ver|version|rev|r|u|update|build)?\d+(?:[._-]\d+)*[a-z0-9._-]*\s*[\]\)）】]/gi;
+const MOD_TRAILING_VER_RE = /[-_.\s]+(?:v|ver|version|rev|r|u|update|build)?\d+(?:[._-]\d+)*[a-z]?$/i;
+const MOD_TRAILING_TAG_RE = /[-_.\s]+(?:u\d+|prototype|beta|alpha|test|final|full|lite|fix|hotfix|4k|2k|1k|hd|sd|repack|new|old)$/i;
+
+function normalizeModFamilyKey(filename) {
+  let stem = String(filename || "").trim().replace(/\.(?:fbmod|fbproject)$/i, "");
+  stem = stem.replace(MOD_BRACKET_VER_RE, " ").trim();
+  for (let i = 0; i < 6; i++) {
+    let nxt = stem.replace(MOD_TRAILING_VER_RE, "").replace(MOD_TRAILING_TAG_RE, "").replace(/^[\s\-_.]+|[\s\-_.]+$/g, "");
+    if (nxt === stem) break;
+    stem = nxt;
+  }
+  const key = stem.replace(/[\s\-_.]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+  return key.length >= 3 ? key : "";
+}
+
+function normalizeModTitleKey(title) {
+  let txt = String(title || "").trim().replace(MOD_BRACKET_VER_RE, " ").trim();
+  for (let i = 0; i < 6; i++) {
+    let nxt = txt.replace(MOD_TRAILING_VER_RE, "").replace(MOD_TRAILING_TAG_RE, "").replace(/^[\s\-_./|]+|[\s\-_./|]+$/g, "");
+    if (nxt === txt) break;
+    txt = nxt;
+  }
+  const key = txt.replace(/[\s\-_./|]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+  return key.length >= 4 ? key : "";
+}
+
+function pathBasename(p) {
+  const parts = String(p || "").split(/[\\/]/);
+  return parts[parts.length - 1] || "";
+}
+
+function detectDuplicateVersionsClient() {
+  const inputByPath = new Map();
+  inputFiles.forEach(f => inputByPath.set(String(f.path || "").replace(/\//g, "\\").toLowerCase(), f));
+  const mgrByPath = new Map();
+  managerMods.forEach(m => mgrByPath.set(String(m.path || "").replace(/\//g, "\\").toLowerCase(), m));
+
+  const combined = [];
+  const seenPaths = new Set();
+  const pushItem = (p, source, lookup) => {
+    const cleanP = String(p || "").trim();
+    if (!cleanP) return;
+    const normP = cleanP.replace(/\//g, "\\").toLowerCase();
+    if (seenPaths.has(normP)) return;
+    seenPaths.add(normP);
+    const meta = lookup.get(normP) || {};
+    const filename = meta.filename || pathBasename(cleanP);
+    if (!filename) return;
+    const title = meta.title || "";
+    combined.push({
+      path: cleanP,
+      filename,
+      title,
+      source,
+      source_label: source === "pending" ? "待处理" : "已启用",
+      family_key: normalizeModFamilyKey(filename),
+      title_key: normalizeModTitleKey(title),
+    });
+  };
+
+  getActiveInputs().forEach(p => pushItem(p, "pending", inputByPath));
+  if (activeView !== "split") {
+    Array.from(selectedComparePaths).forEach(p => pushItem(p, "existing", mgrByPath));
+  }
+  if (combined.length < 2) return [];
+
+  const parent = combined.map((_, i) => i);
+  const find = x => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; };
+  const byKey = new Map();
+  combined.forEach((it, i) => {
+    if (it.family_key) {
+      const k = "fn:" + it.family_key;
+      if (byKey.has(k)) union(i, byKey.get(k)); else byKey.set(k, i);
+    }
+    if (it.title_key) {
+      const k = "tt:" + it.title_key;
+      if (byKey.has(k)) union(i, byKey.get(k)); else byKey.set(k, i);
+    }
+  });
+  const map = new Map();
+  combined.forEach((it, i) => {
+    const r = find(i);
+    if (!map.has(r)) map.set(r, []);
+    map.get(r).push(it);
+  });
+  const groups = [];
+  map.forEach(members => {
+    if (members.length < 2) return;
+    const srcs = new Set(members.map(m => m.source));
+    let scope = "existing_only", scope_label = "已启用内部";
+    if (srcs.has("pending") && srcs.has("existing")) { scope = "cross"; scope_label = "待处理 ↔ 已启用"; }
+    else if (srcs.has("pending")) { scope = "pending_only"; scope_label = "待处理内部"; }
+    groups.push({ family: members[0].family_key || members[0].filename, scope, scope_label, items: members });
+  });
+  const rank = { cross: 0, pending_only: 1, existing_only: 2 };
+  groups.sort((a, b) => (rank[a.scope] - rank[b.scope]) || a.family.localeCompare(b.family));
+  return groups;
+}
+
+function buildDupGroupsHtml(groups) {
+  if (!groups || !groups.length) return "";
+  const itemsHtml = groups.slice(0, 12).map(g => {
+    const listTxt = (g.items || []).map(it =>
+      `<code>[${esc(it.source_label || (it.source === "pending" ? "待处理" : "已启用"))}] ${esc(it.filename)}</code>`
+    ).join(" ↔ ");
+    return `<li style="margin:3px 0;"><span class="tag-warn">${esc(g.scope_label || "")}</span> ${listTxt}</li>`;
+  }).join("");
+  const more = groups.length > 12 ? `<div class="muted" style="margin-top:4px;">另有 ${groups.length - 12} 组多版本重复项。</div>` : "";
+  return `
+    <div class="banner banner-warn" style="margin-top:0;">
+      <strong>⚠ 检测到同一 Mod 存在多个版本（共 ${groups.length} 组），请只保留/勾选其中 1 个版本：</strong>
+      <div class="muted" style="margin-top:2px;">同一 Mod 同时勾选多个版本会导致重复加载或大面积冲突，建议取消勾选旧版本后再继续。</div>
+      <ul style="margin:6px 0 0 18px; padding:0; list-style:disc;">${itemsHtml}</ul>
+      ${more}
+    </div>
+  `;
+}
+
+function renderDupVersionWarn() {
+  const el = document.getElementById("dup_version_warn");
+  if (!el) return;
+  el.innerHTML = buildDupGroupsHtml(detectDuplicateVersionsClient());
+}
+
+function updateSharedPolicyHint() {
+  const el = document.getElementById("shared_policy_hint");
+  if (!el) return;
+  const chk = document.getElementById("use_shared_base");
+  const useShared = !!(chk && chk.checked);
+  el.classList.toggle("hidden", !useShared);
+  if (useShared) {
+    el.innerHTML = `共用新增资产将抽离到 <code>0_Shared.fbmod</code>，启用任意子包时<strong>必须同时勾选</strong>它`;
+  }
+}
+
+function updateEnvSummary() {
+  const items = [
+    { label: "Mod Manager", ok: !!document.getElementById("manager_dir").value.trim() },
+    { label: "原版缓存", ok: !!document.getElementById("base_dir").value.trim() },
+    { label: "保存目录", ok: !!document.getElementById("out_dir").value.trim() },
+  ];
+  const el = document.getElementById("env_summary_chips");
+  if (el) {
+    el.innerHTML = items.map(it =>
+      `<span class="env-chip${it.ok ? " ok" : ""}" onclick="openEnvModal()">${it.ok ? "✓" : "○"} ${esc(it.label)}</span>`
+    ).join("");
+  }
 }
 
 document.querySelectorAll('input[name="cmp_mode"]').forEach(el => {
@@ -1803,136 +1947,21 @@ document.getElementById("input_recursive").addEventListener("change", () => {
   savePrefs();
   if (document.getElementById("input_dir").value.trim()) refreshInputList(true);
 });
-const SHARED_POLICY_INFO = {
-  duplicate: {
-    name: "独立内置 · duplicate（推荐）",
-    badge: "最省心 · 可单勾",
-    what: "当多个拆出的模块共同依赖同一份新增资产（如共用贴图、声音、模型或数据表）时，会把这份共享资产同时复制一份进每个需要它的子包里。",
-    usage: "在 Mod Manager 中任意勾选一个或几个子包都能直接进游戏，不会因为少勾前置包而报错；缺点是多个子包总磁盘体积略大。适合大多数玩家与单独分发子包。",
-    shortWhat: "把跨模块共用的新增资产分别写入每个需要的子包",
-    shortUsage: "任意单勾或组合启用均可，无需额外前置；体积略大",
-  },
-  shared: {
-    name: "提取共享底座 · shared",
-    badge: "省磁盘空间",
-    what: "把多个拆出模块共同依赖的新增资产统一抽离到单独的 0_Shared.fbmod 底座包中，各子包不再重复保存这份数据。",
-    usage: "在 Mod Manager 中只要启用了任意拆分后的子包，就必须同时勾选 0_Shared.fbmod，否则会缺资源/闪退。适合想同时开启全部拆包且在意总磁盘体积的用户。",
-    shortWhat: "将共用新增资产统一抽离到 0_Shared.fbmod",
-    shortUsage: "启用任意子包时必须同时勾选 0_Shared.fbmod",
-  },
-  fallback: {
-    name: "归入兜底包 · fallback",
-    badge: "需配 7_Features",
-    what: "把多个模块共同依赖的新增资产统一归入未选中模块汇集的 7_Features.fbmod 兜底包中，不再额外生成 0_Shared.fbmod。",
-    usage: "在 Mod Manager 中启用拆出的子包时，需要同时勾选 7_Features.fbmod（不可勾选上方「不生成 7_Features 兜底包」）。适合希望把其它功能与公共依赖一起管理的场景。",
-    shortWhat: "将共用新增资产并入 7_Features.fbmod 兜底包",
-    shortUsage: "需保留并同时勾选 7_Features.fbmod，不能配合「不生成兜底包」",
-  },
-};
-
-function updateSharedPolicyHint() {
-  const el = document.getElementById("shared_policy_hint");
-  if (!el) return;
-  const sel = document.getElementById("shared_policy");
-  const policy = (sel && SHARED_POLICY_INFO[sel.value]) ? sel.value : "duplicate";
-  const noFeatures = !!document.getElementById("no_features").checked;
-  const info = SHARED_POLICY_INFO[policy];
-  const conflict = (policy === "fallback" && noFeatures);
-  el.classList.toggle("warn", conflict);
-
-  const cmpRows = Object.keys(SHARED_POLICY_INFO).map(k => {
-    const it = SHARED_POLICY_INFO[k];
-    const cls = k === policy ? ' class="active-row"' : "";
-    return `<tr${cls}><td><strong>${esc(it.name)}</strong></td><td>${esc(it.shortWhat)}</td><td>${esc(it.shortUsage)}</td></tr>`;
-  }).join("");
-
-  const conflictHtml = conflict
-    ? `<div style="margin-top:4px;"><strong>提示：</strong>当前已勾选「不生成 7_Features 兜底包」，与 <code>fallback</code> 模式冲突。请取消勾选「不生成 7_Features 兜底包」，或切换为 <code>duplicate</code> / <code>shared</code>。</div>`
-    : "";
-
-  const prevDetails = el.querySelector("details");
-  const wasOpen = prevDetails ? prevDetails.open : false;
-
-  el.innerHTML = `
-    <div class="policy-hint-head">
-      <span class="policy-hint-title">当前策略：${esc(info.name)}</span>
-      <span class="tag-fbmod">${esc(info.badge)}</span>
-    </div>
-    <div><strong>作用：</strong>${esc(info.what)}</div>
-    <div><strong>用法：</strong>${esc(info.usage)}</div>
-    ${conflictHtml}
-    <details class="policy-compare"${wasOpen ? " open" : ""}>
-      <summary>▸ 对比全部 3 种模式用法</summary>
-      <table>
-        <thead><tr><th>模式</th><th>作用</th><th>Mod Manager 启用要求</th></tr></thead>
-        <tbody>${cmpRows}</tbody>
-      </table>
-    </details>
-  `;
-}
-
-document.getElementById("shared_policy").addEventListener("change", () => {
+document.getElementById("use_shared_base").addEventListener("change", () => {
   updateSharedPolicyHint();
   savePrefs();
 });
-document.getElementById("no_features").addEventListener("change", () => {
-  updateSharedPolicyHint();
-  savePrefs();
-});
+document.getElementById("no_features").addEventListener("change", savePrefs);
 document.getElementById("max_part_mb").addEventListener("change", savePrefs);
 ["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name"].forEach(id => {
   document.getElementById(id).addEventListener("change", () => {
-    if (id === "input_mod") resetFlowProgress();
+    if (id === "input_mod") updateViewUI();
     savePrefs();
   });
 });
 PREF_KEYS.forEach(id => {
   document.getElementById(id).addEventListener("input", scheduleSavePrefs);
 });
-
-function toggleEnvPanel() {
-  const el = document.getElementById("env_details");
-  if (!el) return;
-  el.open = !el.open;
-  if (el.open) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-function triggerQuickExportBase() {
-  const envEl = document.getElementById("env_details");
-  if (envEl) envEl.open = true;
-  const btn = document.getElementById("btn_export_base");
-  if (btn && btn.disabled) return;
-  exportBaseAssets();
-}
-
-function updateEnvSummary() {
-  const items = [
-    { label: "Mod Manager", ok: !!document.getElementById("manager_dir").value.trim() },
-    { label: "原版缓存", ok: !!document.getElementById("base_dir").value.trim() },
-    { label: "保存目录", ok: !!document.getElementById("out_dir").value.trim() },
-  ];
-  const el = document.getElementById("env_summary_chips");
-  if (el) {
-    el.innerHTML = items.map(it =>
-      `<span class="env-chip${it.ok ? " ok" : ""}">${it.ok ? "✓" : "○"} ${esc(it.label)}</span>`
-    ).join("");
-  }
-  const sideEl = document.getElementById("side_env_status");
-  if (sideEl) {
-    sideEl.innerHTML = items.map(it =>
-      `<div class="side-env-item${it.ok ? " ok" : ""}"><span>${esc(it.label)}</span><span>${it.ok ? "✓ 已配置" : "○ 待设置"}</span></div>`
-    ).join("");
-  }
-}
-
-function updateOutputModeUI() {
-  const modeEl = document.getElementById("output_mode");
-  const isFuse = !!(modeEl && modeEl.value === "fuse");
-  const row = document.getElementById("fuse_opts_row");
-  if (row) row.classList.toggle("hidden", !isFuse);
-  const btn = document.getElementById("btn_split");
-  if (btn && !btn.disabled) btn.textContent = isFuse ? "开始融合导出" : "开始批量拆包导出";
-}
 
 async function loadPrefs() {
   try {
@@ -1941,38 +1970,39 @@ async function loadPrefs() {
     if (!document.getElementById("fuse_name").value.trim()) document.getElementById("fuse_name").value = "Fused";
     document.getElementById("input_recursive").checked = !!p.input_recursive;
     document.getElementById("no_features").checked = !!p.no_features;
-    if (p.shared_policy) document.getElementById("shared_policy").value = p.shared_policy;
-    if (p.output_mode) document.getElementById("output_mode").value = p.output_mode;
+    document.getElementById("use_shared_base").checked = (p.shared_policy === "shared");
+    const initMode = p.output_mode === "fuse" ? "fuse" : "split";
+    document.getElementById("output_mode").value = initMode;
     if (p.max_part_mb !== undefined && p.max_part_mb !== null) document.getElementById("max_part_mb").value = String(p.max_part_mb);
     const savedMode = p.cmp_mode || "all";
     const radio = document.querySelector(`input[name="cmp_mode"][value="${savedMode}"]`);
     if (radio) radio.checked = true;
     document.getElementById("custom_dir_row").classList.toggle("hidden", savedMode !== "custom");
     updateEnvSummary();
-    updateOutputModeUI();
     updateSharedPolicyHint();
+    switchView(initMode, true);
     const coreFilled = !!(p.manager_dir && p.base_dir && p.out_dir);
-    const envEl = document.getElementById("env_details");
-    if (envEl) envEl.open = !coreFilled;
+    if (!coreFilled) openEnvModal();
     if (p.manager_dir || p.moddata_dir) refreshPacks(true);
     if (p.input_dir) refreshInputList(true);
     if (p.mods_dir || p.manager_dir || (savedMode === "custom" && p.compare_dir)) {
       syncCompareMode(savedMode);
     }
-    updateFlowGuide();
   } catch (e) {
-    updateOutputModeUI();
+    updateEnvSummary();
     updateSharedPolicyHint();
+    switchView("split", true);
   }
 }
+
 async function savePrefs() {
   updateEnvSummary();
-  updateFlowGuide();
+  updateViewUI();
   const body = {};
   PREF_KEYS.forEach(k => { body[k] = document.getElementById(k).value.trim(); });
   body.input_recursive = document.getElementById("input_recursive").checked;
   body.no_features = document.getElementById("no_features").checked;
-  body.shared_policy = document.getElementById("shared_policy").value;
+  body.shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   body.output_mode = document.getElementById("output_mode").value;
   body.max_part_mb = document.getElementById("max_part_mb").value;
   const checkedMode = document.querySelector('input[name="cmp_mode"]:checked');
@@ -1992,7 +2022,7 @@ async function browse(kind, targetId) {
     input_dir: "选择包含 .fbmod / .fbproject 的文件夹",
     input_mod: "选择单个 .fbmod 或 .fbproject 文件",
     base_dir: "选择原版资产对照缓存目录",
-    out_dir: "选择拆分后新 Mod 保存目录",
+    out_dir: "选择输出保存目录",
     frosty_dir: "选择 Frosty Editor 安装目录",
     game_dir: "选择《战地 1》游戏根目录",
     compare_dir: "选择 ModData 预设子目录或自定义 .fbmod 目录",
@@ -2148,8 +2178,12 @@ function fsRenderList() {
 
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
-    const modal = document.getElementById("fs_modal");
-    if (modal && !modal.classList.contains("hidden")) closeFsPicker("");
+    const fsModal = document.getElementById("fs_modal");
+    if (fsModal && !fsModal.classList.contains("hidden")) { closeFsPicker(""); return; }
+    const guideModal = document.getElementById("guide_modal");
+    if (guideModal && !guideModal.classList.contains("hidden")) { closeGuideModal(); return; }
+    const envModal = document.getElementById("env_modal");
+    if (envModal && !envModal.classList.contains("hidden")) { closeEnvModal(); return; }
   }
 });
 
@@ -2189,6 +2223,7 @@ function fsConfirm() {
   }
 }
 
+
 async function refreshPacks(silent = false) {
   const manager_dir = document.getElementById("manager_dir").value.trim();
   const moddata_dir = document.getElementById("moddata_dir").value.trim();
@@ -2215,22 +2250,22 @@ function onPackSelectChange() {
   refreshModList(true);
 }
 
-// ---- Step 1: Input folder & multi-select ----
+// ---- Pending Mods ----
 function updateInputListInfo() {
   let nMod = 0, nProj = 0;
   selectedInputPaths.forEach(p => {
     if (p.toLowerCase().endsWith(".fbproject")) nProj++; else nMod++;
   });
   document.getElementById("input_list_info").textContent =
-    `共扫描到 ${inputFiles.length} 个文件，当前已勾选 ${nMod} 个 .fbmod、${nProj} 个 .fbproject`;
-  updateFlowGuide();
+    `共扫描到 ${inputFiles.length} 个文件，已勾选 ${nMod} 个 .fbmod、${nProj} 个 .fbproject`;
+  updateViewUI();
 }
 
 async function refreshInputList(silent = false) {
   const input_dir = document.getElementById("input_dir").value.trim();
   const recursive = document.getElementById("input_recursive").checked;
   if (!input_dir) {
-    if (!silent) alert("请先选择「待处理的 Mod 文件夹」");
+    if (!silent) alert("请先选择「Mod 文件夹（批量）」");
     return;
   }
   await savePrefs();
@@ -2238,7 +2273,6 @@ async function refreshInputList(silent = false) {
     const res = await api("/api/list_inputs", "POST", { input_dir, recursive });
     inputFiles = res.files || [];
     selectedInputPaths = new Set(inputFiles.map(f => f.path));
-    resetFlowProgress();
     document.getElementById("input_list").classList.remove("hidden");
     renderInputList();
     updateInputListInfo();
@@ -2250,7 +2284,6 @@ async function refreshInputList(silent = false) {
 function toggleInputItem(path, checked) {
   if (checked) selectedInputPaths.add(path);
   else selectedInputPaths.delete(path);
-  resetFlowProgress();
   updateInputListInfo();
 }
 
@@ -2258,7 +2291,6 @@ function selectAllInputs(checked) {
   if (!inputFiles.length) return;
   if (checked) inputFiles.forEach(f => selectedInputPaths.add(f.path));
   else selectedInputPaths.clear();
-  resetFlowProgress();
   renderInputList();
   updateInputListInfo();
 }
@@ -2286,13 +2318,7 @@ function renderInputList() {
   }).join("");
 }
 
-function getActiveInputs() {
-  if (selectedInputPaths.size > 0) return Array.from(selectedInputPaths);
-  const single = document.getElementById("input_mod").value.trim();
-  return single ? [single] : [];
-}
-
-// ---- Step 2: Mod Manager list & conflict check ----
+// ---- Enabled Mods (Mod Manager) ----
 let currentPackLabel = "Default";
 
 function applySelectionForMode(mode) {
@@ -2303,7 +2329,6 @@ function applySelectionForMode(mode) {
     managerMods.forEach(m => {
       if (m.enabled_pack || (mode === "default" && m.enabled_default)) selectedComparePaths.add(m.path);
     });
-    // If custom dir directly listed .fbmod files (not a ModData pack), select all of them.
     if (mode === "custom" && selectedComparePaths.size === 0 && managerMods.length && listSourceDir === document.getElementById("compare_dir").value.trim()) {
       managerMods.forEach(m => selectedComparePaths.add(m.path));
     }
@@ -2312,9 +2337,10 @@ function applySelectionForMode(mode) {
 
 function updateModListInfo() {
   const enabledCnt = managerMods.filter(m => m.enabled_pack || m.enabled_default).length;
-  const srcLabel = listSourceDir ? `（来源：${listSourceDir}）` : "";
+  const srcLabel = listSourceDir ? ` · ${listSourceDir}` : "";
   document.getElementById("mod_list_info").textContent =
-    `共找到 ${managerMods.length} 个 .fbmod（预设 ${currentPackLabel} 已启用 ${enabledCnt} 个，当前已勾选 ${selectedComparePaths.size} 个）${srcLabel}`;
+    `共 ${managerMods.length} 个 .fbmod（${currentPackLabel} 启用 ${enabledCnt} 个，已勾选 ${selectedComparePaths.size} 个）${srcLabel}`;
+  updateViewUI();
 }
 
 async function syncCompareMode(mode) {
@@ -2352,8 +2378,6 @@ async function refreshModList(silent = false) {
     const parts = compare_dir.replace(/[\\/]+$/, "").split(/[\\/]/);
     pack = parts[parts.length - 1] || "Default";
     currentPackLabel = pack;
-    // First try listing compare_dir directly (in case it holds .fbmod files);
-    // if empty, fall back to Mod Manager Mods\bf1 filtered by pack name.
     try {
       const direct = await api("/api/list_mods", "POST", { mods_dir: compare_dir, manager_dir, pack });
       if ((direct.mods || []).length > 0) {
@@ -2370,7 +2394,7 @@ async function refreshModList(silent = false) {
     currentPackLabel = "Default";
   }
   if (!reqModsDir) {
-    if (!silent) alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」");
+    if (!silent) { openEnvModal(); alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」"); }
     return;
   }
   await savePrefs();
@@ -2417,14 +2441,191 @@ function renderModList() {
     const isChecked = selectedComparePaths.has(m.path);
     const encPath = encodeURIComponent(m.path);
     return `
-    <div class="mod-item">
-      <input type="checkbox" class="cmp-check" ${isChecked ? "checked" : ""} onchange="toggleCompareItem(decodeURIComponent('${encPath}'), this.checked)" />
-      <span title="${esc(m.path)}">${esc(m.display)}</span>
-      <span class="${m.enabled_default ? "tag-on" : "tag-off"}">${m.enabled_default ? "Default 已启用" : "未启用"}</span>
-      <span class="muted">${fmtMB(m.bytes)}</span>
+      <div class="mod-item">
+        <input type="checkbox" class="cmp-check" ${isChecked ? "checked" : ""} onchange="toggleCompareItem(decodeURIComponent('${encPath}'), this.checked)" />
+        <span title="${esc(m.path)}">${esc(m.display)}</span>
+        <span class="${m.enabled_default ? "tag-on" : "tag-off"}">${m.enabled_default ? "Default 已启用" : "未启用"}</span>
+        <span class="muted">${fmtMB(m.bytes)}</span>
+      </div>
+    `;
+  }).join("");
+}
+
+// ---- Conflict Check ----
+let lastConflictResults = [];
+let lastDupGroups = [];
+let conflictFilter = "all";
+
+function conflictLevel(r) {
+  if (r.is_clean) return "clean";
+  if ((r.direct_overlap_count || 0) === 0 && (r.convertible_overlap_count || 0) > 0) return "auto";
+  return "direct";
+}
+
+function formatModCounts(mapObj) {
+  const entries = Object.entries(mapObj || {});
+  if (!entries.length) return "";
+  return entries.map(([k, v]) => `${k} ${v}`).join("、");
+}
+
+function renderConflictBrief(r) {
+  const lvl = conflictLevel(r);
+  if (lvl === "clean") return `<span class="muted">无覆盖重叠</span>`;
+  const parts = [];
+  const mods = (r.conflicting_mods || []).slice(0, 2).map(m => m.filename);
+  const moreMods = (r.conflicting_mods || []).length > 2 ? ` 等 ${r.conflicting_mods.length} 个` : "";
+  if (mods.length) parts.push(`涉及：${esc(mods.join("、"))}${moreMods}`);
+  if ((r.direct_overlap_count || 0) > 0) {
+    const dm = formatModCounts(r.direct_by_module);
+    parts.push(`直接冲突 ${r.direct_overlap_count} 处${dm ? "（" + esc(dm) + "）" : ""}`);
+  }
+  if ((r.convertible_overlap_count || 0) > 0) {
+    parts.push(`共享表可自动合并 ${r.convertible_overlap_count} 处`);
+  }
+  return parts.join(" · ");
+}
+
+function renderConflictDetailHtml(r) {
+  const directCnt = r.direct_overlap_count || 0;
+  const convCnt = r.convertible_overlap_count || 0;
+  const dm = formatModCounts(r.direct_by_module);
+  const cm = formatModCounts(r.convertible_by_module);
+  const explains = [];
+  if (directCnt > 0) {
+    explains.push(
+      `<div><span class="tag-err">真冲突</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${dm ? `（主要在：${esc(dm)}）` : ""}：双方改到了同一份无法自动合并的模型、贴图、配置或逻辑文件，同时开启会互相覆盖，需自行二选一或拆掉冲突模块。</div>`
+    );
+  }
+  if (convCnt > 0) {
+    explains.push(
+      `<div><span class="tag-auto">可自动合并</span> <strong>共享表重叠 ${convCnt} 处</strong>${cm ? `（${esc(cm)}）` : ""}：属于兵种表、武器菜单、本地化、材质变体或动画库等公共表，原 Mod 未拆成增量补丁才会报重叠；<strong>这不是真冲突</strong>，走一遍「Mod 拆分」或「Mod 融合」后会自动转为增量合并补丁并共存。</div>`
+    );
+  }
+  if (r.parse_warning) {
+    explains.push(`<div class="muted">解析提示：${esc(r.parse_warning)}</div>`);
+  }
+
+  const cMods = r.conflicting_mods || [];
+  const modRows = cMods.slice(0, 20).map(m =>
+    `<tr><td>${esc(m.display)}</td><td>${m.convertible_count > 0 ? `<span class="tag-auto">${m.convertible_count}</span>` : "0"}</td><td>${m.direct_count > 0 ? `<span class="tag-err">${m.direct_count}</span>` : "0"}</td></tr>`
+  ).join("");
+  const modTableHtml = cMods.length ? `
+    <div class="conflict-subhead">涉及的已启用 Mod（共 ${cMods.length} 个）</div>
+    <table>
+      <thead><tr><th>已启用 Mod（文件名 + 标题）</th><th>可自动合并共享表</th><th>直接覆盖冲突</th></tr></thead>
+      <tbody>${modRows}</tbody>
+    </table>
+    ${cMods.length > 20 ? `<div class="muted">仅显示前 20 个涉及的 Mod。</div>` : ""}
+  ` : "";
+
+  const directList = r.direct_overlaps || [];
+  const directRows = directList.slice(0, 30).map(it =>
+    `<tr><td>${esc(it.module_label || "其它")}</td><td><code>${esc(it.kind)}</code></td><td><code>${esc(it.name)}</code></td><td>${esc(it.other_display || it.other_mod || "")}</td></tr>`
+  ).join("");
+  const directTableHtml = directList.length ? `
+    <div class="conflict-subhead">直接覆盖冲突明细（${directCnt > directList.slice(0, 30).length ? `显示前 30 条，共 ${directCnt} 条` : `共 ${directList.length} 条`}）</div>
+    <table>
+      <thead><tr><th>所属分类</th><th>类型</th><th>冲突资源路径</th><th>冲突对象 Mod</th></tr></thead>
+      <tbody>${directRows}</tbody>
+    </table>
+  ` : "";
+
+  const convList = r.convertible_overlaps || [];
+  const convRows = convList.slice(0, 15).map(it =>
+    `<tr><td>${esc(it.module_label || "共享表")}</td><td><code>${esc(it.kind)}</code></td><td><code>${esc(it.name)}</code></td><td>${esc(it.other_display || it.other_mod || "")}</td></tr>`
+  ).join("");
+  const convDetailsHtml = convList.length ? `
+    <details style="margin-top:2px;">
+      <summary style="cursor:pointer; color:var(--accent-2); font-size:12px; font-weight:600;">▸ 查看可自动合并共享表示例（前 ${Math.min(15, convList.length)} 条，共 ${convCnt} 条）</summary>
+      <table>
+        <thead><tr><th>所属分类</th><th>类型</th><th>共享表路径</th><th>涉及 Mod</th></tr></thead>
+        <tbody>${convRows}</tbody>
+      </table>
+    </details>
+  ` : "";
+
+  return `
+    <div class="conflict-detail-box">
+      <div class="conflict-explain">${explains.join("")}</div>
+      ${modTableHtml}
+      ${directTableHtml}
+      ${convDetailsHtml}
     </div>
   `;
+}
+
+function toggleConflictDetail(idx) {
+  const row = document.getElementById("conflict_detail_" + idx);
+  const btn = document.getElementById("conflict_toggle_" + idx);
+  if (!row) return;
+  const open = row.classList.contains("hidden");
+  row.classList.toggle("hidden", !open);
+  if (btn) btn.textContent = open ? "▾ 收起明细" : "▸ 展开明细";
+}
+
+function filterConflictRows(kind) {
+  conflictFilter = kind || "all";
+  renderConflictBatchReport();
+}
+
+function renderConflictBatchReport() {
+  const el = document.getElementById("conflict_result");
+  const results = lastConflictResults || [];
+  const directItems = results.filter(r => conflictLevel(r) === "direct");
+  const autoItems = results.filter(r => conflictLevel(r) === "auto");
+  const cleanItems = results.filter(r => conflictLevel(r) === "clean");
+
+  const sorted = [...directItems, ...autoItems, ...cleanItems];
+  const filtered = conflictFilter === "all" ? sorted : sorted.filter(r => conflictLevel(r) === conflictFilter);
+
+  const rowsHtml = filtered.map((r, idx) => {
+    const lvl = conflictLevel(r);
+    const typ = r.file_type === "fbproject" ? `<span class="tag-fbproj">fbproject</span>` : `<span class="tag-fbmod">fbmod</span>`;
+    let badge = `<span class="tag-on">✓ 无冲突</span>`;
+    if (lvl === "auto") badge = `<span class="tag-auto">⚡ 可自动合并(${r.convertible_overlap_count})</span>`;
+    else if (lvl === "direct") badge = `<span class="tag-err">⚠ 直接冲突(${r.direct_overlap_count})</span>`;
+    const toggleBtn = lvl === "clean"
+      ? `<span class="muted">—</span>`
+      : `<button type="button" id="conflict_toggle_${idx}" class="btn-ghost" style="padding:3px 8px; font-size:11.5px;" onclick="toggleConflictDetail(${idx})">▸ 展开明细</button>`;
+    const detailRow = lvl === "clean" ? "" : `<tr id="conflict_detail_${idx}" class="conflict-detail-row hidden"><td colspan="4">${renderConflictDetailHtml(r)}</td></tr>`;
+    return `
+      <tr>
+        <td>${typ} ${esc(r.input_display)}</td>
+        <td>${badge}</td>
+        <td style="font-size:11.5px;">${renderConflictBrief(r)}</td>
+        <td style="white-space:nowrap;">${toggleBtn}</td>
+      </tr>
+      ${detailRow}
+    `;
   }).join("");
+
+  const hasNonClean = directItems.length > 0 || autoItems.length > 0;
+  const activeCls = k => conflictFilter === k ? " active" : "";
+  const dupBanner = buildDupGroupsHtml(lastDupGroups);
+
+  el.innerHTML = `
+    ${dupBanner}
+    <div class="conflict-summary-grid">
+      <div class="conflict-stat ok"><strong>✓ ${cleanItems.length} 个无冲突</strong>可直接放入 Mod Manager</div>
+      <div class="conflict-stat auto"><strong>⚡ ${autoItems.length} 个仅共享表重叠</strong>无真冲突，拆分/融合后自动合并</div>
+      <div class="conflict-stat err"><strong>⚠ ${directItems.length} 个有直接覆盖冲突</strong>点「展开明细」看具体哪个 Mod/文件</div>
+    </div>
+    <div class="conflict-filter-bar">
+      <button type="button" class="conflict-filter-pill${activeCls("all")}" onclick="filterConflictRows('all')">全部 (${results.length})</button>
+      <button type="button" class="conflict-filter-pill${activeCls("direct")}" onclick="filterConflictRows('direct')">⚠ 直接冲突 (${directItems.length})</button>
+      <button type="button" class="conflict-filter-pill${activeCls("auto")}" onclick="filterConflictRows('auto')">⚡ 可自动合并 (${autoItems.length})</button>
+      <button type="button" class="conflict-filter-pill${activeCls("clean")}" onclick="filterConflictRows('clean')">✓ 无冲突 (${cleanItems.length})</button>
+      <span class="muted" style="margin-left:auto;">共 ${results.length} 个待处理 Mod</span>
+    </div>
+    <table>
+      <thead><tr><th>待处理 Mod</th><th>结论</th><th>摘要（涉及 Mod / 分类）</th><th>详情</th></tr></thead>
+      <tbody>${rowsHtml || `<tr><td colspan="4" class="muted" style="text-align:center; padding:14px;">当前筛选下没有项目。</td></tr>`}</tbody>
+    </table>
+    <div class="row-actions">
+      ${cleanItems.length ? `<button type="button" class="btn-ok" onclick="copyCleanToManager()">复制全部 ${cleanItems.length} 个无冲突项到 Mod Manager 目录</button>` : ""}
+      ${hasNonClean ? `<button type="button" class="btn-primary" onclick="switchView('split'); inspectMod();">去 Mod 拆分 →</button><button type="button" onclick="switchView('fuse'); inspectMod();">去 Mod 融合 →</button>` : ""}
+    </div>
+  `;
 }
 
 async function checkConflicts() {
@@ -2435,78 +2636,64 @@ async function checkConflicts() {
   const compare_mode = document.querySelector('input[name="cmp_mode"]:checked').value;
   const compare_dir = document.getElementById("compare_dir").value.trim();
   const compare_files = Array.from(selectedComparePaths);
-  if (!inputs.length) { alert("请先选择待处理的 Mod 文件夹并勾选，或选择单个 Mod。"); return; }
+  if (!inputs.length) { alert("请先在「待处理 Mod」中选择文件夹并勾选，或选择单个文件。"); return; }
   if ((compare_mode === "all" || compare_mode === "default" || compare_mode === "selected") && !mods_dir && !manager_dir) {
-    alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」"); return;
+    openEnvModal();
+    alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」");
+    return;
   }
   const el = document.getElementById("conflict_result");
-  el.innerHTML = `<div class="muted" style="margin-top:8px;">正在对 ${inputs.length} 个文件进行冲突体检...</div>`;
+  el.innerHTML = `<div class="banner banner-info">正在检查 ${inputs.length} 个待处理 Mod 是否与已启用 Mod 冲突...</div>`;
   try {
     const res = await api("/api/check_conflicts", "POST", {
       inputs, mods_dir, moddata_dir, manager_dir, compare_mode, compare_dir, compare_files
     });
     lastCleanFiles = res.clean_files || [];
     const results = res.results || [res];
+    lastConflictResults = results;
+    lastDupGroups = res.duplicate_version_groups || [];
+    conflictFilter = "all";
+    const dupBannerSingle = buildDupGroupsHtml(lastDupGroups);
     if (results.length === 1) {
       const r = results[0];
-      const warnNote = r.parse_warning ? `<div class="muted" style="margin-top:4px;">注意：${esc(r.parse_warning)}</div>` : "";
-      if (r.is_clean) {
+      const lvl = conflictLevel(r);
+      if (lvl === "clean") {
         const isProj = r.file_type === "fbproject";
+        const warnNote = r.parse_warning ? `<div class="muted" style="margin-top:4px;">注意：${esc(r.parse_warning)}</div>` : "";
         el.innerHTML = `
+          ${dupBannerSingle}
           <div class="banner banner-ok">
-            <strong>无冲突：</strong>${esc(r.input_display)}（${isProj ? "fbproject 工程" : "fbmod"}）与已比对的 ${r.checked_mod_count} 个 Mod 无冲突。
-            ${isProj ? "配置 Frosty Editor 与游戏目录后可一键导出放入 Mod Manager。" : "你可以不拆包，直接放入 Mod Manager 模组目录！"}
+            <strong>✓ 无冲突：</strong>${esc(r.input_display)}（${isProj ? "fbproject 工程" : "fbmod"}）与已比对的 ${r.checked_mod_count} 个 Mod 无冲突。
+            ${isProj ? "配置 Frosty Editor 与游戏目录后可一键导出放入 Mod Manager。" : "你可以不拆分，直接放入 Mod Manager 模组目录！"}
             ${warnNote}
             <div class="row-actions">
-              <button class="btn-ok" onclick="copyCleanToManager()">${isProj ? "导出并复制到 Mod Manager 目录" : "无需拆包，直接复制到 Mod Manager 目录"}</button>
-              <button onclick="inspectMod()">仍要按模块拆分</button>
+              <button type="button" class="btn-ok" onclick="copyCleanToManager()">${isProj ? "导出并复制到 Mod Manager 目录" : "直接复制到 Mod Manager 目录"}</button>
+              <button type="button" onclick="switchView('split')">仍要去 Mod 拆分 →</button>
             </div>
           </div>
         `;
       } else {
-        const rows = (r.conflicting_mods || []).map(cm =>
-          `<tr><td>${esc(cm.display)}</td><td>${cm.convertible_count}</td><td>${cm.direct_count}</td></tr>`
-        ).join("");
+        const head = lvl === "auto"
+          ? `<div class="banner banner-info"><strong>⚡ 无真冲突（仅共享表重叠 ${r.convertible_overlap_count} 处）：</strong>${esc(r.input_display)} 与已比对的 ${r.checked_mod_count} 个 Mod 只有公共共享表重叠，拆分或融合后会自动合并。</div>`
+          : `<div class="banner banner-warn"><strong>⚠ 发现直接覆盖冲突 ${r.direct_overlap_count} 处${r.convertible_overlap_count ? `（另有可自动合并共享表 ${r.convertible_overlap_count} 处）` : ""}：</strong>请查看下方明细决定拆分、融合或二选一。</div>`;
         el.innerHTML = `
-          <div class="banner banner-warn">
-            <strong>检测到冲突：</strong>共比对 ${r.checked_mod_count} 个 Mod；可合并共享表冲突 <strong>${r.convertible_overlap_count}</strong> 处，
-            直接覆盖冲突 <strong>${r.direct_overlap_count}</strong> 处。${warnNote}
-            <table>
-              <thead><tr><th>冲突 Mod（文件名 + 标题）</th><th>可合并共享表</th><th>直接覆盖</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <div class="row-actions">
-              <button class="btn-primary" onclick="inspectMod(); scrollToEl('card_split')">下一步：扫描模块内容 →</button>
-            </div>
+          ${dupBannerSingle}
+          ${head}
+          <div style="margin-top:8px;">${renderConflictDetailHtml(r)}</div>
+          <div class="row-actions">
+            <button type="button" class="btn-primary" onclick="switchView('split'); inspectMod();">去 Mod 拆分 →</button>
+            <button type="button" onclick="switchView('fuse'); inspectMod();">去 Mod 融合 →</button>
           </div>
         `;
       }
     } else {
-      const rows = results.map(r => {
-        const status = r.is_clean ? `<span class="tag-on">无冲突</span>` : `<span class="tag-warn">冲突(${r.convertible_overlap_count + r.direct_overlap_count})</span>`;
-        const typ = r.file_type === "fbproject" ? `<span class="tag-fbproj">fbproject</span>` : `<span class="tag-fbmod">fbmod</span>`;
-        return `<tr><td>${typ} ${esc(r.input_display)}</td><td>${status}</td><td>${r.convertible_overlap_count}</td><td>${r.direct_overlap_count}</td></tr>`;
-      }).join("");
-      const hasConflicts = lastCleanFiles.length < results.length;
-      el.innerHTML = `
-        <div class="banner ${!hasConflicts ? "banner-ok" : "banner-warn"}">
-          <strong>批量体检完成：</strong>共 ${results.length} 个文件，其中 <strong>${lastCleanFiles.length}</strong> 个无冲突。
-          <table>
-            <thead><tr><th>待处理的 Mod</th><th>状态</th><th>可合并共享表</th><th>直接覆盖</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-          <div class="row-actions">
-            ${lastCleanFiles.length ? `<button class="btn-ok" onclick="copyCleanToManager()">复制全部 ${lastCleanFiles.length} 个无冲突项到 Mod Manager 目录</button>` : ""}
-            ${hasConflicts ? `<button class="btn-primary" onclick="inspectMod(); scrollToEl('card_split')">下一步：扫描模块内容 →</button>` : ""}
-          </div>
-        </div>
-      `;
+      renderConflictBatchReport();
     }
-    conflictChecked = true;
-    conflictAllClean = (lastCleanFiles.length === results.length && results.length > 0);
-    updateFlowGuide();
+    const directCnt = results.filter(r => conflictLevel(r) === "direct").length;
+    const autoCnt = results.filter(r => conflictLevel(r) === "auto").length;
+    logMsg(`冲突检查完成：共 ${results.length} 个待处理 Mod（无冲突 ${lastCleanFiles.length}、可自动合并 ${autoCnt}、直接冲突 ${directCnt}）。`);
   } catch (e) {
-    el.innerHTML = `<div class="banner banner-err">体检失败：${esc(e.message)}</div>`;
+    el.innerHTML = `<div class="banner banner-err">冲突检查失败：${esc(e.message)}</div>`;
   }
 }
 
@@ -2530,47 +2717,51 @@ async function copyCleanToManager() {
   }
 }
 
+// ---- Content Analysis (Inspect) & Module Selection ----
 async function inspectMod() {
-  const inputs = getActiveInputs();
-  if (!inputs.length) { alert("请先选择待处理的 Mod 文件夹并勾选，或选择单个 Mod。"); return; }
-  document.getElementById("inspect_summary").textContent = `正在扫描 ${inputs.length} 个文件的模块内容...`;
+  const inputs = getModeTargetInputs();
+  if (!inputs.length) {
+    alert(activeView === "fuse"
+      ? "请先选择要融合的 Mod（在「待处理 Mod」或「已启用 Mod」中至少勾选 1 个）。"
+      : "请先在「待处理 Mod」中选择文件夹并勾选，或选择单个 Mod。");
+    return;
+  }
+  document.getElementById("inspect_summary").textContent = `正在分析 ${inputs.length} 个 Mod 的包含内容...`;
   document.getElementById("modules_grid").innerHTML = "";
   document.getElementById("coupling_warn").innerHTML = "";
   try {
     inspectData = await api("/api/inspect", "POST", { inputs });
     const ct = inspectData.convertible_tables;
     const countLabel = inspectData.item_count && inspectData.item_count > 1
-      ? `已合并扫描 ${inspectData.item_count} 个文件`
-      : `已扫描：${inspectData.filename} (${inspectData.title || ""})`;
+      ? `已汇总分析 ${inspectData.item_count} 个 Mod`
+      : `已分析：${inspectData.filename} (${inspectData.title || ""})`;
     document.getElementById("inspect_summary").textContent =
       `${countLabel} | 总记录 ${inspectData.total_records} | ${fmtMB(inspectData.total_bytes)} | ` +
-      `可合并表：兵种/网表/队伍=${ct.kits_netreg}、菜单=${ct.uiweaponmetadata}、材质变体=${ct.mvdb}、关卡=${ct.level}、本地化=${ct.loc}、动画库=${ct.ant}`;
+      `可自动合并表：兵种/网表/队伍=${ct.kits_netreg}、菜单=${ct.uiweaponmetadata}、材质变体=${ct.mvdb}、关卡=${ct.level}、本地化=${ct.loc}、动画库=${ct.ant}`;
 
     const warns = [];
     if (inspectData.hard_coupled_dependencies && inspectData.hard_coupled_dependencies.length) {
       warns.push(inspectData.hard_coupled_dependencies
-        .map(h => `<li>${esc(h.from_label)} → ${esc(h.to_label)}（${h.count} 条新增硬引用）</li>`).join(""));
+        .map(h => `<li>${esc(h.from_label)} → ${esc(h.to_label)}（${h.count} 条新建依赖）</li>`).join(""));
     }
     if (warns.length) {
       document.getElementById("coupling_warn").innerHTML = `
         <div class="banner banner-warn">
-          <strong>跨模块硬耦合提示：</strong>单独勾选以下源模块时，工具会自动带上必需的新增依赖以防进图报错（不会混入对已有资产的修改）：
+          <strong>跨模块依赖提示：</strong>单独勾选以下分类时，工具会自动带上必需的新建资源以防进图闪退/静音（不会混入对原版内容的修改；点右上角「0~7 分类与依赖说明」可看例子）：
           <ul style="margin:6px 0 0 18px; padding:0;">${warns.join("")}</ul>
         </div>
       `;
     }
     renderModuleCards();
-    updateFlowGuide();
+    logMsg(`包含内容分析完成：${countLabel}（${inspectData.total_records} 条记录）。`);
   } catch (e) {
     document.getElementById("inspect_summary").textContent = "";
-    alert("扫描失败：" + e.message);
+    alert("分析失败：" + e.message);
   }
 }
 
 function renderModuleCards() {
   if (!inspectData) return;
-  const guideEl = document.getElementById("module_guide_details");
-  if (guideEl) guideEl.open = false;
   const grid = document.getElementById("modules_grid");
   grid.innerHTML = inspectData.modules.map(m => {
     const isFallback = m.key === "features";
@@ -2602,7 +2793,6 @@ function renderModuleCards() {
 function onParentToggle(key) {
   const checked = document.querySelector(`.mod-check[data-key="${key}"]`).checked;
   if (checked) document.querySelectorAll(`.sub-check[data-parent="${key}"]`).forEach(el => { el.checked = false; });
-  updateFlowGuide();
 }
 function onSubToggle(parent) {
   const anySub = Array.from(document.querySelectorAll(`.sub-check[data-parent="${parent}"]`)).some(el => el.checked);
@@ -2610,12 +2800,10 @@ function onSubToggle(parent) {
     const pEl = document.querySelector(`.mod-check[data-key="${parent}"]`);
     if (pEl) pEl.checked = false;
   }
-  updateFlowGuide();
 }
 function selectAllPrimary(val) {
   document.querySelectorAll(".mod-check").forEach(el => { el.checked = val; });
   if (val) document.querySelectorAll(".sub-check").forEach(el => { el.checked = false; });
-  updateFlowGuide();
 }
 function collectSelectedModules() {
   const mods = [];
@@ -2624,19 +2812,18 @@ function collectSelectedModules() {
   return mods;
 }
 
+// ---- Export Base Assets & Run Split / Fuse ----
 async function exportBaseAssets() {
-  const envEl = document.getElementById("env_details");
-  if (envEl) envEl.open = true;
+  openEnvModal();
   const statusEl = document.getElementById("export_base_status");
-  const inputs = getActiveInputs();
+  const inputs = getModeTargetInputs();
   let base_dir = document.getElementById("base_dir").value.trim();
   const frosty_dir = document.getElementById("frosty_dir").value.trim();
   const game_dir = document.getElementById("game_dir").value.trim();
   if (!inputs.length) {
-    if (statusEl) {
-      statusEl.innerHTML = `<div class="banner banner-warn">请先在下方「1 待处理的 Mod」中选择至少一个 .fbmod 或文件夹（用于分析需要导出哪些原版资产）。</div>`;
-    }
-    alert("请先在下方「1 待处理的 Mod」中选择至少一个 .fbmod 或文件夹（用于分析需要导出哪些原版资产）。");
+    const msg = "请先在主界面勾选至少一个 Mod（用于分析需要导出哪些原版资产）。";
+    if (statusEl) statusEl.innerHTML = `<div class="banner banner-warn">${msg}</div>`;
+    alert(msg);
     return;
   }
   if (!base_dir) {
@@ -2650,11 +2837,11 @@ async function exportBaseAssets() {
   const btnExp = document.getElementById("btn_export_base");
   btnExp.disabled = true;
   btnExp.textContent = "正在导出...";
-  document.getElementById("btn_split").disabled = true;
-  document.getElementById("split_reminder").innerHTML = "";
+  document.getElementById("btn_primary_action").disabled = true;
   document.getElementById("log_box").textContent = "正在启动原版资产检查与导出...";
+  updateLogLatest("正在启动原版资产检查与导出...");
   if (statusEl) {
-    statusEl.innerHTML = `<div class="banner" style="background:#f0f9ff;border-color:#bae6fd;color:#0369a1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>正在扫描 ${inputs.length} 个文件并检查原版资产缓存...</span><button type="button" class="btn-ghost" onclick="scrollToEl('log_box')">查看完整日志</button></div>`;
+    statusEl.innerHTML = `<div class="banner banner-info" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>正在分析 ${inputs.length} 个 Mod 并检查原版资产缓存...</span><button type="button" class="btn-ghost" onclick="toggleLogDrawer(true)">展开日志</button></div>`;
   }
   try {
     const manager_dir = document.getElementById("manager_dir").value.trim();
@@ -2665,49 +2852,60 @@ async function exportBaseAssets() {
     activeJobAction = "";
     btnExp.disabled = false;
     btnExp.textContent = "一键导出原版资产";
-    document.getElementById("btn_split").disabled = false;
-    if (statusEl) {
-      statusEl.innerHTML = `<div class="banner banner-err"><strong>启动导出失败：</strong>${esc(e.message)}</div>`;
-    }
+    document.getElementById("btn_primary_action").disabled = false;
+    if (statusEl) statusEl.innerHTML = `<div class="banner banner-err"><strong>启动导出失败：</strong>${esc(e.message)}</div>`;
     alert("启动导出失败：" + e.message);
   }
 }
 
 async function startSplit() {
+  const output_mode = activeView === "fuse" ? "fuse" : "split";
   const inputs = getActiveInputs();
+  const compare_files = output_mode === "fuse" ? Array.from(selectedComparePaths) : [];
+  const targetInputs = getModeTargetInputs();
   const base_dir = document.getElementById("base_dir").value.trim();
   const out_dir = document.getElementById("out_dir").value.trim();
   const frosty_dir = document.getElementById("frosty_dir").value.trim();
   const game_dir = document.getElementById("game_dir").value.trim();
-  const shared_policy = document.getElementById("shared_policy").value;
+  const shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   const no_features = document.getElementById("no_features").checked;
-  const output_mode = document.getElementById("output_mode").value;
   const fuse_name = document.getElementById("fuse_name").value.trim() || "Fused";
   const max_part_mb = parseInt(document.getElementById("max_part_mb").value || "0", 10) || 0;
   const modules = collectSelectedModules();
-  if (!inputs.length || !base_dir || !out_dir) {
-    alert("请先填写：待处理的 Mod（文件夹或单个文件）、原版资产对照缓存目录、拆分后新 Mod 保存目录。");
+  if (!targetInputs.length) {
+    alert(output_mode === "fuse"
+      ? "请先选择要融合的 Mod（在「待处理 Mod」或「已启用 Mod」中至少勾选 1 个）。"
+      : "请先在「待处理 Mod」中选择文件夹并勾选，或选择单个文件。");
+    return;
+  }
+  if (!base_dir || !out_dir) {
+    openEnvModal();
+    alert("请先在「环境路径与原版资产」中配置：原版资产对照缓存目录、输出保存目录。");
     return;
   }
   if (!modules.length) {
-    alert("请至少勾选 1 个要拆出的模块（或先点击「扫描模块内容」）。");
+    alert("请先点击「分析包含内容」并至少勾选 1 个模块。");
     return;
   }
   await savePrefs();
   activeJobAction = "split";
   document.getElementById("btn_export_base").disabled = true;
-  document.getElementById("btn_split").disabled = true;
+  document.getElementById("btn_primary_action").disabled = true;
   document.getElementById("split_reminder").innerHTML = "";
   document.getElementById("split_outputs").innerHTML = "";
-  document.getElementById("log_box").textContent = output_mode === "fuse" ? "正在启动多包融合任务..." : "正在启动批量拆包任务...";
+  const startMsg = output_mode === "fuse"
+    ? `正在启动 Mod 融合任务（待处理 ${inputs.length} 个 + 已启用 ${compare_files.length} 个，去重后共 ${targetInputs.length} 个）...`
+    : "正在启动 Mod 拆分任务...";
+  document.getElementById("log_box").textContent = startMsg;
+  updateLogLatest(startMsg);
   try {
-    await api("/api/split", "POST", { inputs, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, max_part_mb });
+    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, max_part_mb });
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
     activeJobAction = "";
     document.getElementById("btn_export_base").disabled = false;
-    document.getElementById("btn_split").disabled = false;
+    document.getElementById("btn_primary_action").disabled = false;
     alert("启动任务失败：" + e.message);
   }
 }
@@ -2716,13 +2914,14 @@ async function pollStatus() {
   try {
     const st = await api("/api/status");
     const logs = st.logs || [];
-    document.getElementById("log_box").textContent = logs.join("\n");
     const box = document.getElementById("log_box");
+    box.textContent = logs.join("\n");
     box.scrollTop = box.scrollHeight;
+    updateLogLatest(logs.length ? logs[logs.length - 1] : "就绪。");
     const statusEl = document.getElementById("export_base_status");
     if (st.running && activeJobAction === "export_base" && statusEl) {
       const latest = logs.length ? logs[logs.length - 1] : "正在导出原版资产...";
-      statusEl.innerHTML = `<div class="banner" style="background:#f0f9ff;border-color:#bae6fd;color:#0369a1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>${esc(latest)}</span><button type="button" class="btn-ghost" onclick="scrollToEl('log_box')">查看完整日志</button></div>`;
+      statusEl.innerHTML = `<div class="banner banner-info" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>${esc(latest)}</span><button type="button" class="btn-ghost" onclick="toggleLogDrawer(true)">展开日志</button></div>`;
     }
     if (!st.running) {
       const finishedAction = activeJobAction;
@@ -2732,38 +2931,34 @@ async function pollStatus() {
       const btnExp = document.getElementById("btn_export_base");
       btnExp.disabled = false;
       btnExp.textContent = "一键导出原版资产";
-      document.getElementById("btn_split").disabled = false;
+      const mainBtn = document.getElementById("btn_primary_action");
+      mainBtn.disabled = false;
+      updateViewUI();
       if (st.status === "done" && st.report) {
         if (st.report.action === "export_base") {
-          if (st.report.base_dir) {
-            document.getElementById("base_dir").value = st.report.base_dir;
-          }
+          if (st.report.base_dir) document.getElementById("base_dir").value = st.report.base_dir;
           if (st.report.frosty_dir && !document.getElementById("frosty_dir").value.trim()) {
             document.getElementById("frosty_dir").value = st.report.frosty_dir;
           }
           if (st.report.base_dir || st.report.frosty_dir) savePrefs();
           const modeTxt = st.report.reused_all ? "全部已存在，已自动复用（跳过重复导出）" : "增量导出完成，已自动记住此目录";
-          const okHtml = `<div class="banner banner-ok"><strong>原版资产准备就绪：</strong><code>${esc(st.report.base_dir)}</code>（${modeTxt}），现在可以直接进行冲突体检或拆包导出。</div>`;
+          const okHtml = `<div class="banner banner-ok"><strong>原版资产准备就绪：</strong><code>${esc(st.report.base_dir)}</code>（${modeTxt}）。</div>`;
           document.getElementById("split_reminder").innerHTML = okHtml;
           if (statusEl) statusEl.innerHTML = okHtml;
-          updateFlowGuide();
         } else {
           renderSplitResult(st.report);
         }
       } else if (st.status === "error") {
         const errMsg = String(st.error || "");
+        toggleLogDrawer(true);
         const errHtml = `<div class="banner banner-err"><strong>任务失败：</strong>${esc(errMsg)}</div>`;
         document.getElementById("split_reminder").innerHTML = errHtml;
         if (finishedAction === "export_base" && statusEl) {
           let actionBtn = "";
           if (errMsg.includes("Frosty Editor")) {
             actionBtn = `<div class="row-actions"><button type="button" onclick="browse('dir','frosty_dir')">选择 Frosty Editor 目录</button></div>`;
-            const fd = document.getElementById("frosty_dir");
-            if (fd) fd.focus();
           } else if (errMsg.includes("游戏目录")) {
             actionBtn = `<div class="row-actions"><button type="button" onclick="browse('dir','game_dir')">选择游戏目录</button></div>`;
-            const gd = document.getElementById("game_dir");
-            if (gd) gd.focus();
           }
           statusEl.innerHTML = `<div class="banner banner-err"><strong>任务失败：</strong>${esc(errMsg)}${actionBtn}</div>`;
         }
@@ -2773,8 +2968,6 @@ async function pollStatus() {
 }
 
 function renderSplitResult(r) {
-  splitFinished = true;
-  updateFlowGuide();
   const rem = r.post_split_reminder || "";
   const skip = (r.skipped_projects || []).length
     ? `<div class="banner banner-warn">已跳过 ${r.skipped_projects.length} 个未配置 Frosty Editor / 游戏目录的 .fbproject 工程：${esc(r.skipped_projects.join("、"))}</div>`
@@ -2831,12 +3024,12 @@ function renderSplitResult(r) {
 
 async function openOutDir() {
   const path = document.getElementById("out_dir").value.trim();
-  if (!path) return;
+  if (!path) { openEnvModal(); return; }
   try { await api("/api/open_dir", "POST", { path }); } catch (e) { alert(e.message); }
 }
 async function openModsDir() {
   const path = document.getElementById("mods_dir").value.trim();
-  if (!path) return;
+  if (!path) { openEnvModal(); return; }
   try { await api("/api/open_dir", "POST", { path }); } catch (e) { alert(e.message); }
 }
 
@@ -2844,7 +3037,7 @@ loadPrefs();
 </script>
 
 <!-- Pure-Chinese built-in file/folder picker modal -->
-<div id="fs_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeFsPicker('')">
+<div id="fs_modal" class="modal-backdrop hidden" style="z-index:1100;" onclick="if (event.target === this) closeFsPicker('')">
   <div class="modal-box">
     <div class="modal-head">
       <div class="modal-title-wrap">
@@ -2911,6 +3104,21 @@ def _extract_inputs(body: dict) -> list[Path]:
     if single and str(single).strip():
         return [Path(str(single).strip())]
     return []
+
+
+def _merge_unique_paths(primary: list[Path], extra: list[Path]) -> list[Path]:
+    seen: set[str] = set()
+    merged: list[Path] = []
+    for p in (*primary, *extra):
+        try:
+            key = str(p.resolve()).casefold()
+        except OSError:
+            key = str(p).casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(p)
+    return merged
 
 
 def _aggregate_inspections(items: list[dict]) -> dict:
@@ -3075,16 +3283,29 @@ def make_handler(job: JobState):
                     )
                     results = [split_mod.check_mod_conflicts(ip, targets) for ip in inputs]
                     clean_files = [r["input"] for r in results if r["is_clean"]]
+                    pending_meta = [
+                        {"path": r["input"], "filename": r["input_filename"], "title": r.get("input_title", ""), "source": "pending"}
+                        for r in results
+                    ]
+                    existing_meta = [
+                        {"path": m["path"], "filename": m["filename"], "title": m.get("title", ""), "source": "existing"}
+                        for m in (results[0].get("checked_mods", []) if results else [])
+                    ]
+                    if not existing_meta and targets:
+                        existing_meta = [{"path": str(tp), "filename": tp.name, "title": "", "source": "existing"} for tp in targets]
+                    dup_groups = split_mod.detect_mod_version_duplicates(pending_meta, existing_meta)
                     if len(results) == 1:
                         payload = dict(results[0])
                         payload["results"] = results
                         payload["clean_files"] = clean_files
+                        payload["duplicate_version_groups"] = dup_groups
                         self._send_json(200, payload)
                     else:
                         self._send_json(200, {
                             "is_clean": len(clean_files) == len(results),
                             "results": results,
                             "clean_files": clean_files,
+                            "duplicate_version_groups": dup_groups,
                         })
                     return
 
@@ -3210,6 +3431,7 @@ def make_handler(job: JobState):
 
                 if path == "/api/split":
                     inputs = _extract_inputs(body)
+                    compare_files = [Path(x) for x in (body.get("compare_files") or []) if str(x).strip()]
                     raw_base_dir = str(body.get("base_dir", "")).strip()
                     raw_out_dir = str(body.get("out_dir", "")).strip()
                     if not raw_base_dir:
@@ -3224,21 +3446,29 @@ def make_handler(job: JobState):
                     game_dir = Path(body["game_dir"]) if body.get("game_dir") else None
                     modules = body.get("modules")
                     no_features = bool(body.get("no_features", False))
-                    shared_policy = str(body.get("shared_policy", "duplicate"))
+                    shared_policy = "shared" if str(body.get("shared_policy", "duplicate")) == "shared" else "duplicate"
                     output_mode = "fuse" if (body.get("output_mode") == "fuse" or body.get("fuse")) else "split"
                     fuse_name = str(body.get("fuse_name", "Fused")).strip() or "Fused"
                     try:
                         max_part_mb = max(0, int(body.get("max_part_mb", 0) or 0))
                     except (TypeError, ValueError):
                         max_part_mb = 0
-                    if not inputs:
+                    fuse_targets = _merge_unique_paths(inputs, compare_files) if output_mode == "fuse" else []
+                    if output_mode == "fuse" and not fuse_targets:
+                        self._send_json(400, {"error": "未选择任何要融合的 Mod（请在第 1 步勾选待处理 Mod 或在第 2 步勾选已有 Mod）"})
+                        return
+                    if output_mode != "fuse" and not inputs:
                         self._send_json(400, {"error": "未选择任何待处理的 Mod"})
                         return
                     if not modules:
                         self._send_json(400, {"error": "未选择任何模块"})
                         return
                     parsed_mods = split_mod.parse_module_selection(modules)
-                    start_label = f"开始多包融合：{len(inputs)} 个 Mod -> 7 类包 ({fuse_name})" if output_mode == "fuse" else f"开始批量拆包：{len(inputs)} 个文件 -> 模块 {','.join(parsed_mods)}"
+                    start_label = (
+                        f"开始 Mod 融合：待处理 {len(inputs)} 个 + 选中已有 {len(compare_files)} 个（去重后共 {len(fuse_targets)} 个） -> 7 类包 ({fuse_name})"
+                        if output_mode == "fuse"
+                        else f"开始 Mod 拆分：{len(inputs)} 个文件 -> 模块 {','.join(parsed_mods)}"
+                    )
                     if not job.start(start_label):
                         self._send_json(409, {"error": "已有拆包任务正在运行"})
                         return
@@ -3248,16 +3478,24 @@ def make_handler(job: JobState):
                             job.log(f"共享策略：{shared_policy}，忽略兜底包：{'是' if no_features else '否'}")
                             if output_mode == "fuse":
                                 job.log(f"融合模式：前缀={fuse_name}，单包上限={max_part_mb} MB（0=不限制）")
+                                job.log(f"融合范围：待处理 {len(inputs)} 个 + 第 2 步选中已有 {len(compare_files)} 个，去重后共 {len(fuse_targets)} 个 Mod")
+                                dup_fuse = split_mod.detect_mod_version_duplicates(
+                                    [{"path": str(p), "filename": p.name, "title": "", "source": "pending"} for p in inputs],
+                                    [{"path": str(p), "filename": p.name, "title": "", "source": "existing"} for p in compare_files],
+                                )
+                                for dg in dup_fuse:
+                                    names = " / ".join(f"[{it['source_label']}] {it['filename']}" for it in dg["items"])
+                                    job.log(f"[提示] 检测到同一 Mod 的多个版本（{dg['scope_label']}）：{names}，建议只保留其中 1 个版本。")
                                 skipped_projects: list[str] = []
                                 fbmod_inputs: list[Path] = []
                                 with tempfile.TemporaryDirectory(prefix="bf1_proj_fuse_") as td:
-                                    for idx, ip in enumerate(inputs, 1):
+                                    for idx, ip in enumerate(fuse_targets, 1):
                                         if ip.suffix.casefold() == ".fbproject":
                                             if not (frosty_dir and game_dir):
-                                                job.log(f"[{idx}/{len(inputs)}] 跳过工程 {ip.name}：请填写 Frosty Editor 目录与游戏目录以自动导出。")
+                                                job.log(f"[{idx}/{len(fuse_targets)}] 跳过工程 {ip.name}：请填写 Frosty Editor 目录与游戏目录以自动导出。")
                                                 skipped_projects.append(ip.name)
                                                 continue
-                                            job.log(f"[{idx}/{len(inputs)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
+                                            job.log(f"[{idx}/{len(fuse_targets)}] 正在编译导出工程 {ip.name} -> .fbmod ...")
                                             proj_td = Path(td) / f"proj_{idx}"
                                             proj_td.mkdir(parents=True, exist_ok=True)
                                             tmp_fbmod = proj_td / (ip.stem + ".fbmod")

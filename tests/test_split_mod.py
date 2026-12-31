@@ -1274,7 +1274,7 @@ class MultiModuleSplitTests(unittest.TestCase):
             try:
                 with opener.open(base_url + "/", timeout=5) as resp:
                     html = resp.read().decode("utf-8")
-                    self.assertIn("战地 1 Mod 冲突体检与多模块拆包工具", html)
+                    self.assertIn("战地 1 Mod 管理助手", html)
                     self.assertIn("selectAllCompareMods(true)", html)
                     self.assertIn("selectAllCompareMods(false)", html)
                     self.assertIn("全选", html)
@@ -2208,6 +2208,34 @@ class FuseModsTests(unittest.TestCase):
             self.assertEqual(set(outs.keys()), {"maps"})
             m_names = {r["name"] for r in split_mod.FbmodReader(Path(outs["maps"]["output"])).records}
             self.assertIn("localization/fs_zh_loc", m_names)
+
+
+    def test_detect_mod_version_duplicates(self):
+        pending = [
+            {"path": r"D:\in\AEK971-U7-0.4.0.fbmod", "filename": "AEK971-U7-0.4.0.fbmod", "title": "[0.4.0-Prototype] AEK-971"},
+            {"path": r"D:\in\BF1_士兵模型替换_v45.fbmod", "filename": "BF1_士兵模型替换_v45.fbmod", "title": "BF1 Models"},
+            {"path": r"D:\in\BF1_士兵模型替换_v44.fbmod", "filename": "BF1_士兵模型替换_v44.fbmod", "title": "BF1 Models"},
+            {"path": r"D:\in\白色Aruruka_Annihilator.fbmod", "filename": "白色Aruruka_Annihilator.fbmod", "title": "Ruruka White"},
+            {"path": r"D:\in\紫色Aruruka_Annihilator.fbmod", "filename": "紫色Aruruka_Annihilator.fbmod", "title": "Ruruka Purple"},
+        ]
+        existing = [
+            {"path": r"D:\mgr\AEK971-Prototype-0.3.0.fbmod", "filename": "AEK971-Prototype-0.3.0.fbmod", "title": "[0.3.0-Prototype] AEK-971"},
+            {"path": r"D:\mgr\12G 10发弹仓-一键换弹.fbmod", "filename": "12G 10发弹仓-一键换弹.fbmod", "title": "12G Fast Reload"},
+            {"path": r"D:\mgr\12G 10发弹仓.fbmod", "filename": "12G 10发弹仓.fbmod", "title": "12G 10rd"},
+        ]
+        groups = split_mod.detect_mod_version_duplicates(pending, existing)
+        self.assertEqual(len(groups), 2)
+        by_scope = {g["scope"]: g for g in groups}
+        self.assertIn("cross", by_scope)
+        self.assertEqual(
+            {it["filename"] for it in by_scope["cross"]["items"]},
+            {"AEK971-U7-0.4.0.fbmod", "AEK971-Prototype-0.3.0.fbmod"},
+        )
+        self.assertIn("pending_only", by_scope)
+        self.assertEqual(
+            {it["filename"] for it in by_scope["pending_only"]["items"]},
+            {"BF1_士兵模型替换_v45.fbmod", "BF1_士兵模型替换_v44.fbmod"},
+        )
 
 
 if __name__ == "__main__":
