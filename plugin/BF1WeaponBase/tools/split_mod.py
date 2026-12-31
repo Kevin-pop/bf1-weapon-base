@@ -2706,7 +2706,12 @@ def resolve_compare_targets(
 def _is_convertible_record(rec: dict) -> bool:
     nc = rec["name"].casefold()
     if rec["kind"] == "ebx":
-        return (not (rec.get("flags", 0) & 0x08)) and _is_shared_table_ebx(nc)
+        return (not (rec.get("flags", 0) & 0x08)) and (
+            _is_shared_table_ebx(nc)
+            or nc == "persistence/inventory/inventory"
+            or nc == "ui/metadata/uiweaponaccessorymetadata"
+            or rec.get("handler", 0) == H_TABLE
+        )
     if rec["kind"] == "res":
         return rec.get("res_type") == H_ANT
     return False
