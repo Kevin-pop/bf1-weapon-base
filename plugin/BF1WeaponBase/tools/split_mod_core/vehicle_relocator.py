@@ -1071,6 +1071,8 @@ class VehicleRegistryMounter:
         dest_path: str | Path,
         *,
         base_dir: str | Path | None = None,
+        faction_mode: str = "follow_mod",
+        target_factions: list[str] | None = None,
         title: str = "",
         author: str = "BF1WeaponBase VehicleRelocator",
         version: str = "1.0",
@@ -1080,6 +1082,7 @@ class VehicleRegistryMounter:
         """Materialize a relocated standalone vehicle as a valid additive-only Frosty v5 .fbmod."""
         from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
         from .ebx_codec import check_ebx_layout
+        from .relocator_mounter import build_vehicle_mount_specs
 
         dest = Path(dest_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1131,10 +1134,23 @@ class VehicleRegistryMounter:
                 "payload_bytes": stored,
             })
 
+        strat = self.registry.resolve(plan.vehicle_key, plan.new_blueprint_name)
+        stock_bundle_name = strat.stock_bundle_name(plan.vehicle_key)
+        mount_specs, mount_report = build_vehicle_mount_specs(
+            Path(base_dir) if base_dir is not None else None,
+            new_slug=plan.new_slug,
+            stock_bundle_name=stock_bundle_name,
+            new_bundle_name=plan.new_bundle_name,
+            faction_mode=faction_mode,
+            target_factions=target_factions,
+        )
+        specs.extend(mount_specs)
+
         mod_title = title.strip() or f"Standalone Vehicle - {plan.new_slug}"
         mod_desc = (
             f"Auto-relocated standalone vehicle '{plan.new_slug}' (from stock '{plan.vehicle_key}'). "
-            f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}."
+            f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}, "
+            f"{len(mount_specs)} bundle collection mount(s)."
         )
         details = [mod_title, author, "Vehicles", version, mod_desc, ""]
         slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
@@ -1151,4 +1167,7 @@ class VehicleRegistryMounter:
             "blueprint_bundle_synthesized": bb_synthesized,
             "shuffled_ebx": shuffled_ebx,
             "audit_passed": result.audit.passed,
+            "mounted_collections": mount_report["mounted_collections"],
+            "unmounted_custom_factions": mount_report["unmounted_custom_factions"],
+            "mount_skipped_reason": mount_report["skipped_reason"],
         }

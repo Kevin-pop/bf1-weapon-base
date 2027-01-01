@@ -3271,6 +3271,7 @@ async function runWeaponRelocate() {
     alert("请先点击「1. 扫描可搬迁武器」并至少勾选 1 把武器。");
     return;
   }
+  const base_dir = (document.getElementById("base_dir")?.value || "").trim();
   const out_dir = document.getElementById("out_dir").value.trim();
   if (!out_dir) {
     openEnvModal();
@@ -3309,6 +3310,7 @@ async function runWeaponRelocate() {
   try {
     await api("/api/weapon/relocate", "POST", {
       path: weaponScanData.path,
+      base_dir,
       out_dir,
       targets,
     });
@@ -3332,6 +3334,7 @@ function renderWeaponRelocateResult(rep) {
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>
         ${o.audit_passed ? `<span class="tag-on">✓ 零原版覆盖</span>` : `<span class="tag-err">审计异常</span>`}
+        ${(o.mounted_kits && o.mounted_kits.length) ? `<span class="tag-on" title="${esc(o.mounted_kits.join(", "))}">✓ 已挂载 ${o.mounted_kits.length} 个兵种表</span>` : `<span class="tag-warn" title="${esc(o.mount_skipped_reason || "未配置原版缓存或无解锁资产")}">未自动挂载兵种表</span>`}
         ${o.rid_odd_ok !== false ? `<span class="tag-auto">✓ RES 奇数 RID</span>` : `<span class="tag-err">RES RID 异常</span>`}
         ${(o.audio_chunks_registered || 0) > 0 ? `<span class="tag-auto">✓ 音频 Chunk 已注册 (${o.audio_chunks_registered})</span>` : ""}
         ${(o.shuffled_ebx && o.shuffled_ebx.length) ? `<span class="tag-err">乱序 ${o.shuffled_ebx.length}</span>` : `<span class="tag-auto">✓ 0 乱序</span>`}
@@ -3667,6 +3670,7 @@ function renderVehicleRelocateResult(rep) {
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>
         ${o.blueprint_bundle_synthesized ? `<span class="tag-on">✓ BlueprintBundle 已合成</span>` : `<span class="tag-warn">未合成 Bundle</span>`}
+        ${(o.mounted_collections && o.mounted_collections.length) ? `<span class="tag-on" title="${esc(o.mounted_collections.join(", "))}">✓ 已挂载 ${o.mounted_collections.length} 个载具集合</span>` : `<span class="tag-warn">未挂载载具集合</span>`}
         ${o.audit_passed ? `<span class="tag-on">✓ 零原版覆盖</span>` : `<span class="tag-err">审计异常</span>`}
         ${(o.shuffled_ebx && o.shuffled_ebx.length) ? `<span class="tag-err">乱序 ${o.shuffled_ebx.length}</span>` : `<span class="tag-auto">✓ 0 乱序</span>`}
       </td>

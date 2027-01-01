@@ -622,6 +622,11 @@ class WeaponRegistryMounter:
         result: WeaponRelocationResult,
         dest_path: str | Path,
         *,
+        base_dir: str | Path | None = None,
+        faction_mode: str = "all",
+        target_factions: list[str] | None = None,
+        class_mode: str = "follow_mod",
+        target_classes: list[str] | None = None,
         title: str = "",
         author: str = "BF1WeaponBase WeaponRelocator",
         version: str = "1.0",
@@ -631,6 +636,7 @@ class WeaponRegistryMounter:
         """Materialize a relocated standalone weapon as a valid additive-only Frosty v5 .fbmod."""
         from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
         from .ebx_codec import check_ebx_layout
+        from .relocator_mounter import build_weapon_kit_mount_specs
 
         dest = Path(dest_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -674,10 +680,23 @@ class WeaponRegistryMounter:
                 "payload_bytes": stored,
             })
 
+        mount_specs, mount_report = build_weapon_kit_mount_specs(
+            Path(base_dir) if base_dir is not None else None,
+            new_slug=plan.new_slug,
+            weapon_class=plan.weapon_class,
+            relocated_records=all_recs,
+            faction_mode=faction_mode,
+            target_factions=target_factions,
+            class_mode=class_mode,
+            target_classes=target_classes,
+        )
+        specs.extend(mount_specs)
+
         mod_title = _sanitize_fbmod_title(title, plan.new_slug)
         mod_desc = (
             f"Auto-relocated standalone weapon '{plan.new_slug}' (from stock '{plan.weapon_key}'). "
-            f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}."
+            f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}, "
+            f"{len(mount_specs)} kit table mount(s)."
         )
         details = [mod_title, author, "Weapons", version, mod_desc, ""]
         slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
@@ -701,4 +720,9 @@ class WeaponRegistryMounter:
             "audio_chunks_registered": int(result.stats.get("audio_chunks_registered", 0)),
             "streaming_chunks_preserved": int(result.stats.get("streaming_chunks_preserved", 0)),
             "shuffled_ebx": shuffled_ebx,
+            "mounted_kits": mount_report["mounted_kits"],
+            "mounted_unlocks": mount_report["mounted_unlocks"],
+            "unmounted_custom_factions": mount_report["unmounted_custom_factions"],
+            "unmounted_custom_classes": mount_report["unmounted_custom_classes"],
+            "mount_skipped_reason": mount_report["skipped_reason"],
         }

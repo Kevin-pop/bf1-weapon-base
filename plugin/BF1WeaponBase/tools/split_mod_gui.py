@@ -1843,25 +1843,32 @@ def make_handler(job: JobState):
                                     res,
                                     out_file,
                                     base_dir=base_dir,
+                                    faction_mode=fac_mode,
+                                    target_factions=fac_targets,
                                     title=title or f"Standalone Vehicle - {plan.new_slug}",
                                     version="1.0",
                                 )
-                                hook_path = _write_spawn_hook_sidecar(out_file, {
-                                    "kind": "vehicle",
-                                    "source_mod": mod_p.name,
-                                    "vehicle_key": sg.vehicle_key,
-                                    "new_slug": plan.new_slug,
-                                    "bundle_name": info["bundle_name"],
-                                    "faction_mode": fac_mode,
-                                    "target_factions": fac_targets,
-                                    "detected_factions": fallback_f,
-                                    "custom_factions": [x["code"] for x in mod_finfo["custom_factions"]],
-                                    "note": "阵营策略已记录；如含第三方 Mod 新增阵营，需按该阵营的出生池/TeamData 挂载。",
-                                })
+                                mounted_cols = info.get("mounted_collections") or []
+                                custom_unm = info.get("unmounted_custom_factions") or []
+                                hook_name = ""
+                                if custom_unm:
+                                    hook_path = _write_spawn_hook_sidecar(out_file, {
+                                        "kind": "vehicle",
+                                        "source_mod": mod_p.name,
+                                        "vehicle_key": sg.vehicle_key,
+                                        "new_slug": plan.new_slug,
+                                        "bundle_name": info["bundle_name"],
+                                        "faction_mode": fac_mode,
+                                        "target_factions": fac_targets,
+                                        "mounted_collections": mounted_cols,
+                                        "unmounted_custom_factions": custom_unm,
+                                        "note": "原版载具池已通过 TableHandler 自动追加；以下第三方自定义阵营请交给 AI 识别对应 Mod 后补充挂载。",
+                                    })
+                                    hook_name = hook_path.name
                                 _emit(
                                     f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
                                     f"BlueprintBundle={'已合成' if info['blueprint_bundle_synthesized'] else '未合成'}，"
-                                    f"阵营配置={hook_path.name}，"
+                                    f"自动挂载集合={len(mounted_cols)} 处，"
                                     f"审计={'通过' if info['audit_passed'] else '异常'}）"
                                 )
                                 outputs.append({
@@ -1877,7 +1884,9 @@ def make_handler(job: JobState):
                                     "shuffled_ebx": info["shuffled_ebx"],
                                     "faction_mode": fac_mode,
                                     "target_factions": fac_targets,
-                                    "spawn_hook_file": hook_path.name,
+                                    "mounted_collections": mounted_cols,
+                                    "unmounted_custom_factions": custom_unm,
+                                    "spawn_hook_file": hook_name,
                                 })
                             job.finish({
                                 "action": "vehicle_relocate",
@@ -1953,6 +1962,7 @@ def make_handler(job: JobState):
 
                 if path == "/api/weapon/relocate":
                     raw_p = str(body.get("path") or "").strip()
+                    raw_base_dir = str(body.get("base_dir") or "").strip()
                     raw_out_dir = str(body.get("out_dir") or "").strip()
                     targets = body.get("targets") or []
                     if not raw_p or not Path(raw_p).is_file():
@@ -1965,6 +1975,7 @@ def make_handler(job: JobState):
                         self._send_json(400, {"error": "请至少勾选 1 把要转独立包的武器"})
                         return
                     mod_p = Path(raw_p)
+                    wep_base_dir = Path(raw_base_dir) if raw_base_dir and Path(raw_base_dir).is_dir() else None
                     wep_out_dir = Path(raw_out_dir) / "StandaloneWeapons"
                     namespace = str(body.get("namespace") or "gameplay/weapons/standalone").strip() or "gameplay/weapons/standalone"
                     if not job.start(f"开始武器转独立包：{mod_p.name}（共 {len(targets)} 把）"):
@@ -2023,29 +2034,39 @@ def make_handler(job: JobState):
                                 info = mounter.write_standalone_fbmod(
                                     res,
                                     out_file,
+                                    base_dir=wep_base_dir,
+                                    faction_mode=fac_mode,
+                                    target_factions=fac_targets,
+                                    class_mode=cls_mode,
+                                    target_classes=cls_targets,
                                     title=title or f"Standalone Weapon - {plan.new_slug}",
                                     version="1.0",
                                 )
-                                hook_path = _write_spawn_hook_sidecar(out_file, {
-                                    "kind": "weapon",
-                                    "source_mod": mod_p.name,
-                                    "weapon_key": sg.weapon_key,
-                                    "weapon_class": sg.weapon_class,
-                                    "new_slug": plan.new_slug,
-                                    "bundle_name": info["bundle_name"],
-                                    "faction_mode": fac_mode,
-                                    "target_factions": fac_targets,
-                                    "detected_factions": fallback_f,
-                                    "custom_factions": [x["code"] for x in mod_finfo["custom_factions"]],
-                                    "class_mode": cls_mode,
-                                    "target_classes": cls_targets,
-                                    "detected_classes": fallback_c,
-                                    "custom_classes": [x["code"] for x in mod_cinfo["custom_classes"]],
-                                    "note": "阵营与兵种策略已记录；如含第三方 Mod 新增阵营/兵种，需按对应的配装池/TeamData 挂载。",
-                                })
+                                mounted_kits = info.get("mounted_kits") or []
+                                custom_unm_f = info.get("unmounted_custom_factions") or []
+                                custom_unm_c = info.get("unmounted_custom_classes") or []
+                                hook_name = ""
+                                if custom_unm_f or custom_unm_c:
+                                    hook_path = _write_spawn_hook_sidecar(out_file, {
+                                        "kind": "weapon",
+                                        "source_mod": mod_p.name,
+                                        "weapon_key": sg.weapon_key,
+                                        "weapon_class": sg.weapon_class,
+                                        "new_slug": plan.new_slug,
+                                        "bundle_name": info["bundle_name"],
+                                        "faction_mode": fac_mode,
+                                        "target_factions": fac_targets,
+                                        "class_mode": cls_mode,
+                                        "target_classes": cls_targets,
+                                        "mounted_kits": mounted_kits,
+                                        "unmounted_custom_factions": custom_unm_f,
+                                        "unmounted_custom_classes": custom_unm_c,
+                                        "note": "原版阵营/兵种配装池已通过 TableHandler 自动挂载；以下第三方自定义阵营或兵种请交给 AI 识别对应 Mod 后补充挂载。",
+                                    })
+                                    hook_name = hook_path.name
                                 _emit(
                                     f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
-                                    f"配置={hook_path.name}，"
+                                    f"自动挂载兵种表={len(mounted_kits)} 个，"
                                     f"审计={'通过' if info['audit_passed'] else '异常'}，"
                                     f"音频Chunk注册={info.get('audio_chunks_registered', 0)}）"
                                 )
@@ -2068,7 +2089,11 @@ def make_handler(job: JobState):
                                     "target_factions": fac_targets,
                                     "class_mode": cls_mode,
                                     "target_classes": cls_targets,
-                                    "spawn_hook_file": hook_path.name,
+                                    "mounted_kits": mounted_kits,
+                                    "unmounted_custom_factions": custom_unm_f,
+                                    "unmounted_custom_classes": custom_unm_c,
+                                    "mount_skipped_reason": info.get("mount_skipped_reason", ""),
+                                    "spawn_hook_file": hook_name,
                                 })
                             job.finish({
                                 "action": "weapon_relocate",
