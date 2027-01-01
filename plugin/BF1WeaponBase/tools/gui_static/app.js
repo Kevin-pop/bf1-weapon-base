@@ -3394,11 +3394,6 @@ function renderPolicyPickerHtml(prefix, idx, label, detectedList, knownList, cus
       <span>${esc(it.label)}${badge}</span>
     </label>`;
   }).join("");
-  const aiTipHtml = prefix === "wep_fac"
-    ? `<div class="muted" style="font-size:11px; margin-top:3px;">提示：若有其他 Mod 新增阵营或兵种，可自行将对应 Mod 交给 AI 识别并调整。</div>`
-    : (prefix === "veh_fac"
-      ? `<div class="muted" style="font-size:11px; margin-top:3px;">提示：若有其他 Mod 新增阵营，可自行将对应 Mod 交给 AI 识别并调整。</div>`
-      : "");
   return `
     <div class="field-col" style="margin-top:4px;">
       <label style="font-size:11.5px;">${esc(label)}</label>
@@ -3411,7 +3406,6 @@ function renderPolicyPickerHtml(prefix, idx, label, detectedList, knownList, cus
         <div style="display:flex; flex-wrap:wrap;">${checksHtml}</div>
         <input type="text" id="${prefix}_extra_${idx}" placeholder="${esc(customPlaceholder)}" style="margin-top:4px; font-size:11.5px;" />
       </div>
-      ${aiTipHtml}
     </div>
   `;
 }

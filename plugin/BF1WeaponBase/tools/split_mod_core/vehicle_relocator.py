@@ -607,7 +607,12 @@ class VehicleRelocator:
         relocatable_ebx_by_fg: dict[bytes, dict[str, Any]] = {}
         ebx_imports_by_name: dict[str, list[bytes]] = {}
         for rec in ebx_recs:
-            raw = reader.read_unpacked(rec)
+            if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
+                continue
+            try:
+                raw = reader.read_unpacked(rec)
+            except Exception:
+                continue
             if len(raw) < 64:
                 continue
             try:

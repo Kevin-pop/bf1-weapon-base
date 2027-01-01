@@ -196,13 +196,18 @@ class WeaponRelocator:
         root_class_by_name: dict[str, str] = {}
 
         for rec in ebx_recs:
+            if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
+                continue
             nl = rec["name"].lower()
             is_added = bool(rec.get("flags", 0) & 0x08)
             is_shared = self._is_shared_global(nl, is_added)
             if is_shared:
                 shared_global_set.add(nl)
 
-            raw = reader.read_unpacked(rec)
+            try:
+                raw = reader.read_unpacked(rec)
+            except Exception:
+                continue
             rcls = ""
             if len(raw) >= 64:
                 try:
