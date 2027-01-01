@@ -1242,14 +1242,24 @@ function formatModCounts(mapObj) {
 
 function _detectStandaloneHint(r) {
   const list = r.direct_overlaps || [];
-  let hasVeh = false;
-  let hasWep = false;
+  let vehMesh = 0, vehGp = 0;
+  let wepMesh = 0, wepGp = 0;
   for (const it of list) {
+    const asp = String(it.aspect || "");
+    const isMesh = asp === "mesh";
+    const isGp = String(it.kind || "").toLowerCase() === "ebx" && (!asp || asp === "gameplay");
+    if (!isMesh && !isGp) continue;
     const p = String(it.name || "").toLowerCase();
-    if (!hasVeh && p.includes("gameplay/vehicles/")) hasVeh = true;
-    if (!hasWep && p.includes("gameplay/weapons/")) hasWep = true;
-    if (hasVeh && hasWep) break;
+    if (p.includes("gameplay/vehicles/")) {
+      if (isMesh) vehMesh += 1;
+      else if (isGp) vehGp += 1;
+    } else if (p.includes("gameplay/weapons/")) {
+      if (isMesh) wepMesh += 1;
+      else if (isGp) wepGp += 1;
+    }
   }
+  const hasVeh = vehMesh >= 2 || vehGp >= 2 || (vehMesh >= 1 && vehGp >= 1);
+  const hasWep = wepMesh >= 2 || wepGp >= 2 || (wepMesh >= 1 && wepGp >= 1);
   return { hasVeh, hasWep };
 }
 
