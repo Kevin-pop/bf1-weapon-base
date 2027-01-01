@@ -28,6 +28,7 @@
 !/plugin/BF1WeaponBase/tools/split_mod_core/*.py
 !/plugin/BF1WeaponBase/tools/split_mod_gui.bat
 !/plugin/BF1WeaponBase/tools/build_gui_exe.ps1
+!/plugin/BF1WeaponBase/tools/build_portable_runtime.ps1
 !/plugin/BF1WeaponBase/tools/QA.md
 !/tests/test_registration.py
 !/plugin/BF1WeaponBase/REGISTRATION.md

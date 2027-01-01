@@ -92,6 +92,14 @@ try {
     if (Test-Path $QaDoc) {
         $ExtraArgs += @("--add-data", "$QaDoc;.")
     }
+    $GuiStaticDir = Join-Path $ToolsDir "gui_static"
+    if (Test-Path $GuiStaticDir) {
+        $ExtraArgs += @("--add-data", "$GuiStaticDir;gui_static")
+    }
+    & $PyExe -c "import lz4.block" *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $ExtraArgs += @("--hidden-import", "lz4.block")
+    }
     & $PyExe -m PyInstaller `
         --noconfirm `
         --clean `
@@ -100,6 +108,7 @@ try {
         --name $Name `
         --paths $ToolsDir `
         --hidden-import split_mod `
+        --hidden-import split_mod_core `
         --hidden-import export_base_assets `
         @ExtraArgs `
         --distpath $OutDir `

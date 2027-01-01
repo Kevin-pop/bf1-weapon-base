@@ -67,12 +67,16 @@ if not defined PYTHON_EXE (
 if defined PYTHON_EXE goto :run
 
 echo [INFO] No local Python 3.10+ found (Microsoft Store stubs were skipped).
-echo [INFO] Downloading official portable Python 3.12.10 (~11 MB) to:
+echo [INFO] Building portable Python 3.12.10 + lz4 runtime (~22 MB) at:
 echo        %EMBED_DIR%
 echo [INFO] No system installation or registry changes will be made.
 echo.
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $dir='%EMBED_DIR%'; $zip=Join-Path $env:TEMP 'bf1_py_embed_31210.zip'; $urls=@('https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip','https://mirrors.huaweicloud.com/python/3.12.10/python-3.12.10-embed-amd64.zip','https://npmmirror.com/mirrors/python/3.12.10/python-3.12.10-embed-amd64.zip'); $ok=$false; foreach($u in $urls){ try{ Write-Host ('Downloading: ' + $u); Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing -TimeoutSec 60; $ok=$true; break } catch { Write-Host ('Failed: ' + $_.Exception.Message) } }; if(-not $ok){ exit 2 }; if(Test-Path $dir){ Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Path $dir -Force | Out-Null; Expand-Archive -Path $zip -DestinationPath $dir -Force; Remove-Item $zip -Force -ErrorAction SilentlyContinue"
+if exist "%~dp0build_portable_runtime.ps1" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0build_portable_runtime.ps1" -OutDir "%EMBED_DIR%"
+) else (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $dir='%EMBED_DIR%'; $zip=Join-Path $env:TEMP 'bf1_py_embed_31210.zip'; $urls=@('https://mirrors.huaweicloud.com/python/3.12.10/python-3.12.10-embed-amd64.zip','https://npmmirror.com/mirrors/python/3.12.10/python-3.12.10-embed-amd64.zip','https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'); $ok=$false; foreach($u in $urls){ try{ Write-Host ('Downloading: ' + $u); Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing -TimeoutSec 60; $ok=$true; break } catch { Write-Host ('Failed: ' + $_.Exception.Message) } }; if(-not $ok){ exit 2 }; if(Test-Path $dir){ Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Path $dir -Force | Out-Null; Expand-Archive -Path $zip -DestinationPath $dir -Force; Remove-Item $zip -Force -ErrorAction SilentlyContinue"
+)
 if errorlevel 1 (
     echo.
     echo [ERROR] Failed to download portable Python automatically.
