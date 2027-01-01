@@ -724,6 +724,7 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("rscsmg", "RSC 衝鋒槍"),
     ("chauchatsmg", "紹沙衝鋒槍"),
     ("model10", "Model 10-A 霰彈槍"),
+    ("remingtonm10", "Model 10-A 霰彈槍"),
     ("winchesterm1897", "M97 戰壕槍"),
     ("m97", "M97 戰壕槍"),
     ("model1900", "Model 1900 霰彈槍"),
@@ -816,7 +817,11 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("pieper", "皮珀 M1893"),
     ("sawedoff", "短管霰彈槍"),
     ("villarperosa", "維拉·佩羅薩衝鋒槍"),
+    ("maximmg0815", "MG 08/15 哨兵機槍"),
+    ("flamethrower", "Wex 火焰噴射器"),
     ("wex", "Wex 火焰噴射器"),
+    ("infiltrator_artillery", "滲透者砲擊信號彈"),
+    ("martinigrenadelauncher", "馬提尼-亨利榴彈發射器"),
     # Gadgets & Grenades
     ("atgrenade", "反坦克手榴彈"),
     ("antitankgrenade", "反坦克手榴彈"),
@@ -832,6 +837,8 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("antitankmine", "反坦克地雷"),
     ("atrocket", "反坦克火箭炮"),
     ("rocketgun", "反坦克火箭炮"),
+    ("breechgun_supported_aa", "防空火箭砲"),
+    ("breechgun", "反坦克火箭砲"),
     ("limpet", "黏性炸彈"),
     ("mortar", "迫擊砲"),
     ("tripwire", "拌線炸彈"),
@@ -839,6 +846,7 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("flare", "信號槍"),
     ("syringe", "醫用針筒"),
     ("medkit", "醫療包"),
+    ("medicbag", "醫療箱"),
     ("medicalcrate", "醫療箱"),
     ("medicalpouch", "急救包"),
     ("ammobag", "彈藥包"),
@@ -1272,15 +1280,178 @@ _UNLOCK_FILE_GUID_CACHE: dict[str, tuple[str, str] | None] = {}
 
 _GLOBAL_KNOWN_UNLOCK_GUIDS: dict[str, str] = {
     "ee47ae37-cb38-4025-894c-79d5fb512d59": "gameplay/weapons/common/nopackage",
-    "a1ad1762-c856-f5d7-66b5-5e485460d3df": "gameplay/gadgets/scout/cqb_ammo/u_cqbammo",
-    "0185b2df-0d51-46a9-99c6-ab4705939638": "gameplay/gadgets/medic/riflelauncher/u_riflegl_frag",
+    "a1ad1762-c856-f5d7-66b5-5e485460d3df": "gameplay/weapons/common/nooptics",
+    "0185b2df-0d51-46a9-99c6-ab4705939638": "gameplay/weapons/common/sp_unlock",
+    "64f0eeaa-f401-4a59-9b01-943a91f8de3e": "gameplay/weapons/common/sp_arditi_unlock",
     "f20de3d8-b18d-4f14-a70c-a42cc64408a7": "gameplay/weapons/common/ai_unlock",
     "8aa7314a-4c1c-476d-9a37-d7bb2f4911da": "gameplay/weapons/common/ai_unlock_sniper",
     "36d57640-1b54-4d21-afd6-bb3d79945498": "gameplay/weapons/common/ai_unlock_highammo",
     "f004fcac-cd11-4588-9519-4275c7de3a32": "gameplay/weapons/common/ai_unlock_smg_usa",
     "fbc25afe-22e8-4687-a153-acb32d9ad677": "gameplay/weapons/singleaction/lebel1886/u_lebel1886_package_scope",
     "4a74c408-cb0f-44d8-834d-9c011b7c3a48": "gameplay/weapons/semiauto/rsc1917/u_rsc1917_package_scope",
+    "9d1bee08-c101-4ff3-8eca-244240171801": "gameplay/gadgets/scout/flaregun/u_flaregun_elite",
+    "adad5f72-bd74-46ef-ab42-99f95d88df8e": "gameplay/gadgets/scout/flaregun/u_flaregun_flash",
+    "fdb7ca63-ed12-c5e4-1f54-d2474ffc9b24": "gameplay/gadgets/support/ammopouch/u_ammopouch_cav",
+    "22ce9bed-edba-fbcb-9972-57f6e3b5c801": "xpack1/gameplay/fieldkits/u_raider",
+    "dbb02aa5-c2cb-441a-9fa8-c979539a4cff": "gameplay/weapons/fieldkits/antitank",
 }
+
+_CUSTOMIZATION_DIR_INDEX: dict[str, dict[str, list[Path]]] = {}
+_CUSTOMIZATION_IMPORTS_CACHE: dict[str, set[str]] = {}
+
+
+def _friendly_customization_variant_name(cust_stem: str) -> str:
+    """Derive a clean Simplified Chinese playable variant name from a *_customization*.ebx stem."""
+    low = cust_stem.lower()
+    if "_customization_" not in low:
+        return "基础/原厂型"
+    suf = low.split("_customization_", 1)[1]
+    for tok, zh in _BF1_PACKAGE_ZH:
+        t_clean = tok.replace("package_", "").replace("_package", "").strip("_")
+        if t_clean and (suf == t_clean or suf.startswith(t_clean + "_") or ("_" + t_clean) in ("_" + suf)):
+            return zh
+    for vk, vzh in _BF1_VARIANT_ZH_TW:
+        if suf == vk or vk in suf.split("_"):
+            return to_zh_cn(vzh) + ("型" if not vzh.endswith("型") else "")
+    return suf
+
+
+def _build_weapon_customization_reachability(
+    base_dir: str | Path | None,
+    opened_mods: list[tuple[Path, FbmodReader]] | None,
+    asset_name: str,
+) -> dict[str, Any]:
+    """Top-down ownership resolver: scan all playable *_customization*.ebx for this weapon.
+
+    Returns:
+      {
+        "has_customization": bool,
+        "variants": list[str],
+        "reachable_guids": set[str],
+        "guid_to_variants": dict[str, list[str]],
+      }
+    """
+    empty: dict[str, Any] = {
+        "has_customization": False,
+        "variants": [],
+        "reachable_guids": set(),
+        "guid_to_variants": {},
+    }
+    if not asset_name:
+        return empty
+    norm = asset_name.replace("\\", "/").lower().strip("/")
+    parent = norm.rsplit("/", 1)[0] if "/" in norm else ""
+    if not parent:
+        return empty
+
+    # 1. Collect vanilla *_customization*.ebx files in this weapon's folder
+    cust_raws: dict[str, bytes | Path] = {}
+    if base_dir:
+        root = Path(base_dir)
+        ebx_root = root / "ebx" if (root / "ebx").is_dir() else root
+        if ebx_root.is_dir():
+            key = str(ebx_root.resolve())
+            cidx = _CUSTOMIZATION_DIR_INDEX.get(key)
+            if cidx is None:
+                cidx = {}
+                try:
+                    for entry in os.scandir(ebx_root):
+                        if entry.is_file(follow_symlinks=False):
+                            nm = entry.name.lower()
+                            if nm.endswith(".ebx") and "_customization" in nm and ("weapons__" in nm or "xpack" in nm or "y201" in nm):
+                                folder_part = nm.rsplit("__", 1)[0].replace("__", "/")
+                                cidx.setdefault(folder_part, []).append(Path(entry.path))
+                except OSError:
+                    pass
+                _CUSTOMIZATION_DIR_INDEX[key] = cidx
+            for fp in cidx.get(parent, ()):
+                leaf = fp.name[:-4].rsplit("__", 1)[-1].lower()
+                if any(bad in leaf for bad in ("_sp", "ai_", "_ai", "test", "dummy")):
+                    continue
+                cust_raws[leaf] = fp
+            # Also support nested directory layout
+            nested_dir = ebx_root / Path(*parent.split("/"))
+            if nested_dir.is_dir():
+                try:
+                    for entry in os.scandir(nested_dir):
+                        if entry.is_file(follow_symlinks=False):
+                            nm = entry.name.lower()
+                            if nm.endswith(".ebx") and "_customization" in nm:
+                                leaf = nm[:-4]
+                                if not any(bad in leaf for bad in ("_sp", "ai_", "_ai", "test", "dummy")):
+                                    cust_raws[leaf] = Path(entry.path)
+                except OSError:
+                    pass
+
+    # 2. Overlay any Mod-provided *_customization*.ebx in the same folder
+    for _p, rdr in (opened_mods or []):
+        for rec in rdr.records:
+            if rec.get("kind") != "ebx":
+                continue
+            rname = str(rec.get("name", "")).replace("\\", "/").lower().strip("/")
+            if not rname.startswith(parent + "/") or "/" in rname[len(parent) + 1:]:
+                continue
+            leaf = rname[len(parent) + 1:]
+            if "_customization" not in leaf or any(bad in leaf for bad in ("_sp", "ai_", "_ai", "test", "dummy")):
+                continue
+            if int(rec.get("index", -1)) < 0 or int(rec.get("size", 0)) < 32:
+                continue
+            try:
+                cand = rdr.read_unpacked(rec)
+                if cand and len(cand) >= 32:
+                    cust_raws[leaf] = cand
+            except Exception:
+                continue
+
+    if not cust_raws:
+        return empty
+
+    reachable_guids: set[str] = set()
+    guid_to_variants: dict[str, list[str]] = {}
+    variants: list[str] = []
+
+    for leaf in sorted(cust_raws.keys()):
+        vname = _friendly_customization_variant_name(leaf)
+        if vname not in variants:
+            variants.append(vname)
+        src = cust_raws[leaf]
+        imp_guids: set[str] | None = None
+        if isinstance(src, Path):
+            ckey = str(src)
+            imp_guids = _CUSTOMIZATION_IMPORTS_CACHE.get(ckey)
+            if imp_guids is None:
+                imp_guids = set()
+                try:
+                    raw = src.read_bytes()
+                    if len(raw) >= 48:
+                        eb = parse_ebx(raw)
+                        for imp in eb.get("imports", ()):
+                            if isinstance(imp, (bytes, bytearray)) and len(imp) >= 32:
+                                imp_guids.add(str(uuid.UUID(bytes_le=bytes(imp[16:32]))))
+                except Exception:
+                    pass
+                _CUSTOMIZATION_IMPORTS_CACHE[ckey] = imp_guids
+        else:
+            imp_guids = set()
+            try:
+                eb = parse_ebx(src)
+                for imp in eb.get("imports", ()):
+                    if isinstance(imp, (bytes, bytearray)) and len(imp) >= 32:
+                        imp_guids.add(str(uuid.UUID(bytes_le=bytes(imp[16:32]))))
+            except Exception:
+                pass
+        for g in imp_guids:
+            reachable_guids.add(g)
+            lst = guid_to_variants.setdefault(g, [])
+            if vname not in lst:
+                lst.append(vname)
+
+    return {
+        "has_customization": True,
+        "variants": variants,
+        "reachable_guids": reachable_guids,
+        "guid_to_variants": guid_to_variants,
+    }
 
 
 def _build_sibling_unlock_guid_map(base_dir: str | Path | None, asset_name: str) -> dict[str, str]:
@@ -1449,6 +1620,11 @@ def _friendly_variant_unlock_label(unlock_name: str | None, fallback_idx: int) -
             ("bipod", "脚架挂载"),
             ("tankgewehr", "精英兵反坦克步枪基础配置"),
             ("villarperosa", "精英兵双管冲锋枪基础配置"),
+            ("u_flaregun_elite", "精英信号枪"),
+            ("u_flaregun_flash", "闪光信号枪"),
+            ("u_ammopouch_cav", "骑兵弹药包"),
+            ("u_raider", "战壕奇兵精英套件"),
+            ("fieldkits/antitank", "精英兵种（坦克猎手/喷火兵）"),
         ):
             if token in low:
                 return f"{zh} ({leaf})"
@@ -1684,23 +1860,193 @@ def build_unlock_guid_map_from_reader(reader: FbmodReader) -> dict[str, str]:
     return gmap
 
 
-def extract_weapon_rofs(raw_ebx: bytes) -> list[float]:
-    """Extract all FiringFunctionData.FireLogic.RateOfFire values from a weapon EBX."""
+def _resolve_playable_weapon_instances(
+    ebx: dict[str, Any],
+    classes: list[dict[str, Any]],
+    insts: list[tuple[int, int, str, int, int, bool]],
+    *,
+    reachable_guids: set[str] | None = None,
+) -> dict[str, set[int]]:
+    """Top-down instance ownership resolver for a weapon EBX.
+
+    Traces SoldierWeaponData -> WeaponFiring (base) and WeaponModifierData (per-unlock modifiers)
+    to identify:
+      - ``base_ffds``: primary FiringFunctionData indices on the weapon itself
+      - ``playable_ffds``: base_ffds + modifier-owned FFDs reachable by playable variants
+      - ``unplayable_insts``: instance indices owned ONLY by unreachable / SP / AI modifiers,
+        plus orphan or infinite-ammo (MagazineCapacity < 0) FiringFunctionData instances
+      - ``bolt_action_ffds``: FiringFunctionData indices governed by BoltAction / single-shot cycle
+    """
+    objs, body, arrays = ebx["objs"], ebx["body"], ebx["arrays"]
+
+    wfd_primary_ffd: dict[int, int] = {}
+    for w_idx, w_cidx, w_cname, w_fbase, _, _ in insts:
+        if w_cname != "WeaponFiringData":
+            continue
+        for fn, ft, _, fdo in classes[w_cidx]["fields"]:
+            if fn == "PrimaryFire" and ((ft >> 4) & 31) == 3:
+                ptr = struct.unpack_from("<I", objs, w_fbase + fdo)[0]
+                if ptr and not (ptr & 0x80000000):
+                    ffd_i = ptr - 1
+                    if 0 <= ffd_i < len(insts) and insts[ffd_i][2] == "FiringFunctionData":
+                        wfd_primary_ffd[w_idx] = ffd_i
+                break
+
+    def _is_guid_playable(u_guid: str) -> bool:
+        if not u_guid:
+            return True
+        if reachable_guids is not None:
+            return u_guid in reachable_guids
+        known = _GLOBAL_KNOWN_UNLOCK_GUIDS.get(u_guid, "").lower()
+        if known and any(tok in known for tok in ("sp_unlock", "sp_arditi", "ai_unlock")):
+            return False
+        return True
+
+    base_ffds: set[int] = set()
+    playable_mod_insts: set[int] = set()
+    dead_mod_insts: set[int] = set()
+    mod_ffd_playable: set[int] = set()
+    mod_ffd_dead: set[int] = set()
+    has_swd = False
+
+    for idx, cidx, cname, fbase, _, _ in insts:
+        if cname != "SoldierWeaponData":
+            continue
+        has_swd = True
+        for fn, ft, _, fdo in classes[cidx]["fields"]:
+            if fn == "WeaponFiring" and ((ft >> 4) & 31) == 3:
+                ptr = struct.unpack_from("<I", objs, fbase + fdo)[0]
+                if ptr and not (ptr & 0x80000000):
+                    w_i = ptr - 1
+                    if w_i in wfd_primary_ffd:
+                        base_ffds.add(wfd_primary_ffd[w_i])
+            elif fn == "WeaponModifierData" and ((ft >> 4) & 31) == 4:
+                ai = struct.unpack_from("<I", objs, fbase + fdo)[0]
+                if ai >= len(arrays):
+                    continue
+                aoff, acnt, aci = arrays[ai]
+                wmd_cls = classes[classes[aci]["fields"][0][2]]
+                wmd_sz = wmd_cls["sz"]
+                for j in range(acnt):
+                    eb = aoff + j * wmd_sz
+                    u_guid = ""
+                    mod_ai = None
+                    for wfn, _, _, wfo in wmd_cls["fields"]:
+                        if wfn == "UnlockAssetGuid":
+                            u_guid = str(uuid.UUID(bytes_le=body[eb + wfo:eb + wfo + 16]))
+                        elif wfn == "Modifiers":
+                            mod_ai = struct.unpack_from("<I", body, eb + wfo)[0]
+                    if mod_ai is None or mod_ai >= len(arrays):
+                        continue
+                    is_ok = _is_guid_playable(u_guid)
+                    moff, mcnt, _ = arrays[mod_ai]
+                    for k in range(mcnt):
+                        ptr = struct.unpack_from("<I", body, moff + k * 4)[0]
+                        if not ptr or (ptr & 0x80000000):
+                            continue
+                        t_idx = ptr - 1
+                        if not (0 <= t_idx < len(insts)):
+                            continue
+                        (playable_mod_insts if is_ok else dead_mod_insts).add(t_idx)
+                        _, tc, tname, tfbase, _, _ = insts[t_idx]
+                        if tname == "WeaponFiringDataModifier":
+                            for mfn, mft, _, mfdo in classes[tc]["fields"]:
+                                if mfn == "WeaponFiring" and ((mft >> 4) & 31) == 3:
+                                    wptr = struct.unpack_from("<I", objs, tfbase + mfdo)[0]
+                                    if wptr and not (wptr & 0x80000000):
+                                        w_i = wptr - 1
+                                        if w_i in wfd_primary_ffd:
+                                            (mod_ffd_playable if is_ok else mod_ffd_dead).add(wfd_primary_ffd[w_i])
+                                    break
+                        elif tname == "WeaponZoomLevelModifier":
+                            for mfn, mft, _, mfdo in classes[tc]["fields"]:
+                                if mfn == "ZoomLevelData" and ((mft >> 4) & 31) == 3:
+                                    zptr = struct.unpack_from("<I", objs, tfbase + mfdo)[0]
+                                    if zptr and not (zptr & 0x80000000):
+                                        z_i = zptr - 1
+                                        if 0 <= z_i < len(insts):
+                                            (playable_mod_insts if is_ok else dead_mod_insts).add(z_i)
+                                    break
+
+    playable_ffds: set[int] = set(base_ffds) | mod_ffd_playable
+    unplayable_insts: set[int] = (dead_mod_insts - playable_mod_insts) | (mod_ffd_dead - playable_ffds)
+    bolt_action_ffds: set[int] = set()
+
+    for idx, cidx, cname, fbase, _, _ in insts:
+        if cname != "FiringFunctionData":
+            continue
+        fire_logic_type: int | None = None
+        bolt_time: float = 0.0
+        mag_cap: int | None = None
+        for sc in _walk_instance_scalars(ebx, classes, cidx, fbase):
+            fp = sc["field_path"]
+            try:
+                if fp == "FireLogic.FireLogicType":
+                    fire_logic_type = int(sc["value"])
+                elif fp == "FireLogic.BoltAction.BoltActionTime":
+                    bolt_time = float(sc["value"])
+                elif fp == "Ammo.MagazineCapacity":
+                    mag_cap = int(sc["value"])
+            except Exception:
+                pass
+        if (fire_logic_type == 1) or (mag_cap == 1 and bolt_time > 0.0):
+            bolt_action_ffds.add(idx)
+        if mag_cap is not None and mag_cap < 0:
+            unplayable_insts.add(idx)
+            playable_ffds.discard(idx)
+        elif has_swd and base_ffds and idx not in playable_ffds:
+            # Orphan FiringFunctionData not linked from base WeaponFiring or any playable modifier
+            unplayable_insts.add(idx)
+
+    return {
+        "base_ffds": base_ffds,
+        "playable_ffds": playable_ffds,
+        "unplayable_insts": unplayable_insts,
+        "bolt_action_ffds": bolt_action_ffds,
+    }
+
+
+def extract_weapon_rofs(
+    raw_ebx: bytes,
+    *,
+    reachable_guids: set[str] | None = None,
+) -> list[float]:
+    """Extract effective firing RPMs from playable FiringFunctionData instances in a weapon EBX."""
     try:
         ebx = parse_ebx(raw_ebx)
         classes, insts = walk_ebx_instances(ebx)
     except Exception:
         return []
+    reach_info = _resolve_playable_weapon_instances(ebx, classes, insts, reachable_guids=reachable_guids)
+    unplayable = reach_info["unplayable_insts"]
+    bolt_ffds = reach_info["bolt_action_ffds"]
+
     rofs: list[float] = []
     for idx, cidx, cname, fbase, sz, is_exp in insts:
-        if cname != "FiringFunctionData":
+        if cname != "FiringFunctionData" or idx in unplayable:
             continue
+        raw_rof: float | None = None
+        bolt_time: float = 0.0
+        bolt_delay: float = 0.0
         for sc in _walk_instance_scalars(ebx, classes, cidx, fbase):
-            if sc["field_path"] == "FireLogic.RateOfFire":
-                try:
-                    rofs.append(round(float(sc["value"]), 3))
-                except Exception:
-                    pass
+            fp = sc["field_path"]
+            try:
+                if fp == "FireLogic.RateOfFire":
+                    raw_rof = float(sc["value"])
+                elif fp == "FireLogic.BoltAction.BoltActionTime":
+                    bolt_time = float(sc["value"])
+                elif fp == "FireLogic.BoltAction.BoltActionDelay":
+                    bolt_delay = float(sc["value"])
+            except Exception:
+                pass
+        if raw_rof is None or raw_rof <= 0:
+            continue
+        if idx in bolt_ffds and (bolt_time + bolt_delay) > 0.0:
+            cycle_sec = max(0.0, bolt_delay) + max(0.0, bolt_time) + (60.0 / raw_rof)
+            eff_rof = 60.0 / cycle_sec if cycle_sec > 0.0 else raw_rof
+            rofs.append(round(eff_rof, 1))
+        else:
+            rofs.append(round(raw_rof, 1))
     return rofs
 
 
@@ -2202,9 +2548,13 @@ def _is_experience_tunable_asset(asset_name: str, category: str, *, is_from_mod:
         return False
     if "networkregistry" in stem or "meshvariation" in stem or "bundling" in padded:
         return False
+    if category == "weapons":
+        # Skip top-level elite fieldkit container EBX (e.g. gameplay/weapons/fieldkits/sentry, not sub-folder weapons)
+        if re.search(r"/weapons/fieldkits/[^/]+$", low):
+            return False
     # For maps/vehicles, skip standalone visual environment DoF files and keep only real vehicle/gamemode configs
     if category == "maps_vehicles":
-        if stem.startswith("ve_"):
+        if stem.startswith("ve_") or "/vehiclespawnerprefabs/" in padded or "/weapons/fieldkits/" in padded:
             return False
         if "/levels/" in padded:
             if not any(k in low for k in ("gamemode", "spawner", "conquest", "operations", "rush", "domination", "tdm", "behemoth")):
@@ -2219,8 +2569,8 @@ def _is_experience_tunable_asset(asset_name: str, category: str, *, is_from_mod:
 def _classify_ebx_category(asset_name: str) -> str:
     low = asset_name.lower().replace("\\", "/")
     padded = "/" + low.strip("/") + "/"
-    # 0. Tanker/pilot personal weapons under gameplay/weapons/vehiclekits/ belong to weapons (not vehicles!)
-    if "/weapons/vehiclekits/" in padded:
+    # 0. Tanker/pilot personal weapons & cavalry rifles under gameplay/weapons/ belong to weapons (not vehicles!)
+    if "/weapons/vehiclekits/" in padded or "/weapons/singleaction/" in padded:
         return "weapons"
     # 1. Vehicles & Maps FIRST (so tank/plane/fieldgun weapons don't get misfiled as infantry weapons!)
     if "/levels/" in padded or any(k in padded for k in _VEHICLE_KEYWORDS):
@@ -2686,13 +3036,62 @@ def patch_fbmod_params(
     }
 
 
+def _sort_mods_by_fmm_order(
+    mod_paths: list[str | Path] | None,
+    *,
+    config_path: str | Path | None = None,
+) -> list[Path]:
+    """Sort .fbmod paths to match Frosty Mod Manager's active BF1 Profile load order (earlier -> later).
+
+    Mods not listed in the active FMM pack retain their relative order after listed mods.
+    """
+    valid: list[Path] = []
+    for mp in (mod_paths or []):
+        p = Path(mp)
+        if p.is_file() and p.suffix.lower() == ".fbmod":
+            valid.append(p)
+    if len(valid) <= 1:
+        return valid
+    try:
+        import json as _json
+        cfg_path = Path(config_path) if config_path is not None else Path(
+            os.path.expandvars(r"%LOCALAPPDATA%\Frosty\manager_config.json")
+        )
+        if not cfg_path.is_file():
+            return valid
+        cfg = _json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+        bf1 = (cfg.get("Games") or {}).get("bf1") or {}
+        sel = ((bf1.get("Options") or {}).get("SelectedPack")) or "Default"
+        packs = bf1.get("Packs") or {}
+        raw_pack = packs.get(sel) or packs.get("Default") or ""
+        if not isinstance(raw_pack, str) or not raw_pack.strip():
+            return valid
+        rank: dict[str, tuple[int, int]] = {}
+        for idx_p, entry in enumerate(raw_pack.split("|")):
+            entry = entry.strip()
+            if not entry:
+                continue
+            fname, _, enabled_s = entry.rpartition(":")
+            if not fname:
+                fname = entry
+                enabled_s = "True"
+            is_enabled = enabled_s.strip().lower() == "true"
+            # Enabled mods in FMM order first (tier 0), disabled FMM mods next (tier 1), unlisted last (tier 2)
+            rank[fname.strip().lower()] = (0 if is_enabled else 1, idx_p)
+        indexed = list(enumerate(valid))
+        indexed.sort(key=lambda pair: (rank.get(pair[1].name.lower(), (2, pair[0])), pair[0]))
+        return [p for _, p in indexed]
+    except Exception:
+        return valid
+
+
 def _load_effective_ebx_map(
     assets: list[str],
     *,
     base_dir: str | Path | None = None,
     mod_paths: list[str | Path] | None = None,
 ) -> dict[str, bytes]:
-    """Load effective EBX bytes (selected Mods overlay > Base) for a list of asset paths."""
+    """Load effective EBX bytes (selected Mods overlay in FMM load order > Base) for a list of asset paths."""
     wanted = {a.lower(): a for a in assets if a}
     out: dict[str, bytes] = {}
     if base_dir:
@@ -2704,10 +3103,7 @@ def _load_effective_ebx_map(
                     out[low] = sp.read_bytes()
                 except OSError:
                     pass
-    for mp in (mod_paths or []):
-        p = Path(mp)
-        if not p.is_file() or p.suffix.lower() != ".fbmod":
-            continue
+    for p in _sort_mods_by_fmm_order(mod_paths):
         try:
             rdr = FbmodReader(str(p))
         except Exception:
@@ -2782,12 +3178,23 @@ def batch_filter_weapons(
         candidates.append(it)
 
     raw_map = _load_effective_ebx_map([c["asset"] for c in candidates], base_dir=base_dir, mod_paths=mod_paths)
+    base_p = Path(base_dir) if base_dir else None
+    opened_mods_bf: list[tuple[Path, FbmodReader]] = []
+    for mp in (mod_paths or []):
+        p = Path(mp)
+        if p.is_file() and p.suffix.lower() == ".fbmod":
+            try:
+                opened_mods_bf.append((p, FbmodReader(str(p))))
+            except Exception:
+                pass
     matched: list[dict[str, Any]] = []
     for it in candidates:
         raw = raw_map.get(it["asset"].lower())
         if not raw:
             continue
-        rofs = extract_weapon_rofs(raw)
+        reach_bf = _build_weapon_customization_reachability(base_p, opened_mods_bf, it["asset"])
+        r_guids_bf = reach_bf["reachable_guids"] if reach_bf.get("has_customization") and reach_bf.get("reachable_guids") else None
+        rofs = extract_weapon_rofs(raw, reachable_guids=r_guids_bf)
         w_rof = max(rofs) if rofs else None
         if min_rof is not None:
             if w_rof is None or w_rof < min_rof:
@@ -2822,6 +3229,13 @@ def batch_build_field_patches(
     if not fp_target:
         return {"asset_patches": {}, "weapon_count": 0, "field_count": 0, "summary": []}
     raw_map = _load_effective_ebx_map(assets, base_dir=base_dir, mod_paths=mod_paths)
+    base_p = Path(base_dir) if base_dir else None
+    opened_mods_bp: list[tuple[Path, FbmodReader]] = []
+    for p in _sort_mods_by_fmm_order(mod_paths):
+        try:
+            opened_mods_bp.append((p, FbmodReader(str(p))))
+        except Exception:
+            pass
     asset_patches: dict[str, list[dict[str, Any]]] = {}
     summary: list[dict[str, Any]] = []
     total_fields = 0
@@ -2835,8 +3249,16 @@ def batch_build_field_patches(
             classes, insts = walk_ebx_instances(ebx)
         except Exception:
             continue
+        reach_bp = _build_weapon_customization_reachability(base_p, opened_mods_bp, asset)
+        r_guids_bp = reach_bp["reachable_guids"] if reach_bp.get("has_customization") and reach_bp.get("reachable_guids") else None
+        reach_info = _resolve_playable_weapon_instances(ebx, classes, insts, reachable_guids=r_guids_bp)
+        unplayable = reach_info["unplayable_insts"]
+        bolt_ffds = reach_info["bolt_action_ffds"]
+
         plist: list[dict[str, Any]] = []
         for idx, cidx, cname, fbase, sz, is_exp in insts:
+            if idx in unplayable:
+                continue
             scalars = _walk_instance_scalars(ebx, classes, cidx, fbase)
             if not scalars:
                 continue
@@ -2849,6 +3271,8 @@ def batch_build_field_patches(
             for s in scalars:
                 sfp = s["field_path"]
                 if sfp != fp_target and not sfp.endswith("." + fp_target):
+                    continue
+                if cname == "FiringFunctionData" and idx in bolt_ffds and sfp in ("FireLogic.RateOfFire", "FireLogic.RateOfFireForBurst"):
                     continue
                 orig = s["value"]
                 if not isinstance(orig, (int, float)) or isinstance(orig, bool):
@@ -2996,8 +3420,104 @@ def _classify_weapon_companion_kind(asset_name: str) -> str | None:
     return None
 
 
-def _fold_weapon_companions(by_asset: dict[str, dict[str, Any]]) -> None:
-    """Fold weapon companion sub-assets (gunsway, ve_dof/ve_isdof, aux modifiers) into their parent main weapon."""
+def _classify_ebx_by_primary_class(raw_ebx: bytes) -> str | None:
+    """Fallback classifier using EBX root/primary class type when filepath heuristics return 'other'."""
+    try:
+        ebx = parse_ebx(raw_ebx)
+        _, insts = walk_ebx_instances(ebx)
+        if not insts:
+            return None
+        root_cls = insts[0][2]
+        if root_cls in ("SoldierWeaponBlueprint", "SoldierWeaponData", "WeaponFiringData", "GunSwayData", "BulletEntityData"):
+            return "weapons"
+        if root_cls in ("VehicleBlueprint", "VehicleEntityData", "ChassisComponentData"):
+            return "maps_vehicles"
+    except Exception:
+        pass
+    return None
+
+
+def _fold_weapon_bullets_by_imports(
+    by_asset: dict[str, dict[str, Any]],
+    *,
+    base_dir: Path | None = None,
+    mod_ebx_raw: dict[str, bytes] | None = None,
+) -> None:
+    """Fold shared bullet EBX assets (e.g. gameplay/weapons/bullets/*) into weapons that actually import them."""
+    bullet_guids: dict[bytes, str] = {}
+    bullet_items: dict[str, dict[str, Any]] = {}
+    for low, item in list(by_asset.items()):
+        if item.get("category") != "weapons":
+            continue
+        padded = "/" + low.strip("/") + "/"
+        leaf_b = low.rsplit("/", 1)[-1]
+        if "/bullets/" not in padded and not leaf_b.endswith("_bullet"):
+            continue
+        raw: bytes | None = (mod_ebx_raw or {}).get(low)
+        if raw is None and base_dir is not None:
+            sp = find_base_ebx(base_dir, item["asset"])
+            if sp is not None and sp.is_file():
+                try:
+                    with open(sp, "rb") as fh:
+                        raw = fh.read(64)
+                except OSError:
+                    raw = None
+        if raw and len(raw) >= 56:
+            bullet_guids[raw[40:56]] = low
+            bullet_items[low] = item
+
+    if not bullet_guids:
+        return
+
+    folded_bullets: set[str] = set()
+    for low, item in list(by_asset.items()):
+        if item.get("category") != "weapons" or low in bullet_items:
+            continue
+        if _classify_weapon_companion_kind(item["asset"]) is not None:
+            continue
+        raw_w: bytes | None = (mod_ebx_raw or {}).get(low)
+        if raw_w is None and base_dir is not None:
+            sp = find_base_ebx(base_dir, item["asset"])
+            if sp is not None and sp.is_file():
+                try:
+                    raw_w = sp.read_bytes()
+                except OSError:
+                    raw_w = None
+        if not raw_w or len(raw_w) < 64:
+            continue
+        try:
+            ebx_w = parse_ebx(raw_w)
+        except Exception:
+            continue
+        existing_comps = {c["asset"].lower() for c in (item.get("companion_assets") or [])}
+        for imp in ebx_w.get("imports") or ():
+            b_low = bullet_guids.get(imp[:16])
+            if not b_low or b_low in existing_comps:
+                continue
+            b_item = bullet_items[b_low]
+            item.setdefault("companion_assets", []).append({
+                "asset": b_item["asset"],
+                "kind": "bullet",
+                "label": b_item["label"],
+                "label_tw": b_item.get("label_tw", b_item["label"]),
+                "label_en": b_item.get("label_en", b_item["label"]),
+                "source": b_item.get("source", "vanilla"),
+                "source_mod": b_item.get("source_mod", "游戏本体"),
+            })
+            existing_comps.add(b_low)
+            folded_bullets.add(b_low)
+
+    for b_low in folded_bullets:
+        by_asset.pop(b_low, None)
+
+
+def _fold_weapon_companions(
+    by_asset: dict[str, dict[str, Any]],
+    *,
+    base_dir: Path | None = None,
+    mod_ebx_raw: dict[str, bytes] | None = None,
+) -> None:
+    """Fold weapon companion sub-assets (gunsway, bullets via imports, ve_dof/ve_isdof, aux) into their parent main weapon."""
     main_by_dir: dict[str, list[tuple[str, str]]] = {}
     main_by_exact: dict[str, dict[str, Any]] = {}
     companions: list[tuple[str, str, dict[str, Any]]] = []
@@ -3078,11 +3598,14 @@ def _fold_weapon_companions(by_asset: dict[str, dict[str, Any]]) -> None:
         })
         by_asset.pop(low, None)
 
+    _fold_weapon_bullets_by_imports(by_asset, base_dir=base_dir, mod_ebx_raw=mod_ebx_raw)
+
+    kind_rank_all = {"gunsway": 0, "bullet": 1, "aux": 2, "visual": 3}
     for item in by_asset.values():
         comps = item.get("companion_assets")
         if not comps:
             continue
-        comps.sort(key=lambda c: (kind_rank.get(c["kind"], 9), c["asset"].lower()))
+        comps.sort(key=lambda c: (kind_rank_all.get(c["kind"], 9), c["asset"].lower()))
         has_gunsway = any(c["kind"] == "gunsway" for c in comps)
         has_visual = any(c["kind"] == "visual" for c in comps)
         if has_gunsway and "后座" not in (item.get("role_desc") or ""):
@@ -3115,11 +3638,8 @@ def list_tunable_assets_combined(
     base_p = Path(base_dir) if base_dir else None
     base_count = 0
 
-    valid_mods: list[Path] = []
-    for mp in (mod_paths or []):
-        p = Path(mp)
-        if p.is_file() and p.suffix.lower() == ".fbmod":
-            valid_mods.append(p)
+    valid_mods = _sort_mods_by_fmm_order(mod_paths)
+    mod_ebx_raw: dict[str, bytes] = {}
 
     has_base = bool(include_base and base_p is not None and base_p.is_dir())
     # Progress budget: base_dir 0..65% (if enabled), mods 65..92%, sort/classify 92..100%
@@ -3232,9 +3752,27 @@ def list_tunable_assets_combined(
                 continue
             name = str(rec.get("name", ""))
             cat = _classify_ebx_category(name)
+            rec_raw: bytes | None = None
+            if cat == "other":
+                try:
+                    rec_raw = rdr.read_unpacked(rec)
+                    if rec_raw and len(rec_raw) >= 32:
+                        cls_cat = _classify_ebx_by_primary_class(rec_raw)
+                        if cls_cat:
+                            cat = cls_cat
+                except Exception:
+                    rec_raw = None
             if not _is_experience_tunable_asset(name, cat, is_from_mod=True):
                 continue
             low = name.lower()
+            if cat == "weapons" and ("/bullets/" in ("/" + low + "/") or _classify_weapon_companion_kind(name) is None):
+                try:
+                    if rec_raw is None:
+                        rec_raw = rdr.read_unpacked(rec)
+                    if rec_raw and len(rec_raw) >= 64:
+                        mod_ebx_raw[low] = rec_raw
+                except Exception:
+                    pass
             existed_in_base = low in by_asset and by_asset[low]["source"] == "vanilla"
             is_added = bool(int(rec.get("flags", 0)) & 0x08) or (include_base and base_count > 0 and not existed_in_base and low not in by_asset)
             src_kind = "mod_added" if is_added else "mod_override"
@@ -3255,8 +3793,8 @@ def list_tunable_assets_combined(
         pct_done = mod_start_pct + int((mod_end_pct - mod_start_pct) * (m_idx + 1) / max(1, total_mods))
         _emit(pct_done, "scan_mods", f"已解析 Mod ({m_idx + 1}/{total_mods})：{p.name}（累计叠加 {mod_count:,} 条 Mod EBX）")
 
-    _emit(95, "finalize", f"正在归并同枪附属文件并分类排序 {len(by_asset):,} 条可调资产…")
-    _fold_weapon_companions(by_asset)
+    _emit(95, "finalize", f"正在归并同枪附属文件与弹药引用并分类排序 {len(by_asset):,} 条可调资产…")
+    _fold_weapon_companions(by_asset, base_dir=base_p, mod_ebx_raw=mod_ebx_raw)
     counts = {"weapons": 0, "gadgets": 0, "maps_vehicles": 0, "other": 0}
     src_counts = {"vanilla": 0, "mod_override": 0, "mod_added": 0}
     items = list(by_asset.values())
@@ -3641,12 +4179,9 @@ def inspect_combined_ebx_params(
     if base_p:
         gmap.update(_build_sibling_unlock_guid_map(base_p, asset))
 
-    # Pre-open valid mod readers once so both the main asset and any folded companions share them
+    # Pre-open valid mod readers in FMM load order so both the main asset and any folded companions share them
     opened_mods: list[tuple[Path, FbmodReader]] = []
-    for mp in (mod_paths or []):
-        p = Path(mp)
-        if not p.is_file() or p.suffix.lower() != ".fbmod":
-            continue
+    for p in _sort_mods_by_fmm_order(mod_paths):
         try:
             rdr = FbmodReader(str(p))
         except Exception:
@@ -3678,6 +4213,90 @@ def inspect_combined_ebx_params(
     )
     info["source_mod"] = source_mod
     info["has_base"] = base_raw is not None
+
+    # Top-down customization reachability: keep only optic_slots / variant_modifiers actually
+    # equipped by at least one playable *_customization*.ebx variant (auto-pruning dead/SP/AI GUIDs).
+    reach = _build_weapon_customization_reachability(base_p, opened_mods, effective_name)
+    if reach.get("has_customization") and reach.get("reachable_guids"):
+        r_guids: set[str] = reach["reachable_guids"]
+        g2v: dict[str, list[str]] = reach["guid_to_variants"]
+        pruned_optics: list[dict[str, Any]] = []
+        for slot in (info.get("optic_slots") or []):
+            ug = str(slot.get("unlock_guid") or "")
+            if ug and ug not in r_guids:
+                continue
+            if ug and ug in g2v:
+                slot["equipped_by_variants"] = g2v[ug]
+                sl = str(slot.get("slot_label") or "")
+                if any(k in sl for k in ("未命名瞄具槽", "基础无包", "nopackage", "nooptics")):
+                    v_str = " / ".join(g2v[ug])
+                    u_leaf = str(slot.get("unlock_asset") or "").rsplit("/", 1)[-1]
+                    slot["slot_label"] = f"{v_str} ({u_leaf})" if u_leaf else v_str
+            pruned_optics.append(slot)
+        info["optic_slots"] = pruned_optics
+
+        pruned_vars: list[dict[str, Any]] = []
+        for vm in (info.get("variant_modifiers") or []):
+            ug = str(vm.get("unlock_guid") or "")
+            if ug and ug not in r_guids:
+                continue
+            if ug and ug in g2v:
+                vm["equipped_by_variants"] = g2v[ug]
+                vl = str(vm.get("variant_label") or "")
+                if any(k in vl for k in ("通用变种修饰器", "基础无包", "nopackage", "nooptics")):
+                    v_str = " / ".join(g2v[ug])
+                    u_leaf = str(vm.get("unlock_name") or "").rsplit("/", 1)[-1]
+                    vm["variant_label"] = f"{v_str} ({u_leaf})" if u_leaf else v_str
+            pruned_vars.append(vm)
+        info["variant_modifiers"] = pruned_vars
+        info["playable_variants"] = reach.get("variants") or []
+        eff_rofs = extract_weapon_rofs(effective_raw, reachable_guids=r_guids)
+        if eff_rofs:
+            info["max_rof"] = max(eff_rofs)
+        # Also prune orphan / SP / AI FiringFunctionData instances from recommended_fields
+        try:
+            _ebx_r = parse_ebx(effective_raw)
+            _cls_r, _inst_r = walk_ebx_instances(_ebx_r)
+            _unplay = _resolve_playable_weapon_instances(_ebx_r, _cls_r, _inst_r, reachable_guids=r_guids)["unplayable_insts"]
+            if _unplay and info.get("recommended_fields"):
+                info["recommended_fields"] = [
+                    f for f in info["recommended_fields"] if f.get("inst_idx") not in _unplay
+                ]
+        except Exception:
+            pass
+    else:
+        # For gadgets / vehicles / weapons without *_customization*.ebx:
+        # prune Single-Player/AI-only unlocks and unresolvable dead/cut GUIDs from Basic Tab.
+        def _is_non_mp_or_dead_unlock(ug: str, uname: str) -> bool:
+            if not ug:
+                return False
+            ul = (uname or "").lower()
+            if not ul:
+                return True
+            leaf_u = ul.rsplit("/", 1)[-1]
+            if (
+                leaf_u.startswith(("sp_", "ai_"))
+                or "_sp_" in leaf_u
+                or leaf_u.endswith("_sp")
+                or "/sp/" in ("/" + ul + "/")
+            ):
+                return True
+            return False
+
+        info["optic_slots"] = [
+            slot for slot in (info.get("optic_slots") or [])
+            if not _is_non_mp_or_dead_unlock(
+                str(slot.get("unlock_guid") or ""),
+                str(slot.get("unlock_asset") or ""),
+            )
+        ]
+        info["variant_modifiers"] = [
+            vm for vm in (info.get("variant_modifiers") or [])
+            if not _is_non_mp_or_dead_unlock(
+                str(vm.get("unlock_guid") or ""),
+                str(vm.get("unlock_name") or ""),
+            )
+        ]
 
     # Inspect folded companion sub-assets (gunsway / ve_dof / ve_isdof / aux) so they render inline under this weapon
     comp_groups: list[dict[str, Any]] = []

@@ -1,0 +1,406 @@
+"""Unit tests for Parameter Workshop (param_tuner) loading, reachability, ROF, and folding."""
+import json
+import struct
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+from split_mod_helpers import _djb2
+from split_mod_core import param_tuner as pt
+
+
+def _pack_ebx_v2(
+    *,
+    names: list[str],
+    fields_spec: list[tuple[str, int, int, int]],
+    classes_spec: list[tuple[str, int, int, int, int]],
+    inst_descs: list[tuple[int, int]],
+    objs: bytes,
+    arrays_meta: list[tuple[int, int, int]] | None = None,
+    arrays_data: bytes = b"",
+    imports: list[bytes] | None = None,
+    exported_groups: int = 1,
+    file_guid: bytes | None = None,
+) -> bytes:
+    """Assemble a valid Frostbite EBX v2 binary compatible with parse_ebx / walk_ebx_instances."""
+    imps = imports or []
+    arrs = arrays_meta or []
+    fg = file_guid or uuid.uuid4().bytes_le
+    assert len(fg) == 16
+
+    # Type-name table (null-terminated ASCII strings right after imports)
+    type_names = bytearray()
+    seen: set[str] = set()
+    for nm in names:
+        if nm not in seen:
+            seen.add(nm)
+            type_names.extend(nm.encode("ascii") + b"\x00")
+    while len(type_names) % 16:
+        type_names.append(0)
+
+    f_des = bytearray()
+    for fname, ftype, fcls, foff in fields_spec:
+        f_des += struct.pack("<IHHII", _djb2(fname), ftype, fcls, foff, 0)
+
+    c_des = bytearray()
+    for cname, fstart, fcnt, calign, csz in classes_spec:
+        c_des += struct.pack("<IIBBHHH", _djb2(cname), fstart, fcnt, calign, 0x0020, csz, 0)
+
+    i_des = bytearray()
+    for ci, cnt in inst_descs:
+        i_des += struct.pack("<HH", ci, cnt)
+
+    meta = bytearray(64)
+    for im in imps:
+        assert len(im) == 32
+        meta += im
+    meta += type_names
+    meta += f_des
+    meta += c_des
+    meta += i_des
+    while len(meta) % 16:
+        meta.append(0)
+    for off, cnt, typ in arrs:
+        meta += struct.pack("<III", off, cnt, typ)
+    while len(meta) % 16:
+        meta.append(0)
+
+    start = len(meta)
+    strs = b"\x00" * 16  # empty string table (16-byte aligned)
+    objs_padded = bytearray(objs)
+    while len(objs_padded) % 16:
+        objs_padded.append(0)
+    payload = strs + bytes(objs_padded) + arrays_data
+    size = len(payload)
+
+    struct.pack_into("<4I", meta, 0, 0x0FB2D1CE, start, size, len(imps))
+    struct.pack_into(
+        "<6H",
+        meta,
+        16,
+        len(inst_descs),
+        exported_groups,
+        len(inst_descs),
+        len(classes_spec),
+        len(fields_spec),
+        len(type_names),
+    )
+    struct.pack_into("<3I", meta, 28, len(strs), len(arrs), len(objs_padded))
+    meta[40:56] = fg
+    return bytes(meta) + payload
+
+
+def _build_minimal_root_ebx(
+    root_class: str,
+    *,
+    file_guid: bytes | None = None,
+    imports: list[bytes] | None = None,
+) -> bytes:
+    """Build a minimal valid EBX with a single instance of `root_class`."""
+    # Exported instance: 16B GUID + (sz - 8) = 8B body
+    objs = uuid.uuid4().bytes_le + b"\x00" * 8
+    return _pack_ebx_v2(
+        names=[root_class],
+        fields_spec=[],
+        classes_spec=[(root_class, 0, 0, 4, 16)],
+        inst_descs=[(0, 1)],
+        objs=objs,
+        imports=imports,
+        exported_groups=1,
+        file_guid=file_guid,
+    )
+
+
+def _build_synthetic_weapon_ebx(
+    *,
+    base_rof: float,
+    base_fire_logic_type: int,
+    base_bolt_delay: float = 0.0,
+    base_bolt_time: float = 0.0,
+    base_mag_cap: int = 30,
+    sp_rof: float | None = None,
+    orphan_rof: float | None = None,
+    inf_ammo_rof: float | None = None,
+) -> bytes:
+    """Build a valid EBX with SoldierWeaponData, WeaponFiringData, FiringFunctionData, and optional SP/orphan/dummy FFDs."""
+    # Field type encodings matching param_tuner._walk_instance_scalars:
+    # kind = (ftype >> 4) & 31:
+    #   2 = Struct, 3 = Pointer (4B), 4 = Array (4B), 13 = Int32, 19 = Float32, 21 = Guid (16B)
+    FT_STRUCT = 2 << 4
+    FT_PTR = 3 << 4
+    FT_ARR = 4 << 4
+    FT_INT32 = 13 << 4
+    FT_FLOAT = 19 << 4
+    FT_GUID = 21 << 4
+
+    # Remember: top-level class instances have an implicit 8-byte header in Frostbite EBX (`fbase = pos - 8`),
+    # so top-level class fields start at offset 8 and class size = 8 + payload_bytes.
+    # Structs (embedded inside classes or arrays) start at offset 0.
+    fields_spec = [
+        # cls 0: BoltActionData (struct, sz=8)
+        ("BoltActionDelay", FT_FLOAT, 0, 0),
+        ("BoltActionTime", FT_FLOAT, 0, 4),
+        # cls 1: FireLogicData (struct, sz=16)
+        ("FireLogicType", FT_INT32, 0, 0),
+        ("RateOfFire", FT_FLOAT, 0, 4),
+        ("BoltAction", FT_STRUCT, 0, 8),
+        # cls 2: AmmoConfigData (struct, sz=4)
+        ("MagazineCapacity", FT_INT32, 0, 0),
+        # cls 3: FiringFunctionData (class, sz=8+20=28)
+        ("FireLogic", FT_STRUCT, 1, 8),
+        ("Ammo", FT_STRUCT, 2, 24),
+        # cls 4: WeaponFiringData (class, sz=8+4=12)
+        ("PrimaryFire", FT_PTR, 0, 8),
+        # cls 5: WeaponFiringDataModifier (class, sz=8+4=12)
+        ("WeaponFiring", FT_PTR, 0, 8),
+        # cls 6: PtrArrayWrapper (array elem struct, sz=4)
+        ("member", FT_PTR, 0, 0),
+        # cls 7: WeaponModifierDataEntry (struct, sz=20)
+        ("UnlockAssetGuid", FT_GUID, 0, 0),
+        ("Modifiers", FT_ARR, 6, 16),
+        # cls 8: WmdArrayWrapper (array elem struct, sz=20)
+        ("member", FT_STRUCT, 7, 0),
+        # cls 9: SoldierWeaponData (class, sz=8+8=16)
+        ("WeaponFiring", FT_PTR, 0, 8),
+        ("WeaponModifierData", FT_ARR, 8, 12),
+    ]
+    classes_spec = [
+        ("BoltActionData", 0, 2, 4, 8),
+        ("FireLogicData", 2, 3, 4, 16),
+        ("AmmoConfigData", 5, 1, 4, 4),
+        ("FiringFunctionData", 6, 2, 4, 28),
+        ("WeaponFiringData", 8, 1, 4, 12),
+        ("WeaponFiringDataModifier", 9, 1, 4, 12),
+        ("PtrArrayWrapper", 10, 1, 4, 4),
+        ("WeaponModifierDataEntry", 11, 2, 4, 20),
+        ("WmdArrayWrapper", 13, 1, 4, 20),
+        ("SoldierWeaponData", 14, 2, 4, 16),
+    ]
+    all_names = [f[0] for f in fields_spec] + [c[0] for c in classes_spec]
+
+    inst_descs: list[tuple[int, int]] = []
+    objs = bytearray()
+    arrays_meta: list[tuple[int, int, int]] = []
+    arrays_data = bytearray()
+
+    def _add_inst(cls_idx: int, payload: bytes, *, exported: bool = False) -> int:
+        idx = sum(cnt for _, cnt in inst_descs)
+        inst_descs.append((cls_idx, 1))
+        while len(objs) % 4:
+            objs.append(0)
+        if exported:
+            objs.extend(uuid.uuid4().bytes_le)
+        objs.extend(payload)
+        return idx
+
+    def _ffd_bytes(flt: int, rof: float, bdel: float, btime: float, mag: int) -> bytes:
+        return struct.pack("<ifffi", flt, rof, bdel, btime, mag)
+
+    has_sp = sp_rof is not None
+    wmd_arr_idx = 0 if has_sp else 0xFFFFFFFF
+
+    # idx 0: SoldierWeaponData (exported) -> WeaponFiring=ptr(2), WeaponModifierData=wmd_arr_idx
+    _add_inst(9, struct.pack("<II", 2, wmd_arr_idx), exported=True)
+    # idx 1: base WeaponFiringData -> PrimaryFire=ptr(3)
+    _add_inst(4, struct.pack("<I", 3))
+    # idx 2: base FiringFunctionData
+    _add_inst(3, _ffd_bytes(base_fire_logic_type, base_rof, base_bolt_delay, base_bolt_time, base_mag_cap))
+
+    if has_sp:
+        sp_mod_idx = 3
+        sp_wfd_idx = 4
+        sp_ffd_idx = 5
+        _add_inst(5, struct.pack("<I", sp_wfd_idx + 1))  # idx 3: WeaponFiringDataModifier
+        _add_inst(4, struct.pack("<I", sp_ffd_idx + 1))  # idx 4: WeaponFiringData
+        _add_inst(3, _ffd_bytes(2, float(sp_rof), 0.0, 0.0, 30))  # idx 5: SP FiringFunctionData
+
+        sp_guid = next(g for g, n in pt._GLOBAL_KNOWN_UNLOCK_GUIDS.items() if "sp_unlock" in n.lower())
+        arr0_off = 0
+        arrays_data.extend(uuid.UUID(sp_guid).bytes_le + struct.pack("<I", 1))
+        arr1_off = len(arrays_data)
+        arrays_data.extend(struct.pack("<I", sp_mod_idx + 1))
+        arrays_meta.append((arr0_off, 1, 8))  # cls 8 = WmdArrayWrapper
+        arrays_meta.append((arr1_off, 1, 6))  # cls 6 = PtrArrayWrapper
+
+    if orphan_rof is not None:
+        _add_inst(3, _ffd_bytes(2, float(orphan_rof), 0.0, 0.0, 20))
+    if inf_ammo_rof is not None:
+        _add_inst(3, _ffd_bytes(2, float(inf_ammo_rof), 0.0, 0.0, -1))
+
+    return _pack_ebx_v2(
+        names=all_names,
+        fields_spec=fields_spec,
+        classes_spec=classes_spec,
+        inst_descs=inst_descs,
+        objs=bytes(objs),
+        arrays_meta=arrays_meta,
+        arrays_data=bytes(arrays_data),
+        exported_groups=1,
+    )
+
+
+class ParamTunerPipelineTests(unittest.TestCase):
+    def test_sort_mods_by_fmm_order_respects_selected_pack_and_fallbacks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            m_a = root / "Alpha.fbmod"
+            m_b = root / "Beta.fbmod"
+            m_c = root / "Gamma.fbmod"
+            m_d = root / "Delta.fbmod"
+            m_txt = root / "readme.txt"
+            for p in (m_a, m_b, m_c, m_d, m_txt):
+                p.write_bytes(b"stub")
+
+            cfg = root / "manager_config.json"
+            cfg.write_text(json.dumps({
+                "Games": {
+                    "bf1": {
+                        "Options": {"SelectedPack": "MyPack"},
+                        "Packs": {
+                            "Default": "Alpha.fbmod:True|Beta.fbmod:True",
+                            "MyPack": "Gamma.fbmod:True|Alpha.fbmod:True|Beta.fbmod:False",
+                        },
+                    }
+                }
+            }), encoding="utf-8")
+
+            # Enabled in FMM order (Gamma, Alpha) -> Disabled FMM (Beta) -> Unlisted (Delta); non-fbmod ignored
+            ordered = pt._sort_mods_by_fmm_order([m_d, m_b, m_a, m_txt, m_c], config_path=cfg)
+            self.assertEqual([p.name for p in ordered], ["Gamma.fbmod", "Alpha.fbmod", "Beta.fbmod", "Delta.fbmod"])
+
+            # Missing config preserves input order cleanly
+            fallback = pt._sort_mods_by_fmm_order([m_d, m_a], config_path=root / "nonexistent.json")
+            self.assertEqual([p.name for p in fallback], ["Delta.fbmod", "Alpha.fbmod"])
+
+            # Corrupt JSON preserves input order cleanly
+            cfg.write_text("{broken json", encoding="utf-8")
+            fallback2 = pt._sort_mods_by_fmm_order([m_b, m_a], config_path=cfg)
+            self.assertEqual([p.name for p in fallback2], ["Beta.fbmod", "Alpha.fbmod"])
+
+    def test_classify_ebx_category_and_primary_class_fallback(self) -> None:
+        self.assertEqual(
+            pt._classify_ebx_category("gameplay/weapons/singleaction/winchesterm1895_horse/winchesterm1895_horse"),
+            "weapons",
+        )
+        self.assertFalse(
+            pt._is_experience_tunable_asset(
+                "gameplay/vehicles/vehiclespawnerprefabs/spawnerprefab", "maps_vehicles", is_from_mod=True
+            )
+        )
+        self.assertFalse(
+            pt._is_experience_tunable_asset(
+                "gameplay/weapons/fieldkits/antitank", "weapons", is_from_mod=True
+            )
+        )
+
+        # Custom mod paths fall back to EBX root class
+        w_ebx = _build_minimal_root_ebx("SoldierWeaponData")
+        b_ebx = _build_minimal_root_ebx("BulletEntityData")
+        v_ebx = _build_minimal_root_ebx("VehicleEntityData")
+        o_ebx = _build_minimal_root_ebx("SomeRandomAsset")
+        self.assertEqual(pt._classify_ebx_by_primary_class(w_ebx), "weapons")
+        self.assertEqual(pt._classify_ebx_by_primary_class(b_ebx), "weapons")
+        self.assertEqual(pt._classify_ebx_by_primary_class(v_ebx), "maps_vehicles")
+        self.assertIsNone(pt._classify_ebx_by_primary_class(o_ebx))
+
+    def test_fold_weapon_bullets_by_imports(self) -> None:
+        bullet_guid = uuid.uuid4().bytes_le
+        bullet_raw = _build_minimal_root_ebx("BulletEntityData", file_guid=bullet_guid)
+        unused_bullet_raw = _build_minimal_root_ebx("BulletEntityData")
+        # Weapon imports bullet_guid twice (two different instance GUIDs) to test deduplication
+        imp1 = bullet_guid + uuid.uuid4().bytes_le
+        imp2 = bullet_guid + uuid.uuid4().bytes_le
+        weapon_raw = _build_minimal_root_ebx("SoldierWeaponData", imports=[imp1, imp2])
+
+        b_path = "gameplay/weapons/common/bullets/mauser792x57mm"
+        b_unused = "gameplay/weapons/common/bullets/unused_round"
+        w_path = "gameplay/weapons/lmgs/mg0815/mg0815"
+
+        by_asset = {
+            b_path: {
+                "asset": b_path, "category": "weapons", "label": "弹药 · mauser792x57mm",
+                "source": "vanilla", "source_mod": "游戏本体",
+            },
+            b_unused: {
+                "asset": b_unused, "category": "weapons", "label": "弹药 · unused_round",
+                "source": "vanilla", "source_mod": "游戏本体",
+            },
+            w_path: {
+                "asset": w_path, "category": "weapons", "label": "MG 08/15 哨兵机枪",
+                "source": "vanilla", "source_mod": "游戏本体",
+            },
+        }
+        mod_ebx_raw = {b_path: bullet_raw, b_unused: unused_bullet_raw, w_path: weapon_raw}
+
+        pt._fold_weapon_bullets_by_imports(by_asset, mod_ebx_raw=mod_ebx_raw)
+
+        self.assertNotIn(b_path, by_asset)
+        self.assertIn(b_unused, by_asset)
+        comps = by_asset[w_path].get("companion_assets") or []
+        self.assertEqual(len(comps), 1)
+        self.assertEqual(comps[0]["asset"], b_path)
+        self.assertEqual(comps[0]["kind"], "bullet")
+
+    def test_resolve_playable_instances_rof_and_batch_patch_filtering(self) -> None:
+        # Bolt-action rifle: dummy RateOfFire=900, BoltActionDelay=0.1, BoltActionTime=1.0
+        # Effective cycle = 0.1 + 1.0 + 60/900 = 1.16667s -> 51.4 RPM
+        bolt_raw = _build_synthetic_weapon_ebx(
+            base_rof=900.0,
+            base_fire_logic_type=1,
+            base_bolt_delay=0.1,
+            base_bolt_time=1.0,
+            base_mag_cap=5,
+            sp_rof=1200.0,
+            orphan_rof=777.0,
+            inf_ammo_rof=1800.0,
+        )
+        ebx = pt.parse_ebx(bolt_raw)
+        classes, insts = pt.walk_ebx_instances(ebx)
+        reach = pt._resolve_playable_weapon_instances(ebx, classes, insts)
+        self.assertEqual(reach["base_ffds"], {2})
+        self.assertEqual(reach["playable_ffds"], {2})
+        self.assertEqual(reach["bolt_action_ffds"], {2})
+        # SP modifier (3), SP FFD (5), orphan FFD (6), infinite-ammo FFD (7) are all unplayable
+        self.assertTrue({3, 5, 6, 7}.issubset(reach["unplayable_insts"]))
+
+        rofs = pt.extract_weapon_rofs(bolt_raw)
+        self.assertEqual(rofs, [51.4])
+
+        # Automatic weapon: base 500 RPM + SP 1200 RPM + orphan 777 RPM
+        auto_raw = _build_synthetic_weapon_ebx(
+            base_rof=500.0,
+            base_fire_logic_type=2,
+            base_mag_cap=47,
+            sp_rof=1200.0,
+            orphan_rof=777.0,
+        )
+        self.assertEqual(pt.extract_weapon_rofs(auto_raw), [500.0])
+
+        # Write both into a temp base_dir and verify batch_build_field_patches
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            bolt_asset = "gameplay/weapons/rifles/gewehr98/gewehr98"
+            auto_asset = "gameplay/weapons/lmgs/lewismg/lewismg"
+            for asset, raw in ((bolt_asset, bolt_raw), (auto_asset, auto_raw)):
+                p = bdir / (asset + ".ebx")
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(raw)
+
+            res = pt.batch_build_field_patches(
+                [bolt_asset, auto_asset],
+                base_dir=bdir,
+                field_path="FireLogic.RateOfFire",
+                op="set",
+                value=650.0,
+            )
+            # Bolt-action rifle skipped; auto LMG patched ONLY on its 1 playable base FFD (idx 2)
+            self.assertNotIn(bolt_asset, res["asset_patches"])
+            self.assertIn(auto_asset, res["asset_patches"])
+            self.assertEqual(len(res["asset_patches"][auto_asset]), 1)
+            self.assertEqual(res["asset_patches"][auto_asset][0]["inst_idx"], 2)
+            self.assertEqual(res["asset_patches"][auto_asset][0]["value"], 650.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

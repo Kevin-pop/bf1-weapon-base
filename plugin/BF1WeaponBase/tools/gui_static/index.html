@@ -415,17 +415,7 @@
               <option value="vanilla">仅游戏本体</option>
             </select>
             <input type="text" id="tuner_bf_kw" placeholder="关键词（可选，如 冲锋 / 机枪 / 1907）" style="flex:1;min-width:150px;font-size:12px;padding:3px 8px;" />
-            <button type="button" id="btn_tuner_bf_run" class="btn-primary" style="font-size:12px;padding:4px 12px;" onclick="runTunerBatchFilter()">🔍 一键筛选符合条件</button>
-          </div>
-          <div id="tuner_bf_results_box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:6px;background:#fff;border:1px solid #e2e8f0;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px;">
-              <span id="tuner_bf_summary" style="font-weight:600;color:#0369a1;"></span>
-              <div style="display:flex;gap:5px;">
-                <button type="button" style="font-size:11px;padding:1px 7px;" onclick="toggleAllBatchMatches(true)">全选</button>
-                <button type="button" style="font-size:11px;padding:1px 7px;" onclick="toggleAllBatchMatches(false)">全不选</button>
-              </div>
-            </div>
-            <div id="tuner_bf_list" style="max-height:140px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:6px;"></div>
+            <button type="button" id="btn_tuner_bf_run" class="btn-primary" style="font-size:12px;padding:4px 12px;" onclick="runTunerBatchFilter()">🔍 一键筛选到左侧列表</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
             <span class="muted" style="font-size:12px;">② 批量改参：</span>
@@ -470,13 +460,13 @@
             <button type="button" class="dec-pill" id="tuner_cat_maps_vehicles" onclick="setTunerCategory('maps_vehicles')">地图与载具 (<span id="tuner_cnt_maps_vehicles">0</span>)</button>
             <button type="button" class="dec-pill" id="tuner_cat_all" onclick="setTunerCategory('all')">全部玩法 (<span id="tuner_cnt_all">0</span>)</button>
             <span class="muted" style="margin-left:4px;">来源：</span>
-            <select id="tuner_source_filter" style="width:auto;font-size:12px;padding:3px 7px;" onchange="renderTunerAssetList()">
+            <select id="tuner_source_filter" style="width:auto;font-size:12px;padding:3px 7px;" onchange="exitTunerBatchFilter(true);renderTunerAssetList()">
               <option value="all">全部来源（本体+Mod）</option>
               <option value="mod">仅 Mod 覆盖/新增</option>
               <option value="vanilla">仅游戏本体</option>
             </select>
             <span class="muted" style="margin-left:2px;">排序：</span>
-            <select id="tuner_sort_by" style="width:auto;font-size:12px;padding:3px 7px;" onchange="renderTunerAssetList()">
+            <select id="tuner_sort_by" style="width:auto;font-size:12px;padding:3px 7px;" onchange="exitTunerBatchFilter(true);renderTunerAssetList()">
               <option value="mod_first">默认（Mod 优先）</option>
               <option value="name_asc">名称 A → Z</option>
               <option value="name_desc">名称 Z → A</option>

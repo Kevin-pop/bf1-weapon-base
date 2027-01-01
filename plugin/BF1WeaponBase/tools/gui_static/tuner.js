@@ -165,6 +165,9 @@ async function scanTunerMod(preferredCategory = "") {
     tunerSelectedAsset = "";
     tunerCurrentInspect = null;
     tunerPendingPatches = {};
+    _tunerBatchActive = false;
+    _tunerBatchMatched = [];
+    _tunerBatchChecked = new Set();
     document.getElementById("tuner_workbench").classList.remove("hidden");
     const expDirEl = document.getElementById("tuner_export_dir");
     if (expDirEl && !expDirEl.value.trim()) {
@@ -192,6 +195,7 @@ async function scanTunerMod(preferredCategory = "") {
 }
 
 function setTunerCategory(cat) {
+  _tunerBatchActive = false;
   tunerCategory = cat;
   ["weapons", "gadgets", "maps_vehicles", "all"].forEach(c => {
     const el = document.getElementById("tuner_cat_" + c);
@@ -204,6 +208,10 @@ async function renderTunerAssetList() {
   const box = document.getElementById("tuner_asset_list");
   if (!box || !tunerAssetsData) return;
   const q = (document.getElementById("tuner_asset_search")?.value || "").trim();
+  if (_tunerBatchActive) {
+    _renderTunerBatchAssetList(box, q);
+    return;
+  }
   const srcFilter = document.getElementById("tuner_source_filter")?.value || "all";
   const sortBy = document.getElementById("tuner_sort_by")?.value || "mod_first";
   const lang = globalItemLang || "zh_cn";
@@ -829,6 +837,7 @@ function renderTunerEditorPane(resetScroll = false) {
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length + swayModDirtyTotal;
       const isCgOpen = pq ? true : (Object.prototype.hasOwnProperty.call(openMap, `comp_${ci}`) ? openMap[`comp_${ci}`] : false);
       const isGunsway = cg.kind === "gunsway";
+      const isBullet = cg.kind === "bullet";
       const _gsLeaf = (cg.asset || "").split("/").pop().toLowerCase();
       let _gsTag = "";
       if (isGunsway) {
@@ -845,7 +854,7 @@ function renderTunerEditorPane(resetScroll = false) {
         else if (/_backbored(?:$|_)/.test(_gsLeaf)) _gsTag = " · 扩膛";
         else if (/_experimental(?:$|_)/.test(_gsLeaf)) _gsTag = " · 实验";
       }
-      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : "🧩 附属子项参数";
+      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : (isBullet ? "🔫 弹药与弹道" : "🧩 附属子项参数");
       const leafName = (cg.asset || "").split("/").pop();
       const cgRows = cflds.map(f => {
         const curVal = _getTunerPendingVal(cg.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
@@ -958,7 +967,7 @@ function renderTunerEditorPane(resetScroll = false) {
     // Also include folded companion sub-assets (gunsway, ve_dof/ve_isdof, aux) in Advanced Tab
     compGroups.forEach((cg, ci) => {
       const compLeaf = (cg.asset || "").split("/").pop();
-      const compTag = cg.kind === "gunsway" ? "后座与扩散" : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件");
+      const compTag = cg.kind === "gunsway" ? "后座与扩散" : (cg.kind === "bullet" ? "弹药与弹道" : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件"));
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length;
       const cgInstHtml = (cg.all_instances || []).map(inst => _renderAdvInst(cg.asset, inst, `adv_comp_${ci}_${inst.inst_idx}`, `${compLeaf} ${compTag}`)).filter(Boolean).join("");
       if (!cgInstHtml) return;
@@ -985,12 +994,83 @@ function renderTunerEditorPane(resetScroll = false) {
   pane.scrollTop = sameAsset ? prevScrollTop : 0;
 }
 
+let _tunerBatchActive = false;
 let _tunerBatchMatched = [];
+let _tunerBatchChecked = new Set();
 
 function toggleTunerBatchPanel() {
   const p = document.getElementById("tuner_batch_panel");
   if (!p) return;
   p.classList.toggle("hidden");
+}
+
+function exitTunerBatchFilter(silent = false) {
+  if (!_tunerBatchActive) return;
+  _tunerBatchActive = false;
+  _tunerBatchMatched = [];
+  _tunerBatchChecked = new Set();
+  if (!silent) renderTunerAssetList();
+}
+
+function onTunerBatchCheckToggle(asset, checked) {
+  if (checked) _tunerBatchChecked.add(asset);
+  else _tunerBatchChecked.delete(asset);
+  const cntEl = document.getElementById("tuner_bf_checked_cnt");
+  if (cntEl) cntEl.textContent = String(_tunerBatchChecked.size);
+}
+
+function _renderTunerBatchAssetList(box, q = "") {
+  const ql = (q || "").trim().toLowerCase();
+  const visible = ql
+    ? _tunerBatchMatched.filter(it =>
+        String(it.label || "").toLowerCase().includes(ql) ||
+        String(it.asset || "").toLowerCase().includes(ql) ||
+        String(it.source_mod || "").toLowerCase().includes(ql)
+      )
+    : _tunerBatchMatched;
+  const header = `
+    <div style="position:sticky;top:0;z-index:2;padding:7px 9px;background:#e0f2fe;border-bottom:1px solid #bae6fd;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11.5px;">
+      <span style="font-weight:600;color:#0369a1;">⚡ 筛选结果 ${_tunerBatchMatched.length} 把（已勾 <span id="tuner_bf_checked_cnt">${_tunerBatchChecked.size}</span>）</span>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <button type="button" style="font-size:11px;padding:1px 6px;" onclick="toggleAllBatchMatches(true)">全选</button>
+        <button type="button" style="font-size:11px;padding:1px 6px;" onclick="toggleAllBatchMatches(false)">全不选</button>
+        <button type="button" style="font-size:11px;padding:1px 6px;color:#b91c1c;" onclick="exitTunerBatchFilter()">✕ 退出</button>
+      </div>
+    </div>`;
+  if (!visible.length) {
+    box.innerHTML = header + `<div class="empty-state" style="margin:12px;">${_tunerBatchMatched.length ? "当前搜索词下没有匹配的筛选武器。" : "没有符合当前筛选条件的武器，请放宽射速或关键词范围。"}</div>`;
+    return;
+  }
+  const compByAsset = new Map();
+  ((tunerAssetsData && tunerAssetsData.items) || []).forEach(full => {
+    if (full && full.asset) {
+      compByAsset.set(String(full.asset).toLowerCase(), (full.companion_assets || []).map(c => c.asset).filter(Boolean));
+    }
+  });
+  box.innerHTML = header + visible.map(it => {
+    const act = it.asset === tunerSelectedAsset;
+    const chk = _tunerBatchChecked.has(it.asset);
+    const compAssets = compByAsset.get(String(it.asset || "").toLowerCase()) || [];
+    const pCnt = [it.asset, ...compAssets].reduce((acc, a) => acc + (tunerPendingPatches[a] || []).length, 0);
+    const pTag = pCnt ? `<span style="font-size:10px;padding:1px 5px;border-radius:999px;background:#2563eb;color:#fff;margin-left:4px;">${pCnt}改</span>` : "";
+    const rofTag = it.max_rof != null ? `<span style="display:inline-block;white-space:nowrap;font-size:10px;padding:0 5px;border-radius:4px;background:#dbeafe;color:#1d4ed8;margin-left:4px;font-weight:600;">${esc(String(it.max_rof))} RPM</span>` : "";
+    const srcBadge = it.source === "mod_override"
+      ? `<span style="display:inline-block;white-space:nowrap;font-size:10px;padding:0 5px;border-radius:4px;background:#fef3c7;color:#92400e;margin-left:4px;" title="来自 ${esc(it.source_mod)}">Mod覆盖</span>`
+      : (it.source === "mod_added"
+        ? `<span style="display:inline-block;white-space:nowrap;font-size:10px;padding:0 5px;border-radius:4px;background:#f3e8ff;color:#6b21a8;margin-left:4px;" title="来自 ${esc(it.source_mod)}">Mod新增</span>`
+        : `<span style="display:inline-block;white-space:nowrap;font-size:10px;padding:0 5px;border-radius:4px;background:#ecfdf5;color:#065f46;margin-left:4px;">游戏本体</span>`);
+    return `
+      <div class="tuner-asset-row" data-asset="${esc(it.asset)}" data-companions="${esc(JSON.stringify(compAssets))}" onclick="selectTunerAsset(${esc(JSON.stringify(it.asset))})" title="${esc(it.asset)}"
+           style="cursor:pointer;padding:8px 10px;border-bottom:1px solid #eef2f7;display:flex;align-items:flex-start;gap:7px;${act ? "background:#e0f2fe;border-left:3px solid #0284c7;" : ""}">
+        <input type="checkbox" class="tuner-bf-chk" value="${esc(it.asset)}" ${chk ? "checked" : ""}
+               onclick="event.stopPropagation(); onTunerBatchCheckToggle(${esc(JSON.stringify(it.asset))}, this.checked)"
+               style="margin:3px 0 0 0;flex-shrink:0;cursor:pointer;" />
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13px;font-weight:600;color:#0f172a;word-break:break-all;">${esc(it.label)}${rofTag}${srcBadge}<span class="tuner-row-pcnt">${pTag}</span></div>
+          ${it.source_mod && it.source !== "vanilla" ? `<div class="muted" style="font-size:11px;margin-top:2px;">来源：${esc(it.source_mod)}</div>` : ""}
+        </div>
+      </div>`;
+  }).join("");
 }
 
 function applyTunerBatchPreset(kind) {
@@ -1042,7 +1122,14 @@ function onTunerBatchFieldChange() {
 }
 
 function toggleAllBatchMatches(checked) {
+  if (checked) {
+    _tunerBatchMatched.forEach(it => _tunerBatchChecked.add(it.asset));
+  } else {
+    _tunerBatchChecked.clear();
+  }
   document.querySelectorAll(".tuner-bf-chk").forEach(el => { el.checked = !!checked; });
+  const cntEl = document.getElementById("tuner_bf_checked_cnt");
+  if (cntEl) cntEl.textContent = String(_tunerBatchChecked.size);
 }
 
 async function runTunerBatchFilter() {
@@ -1051,9 +1138,7 @@ async function runTunerBatchFilter() {
     return;
   }
   const btn = document.getElementById("btn_tuner_bf_run");
-  const box = document.getElementById("tuner_bf_results_box");
-  const sumEl = document.getElementById("tuner_bf_summary");
-  const listEl = document.getElementById("tuner_bf_list");
+  const msgEl = document.getElementById("tuner_bp_msg");
   const includeBase = !!document.getElementById("tuner_include_base")?.checked;
   const baseDir = (document.getElementById("base_dir")?.value || "").trim();
   const modPaths = _collectTunerModPaths();
@@ -1073,18 +1158,17 @@ async function runTunerBatchFilter() {
       return;
     }
     _tunerBatchMatched = res.items || [];
-    if (box) box.classList.remove("hidden");
-    if (sumEl) sumEl.textContent = `已筛选出 ${_tunerBatchMatched.length} 把符合条件的武器（默认全选，可取消勾选个别武器）：`;
-    if (listEl) {
-      listEl.innerHTML = _tunerBatchMatched.length
-        ? _tunerBatchMatched.map(it => `
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:2px 7px;border-radius:999px;border:1px solid #cbd5e1;background:#f8fafc;cursor:pointer;margin:0;">
-              <input type="checkbox" class="tuner-bf-chk" value="${esc(it.asset)}" checked style="margin:0;" />
-              <span>${esc(it.label)}</span>
-              ${it.max_rof != null ? `<span class="muted">${esc(String(it.max_rof))} RPM</span>` : ""}
-            </label>`).join("")
-        : `<span class="muted" style="font-size:12px;">没有符合当前条件的武器，请放宽射速或关键词范围。</span>`;
-    }
+    _tunerBatchChecked = new Set(_tunerBatchMatched.map(it => it.asset));
+    _tunerBatchActive = true;
+    tunerCategory = "weapons";
+    ["weapons", "gadgets", "maps_vehicles", "all"].forEach(c => {
+      const el = document.getElementById("tuner_cat_" + c);
+      if (el) el.classList.toggle("active", c === "weapons");
+    });
+    const searchEl = document.getElementById("tuner_asset_search");
+    if (searchEl) searchEl.value = "";
+    renderTunerAssetList();
+    if (msgEl) msgEl.textContent = `已在左侧列出 ${_tunerBatchMatched.length} 把符合条件的武器（默认全选，可直接勾选/点选调参）`;
   } catch (e) {
     alert("批量筛选失败：" + e.message);
   } finally {
@@ -1093,9 +1177,9 @@ async function runTunerBatchFilter() {
 }
 
 async function runTunerBatchApplyParam() {
-  const checked = Array.from(document.querySelectorAll(".tuner-bf-chk:checked")).map(el => el.value);
+  const checked = Array.from(_tunerBatchChecked);
   if (!checked.length) {
-    alert("请先点击「🔍 一键筛选符合条件」并确保至少勾选 1 把武器。");
+    alert("请先点击「🔍 一键筛选到左侧列表」并确保至少勾选 1 把武器。");
     return;
   }
   const selVal = document.getElementById("tuner_bp_field")?.value || "";

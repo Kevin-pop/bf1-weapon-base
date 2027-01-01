@@ -798,10 +798,13 @@ class MultiModuleSplitTests(unittest.TestCase):
         with _gui_test_server() as (base_url, opener, job, _srv):
             with opener.open(base_url + "/", timeout=5) as resp:
                 html = resp.read().decode("utf-8")
+            with opener.open(base_url + "/static/app.js", timeout=5) as resp:
+                app_js = resp.read().decode("utf-8")
             self.assertIn('id="btn_stop_action"', html)
             self.assertIn('id="btn_stop_export"', html)
             self.assertIn("stopActiveJob()", html)
-            self.assertIn("/api/stop", html)
+            self.assertIn("/static/app.js", html)
+            self.assertIn("/api/stop", app_js)
 
             def _post_stop() -> dict:
                 status, data = _gui_post_json(opener, base_url + "/api/stop", {}, timeout=5)
@@ -875,7 +878,9 @@ class MultiModuleSplitTests(unittest.TestCase):
         with _gui_test_server() as (base_url, opener, _job, _srv):
             with opener.open(base_url + "/", timeout=5) as resp:
                 html = resp.read().decode("utf-8")
-            self.assertIn("let prefsLoaded = false;", html)
+            with opener.open(base_url + "/static/app.js", timeout=5) as resp:
+                app_js = resp.read().decode("utf-8")
+            self.assertIn("let prefsLoaded = false;", app_js)
             self.assertIn('id="input_sort"', html)
             self.assertIn('id="mod_sort"', html)
 
