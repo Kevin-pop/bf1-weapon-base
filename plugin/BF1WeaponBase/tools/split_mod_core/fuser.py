@@ -1210,6 +1210,7 @@ def _collect_rof_tuning_suggestions(
     by_key: dict,
     base_dir: Path,
     merged_regular_ebx: dict | None = None,
+    merged_raw_by_key: dict[tuple[str, str], bytes] | None = None,
 ) -> list[dict]:
     """Detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod)."""
     unlock_gmap: dict[str, str] = {}
@@ -1220,6 +1221,7 @@ def _collect_rof_tuning_suggestions(
             continue
 
     merged_map = merged_regular_ebx or {}
+    merged_raw_map = merged_raw_by_key or {}
     tuning_suggestions: list[dict] = []
     for (kind, name_cf), per_src in by_key.items():
         if kind != "ebx" or "/weapons/" not in name_cf or name_cf.endswith("_gunsway"):
@@ -1230,20 +1232,6 @@ def _collect_rof_tuning_suggestions(
         if first_rec.get("handler", 0) != 0 or first_rec.get("index", 0) < 0:
             continue
         asset_name = first_rec["name"]
-        if (kind, name_cf) in merged_map:
-            try:
-                final_raw = decode_cas(merged_map[(kind, name_cf)]["payload_bytes"])
-            except Exception:
-                continue
-        else:
-            last_entry = per_src[src_ids[-1]]
-            last_rdr, last_rec = last_entry[0] if isinstance(last_entry, list) else last_entry
-            if last_rec.get("handler", 0) != 0 or last_rec.get("index", 0) < 0:
-                continue
-            try:
-                final_raw = last_rdr.read_unpacked(last_rec)
-            except Exception:
-                continue
         stock_path = find_base_ebx(base_dir, asset_name)
         if stock_path is not None:
             try:
@@ -1259,13 +1247,39 @@ def _collect_rof_tuning_suggestions(
             is_standalone = True
         else:
             continue
-        sug = detect_rof_changed_weapon(
-            asset_name,
-            final_raw,
-            base_raw,
-            guid_to_name=unlock_gmap,
-            is_standalone_new=is_standalone,
-        )
+
+        candidate_raws: list[bytes] = []
+        if (kind, name_cf) in merged_raw_map:
+            candidate_raws.append(merged_raw_map[(kind, name_cf)])
+        elif (kind, name_cf) in merged_map:
+            try:
+                candidate_raws.append(decode_cas(merged_map[(kind, name_cf)]["payload_bytes"]))
+            except Exception:
+                continue
+        else:
+            # No pre-merged payload (single source, or unmerged conflict): check from newest to oldest
+            # so a non-ROF mod (e.g. optic/skin mod) listed last does not mask an earlier ROF mod.
+            for sid in reversed(src_ids):
+                entry = per_src[sid]
+                rdr, rec = entry[0] if isinstance(entry, list) else entry
+                if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
+                    continue
+                try:
+                    candidate_raws.append(rdr.read_unpacked(rec))
+                except Exception:
+                    continue
+
+        sug = None
+        for final_raw in candidate_raws:
+            sug = detect_rof_changed_weapon(
+                asset_name,
+                final_raw,
+                base_raw,
+                guid_to_name=unlock_gmap,
+                is_standalone_new=is_standalone,
+            )
+            if sug is not None:
+                break
         if sug is not None:
             tuning_suggestions.append(sug)
     tuning_suggestions.sort(key=lambda x: (0 if x.get("needs_shake_attention") else 1, x["asset"].lower()))
@@ -1318,6 +1332,7 @@ def scan_fuse_decisions(
     collector = DecisionCollector(mods=[ip.name for _, ip, _ in readers])
     prev_manifest = DecisionManifest.load(decisions_path) if decisions_path and Path(decisions_path).is_file() else None
     stock_cache: dict[str, bytes | None] = {}
+    merged_raw_by_key: dict[tuple[str, str], bytes] = {}
 
     for (kind, _name_cf), per_src in by_key.items():
         if len(per_src) < 2:
@@ -1389,7 +1404,9 @@ def scan_fuse_decisions(
                     )
                 except Exception:
                     merged_raw, mstats = None, {"status": "ebx_merge_error"}
-                if merged_raw is None:
+                if merged_raw is not None:
+                    merged_raw_by_key[(kind, _name_cf)] = merged_raw
+                else:
                     reason = mstats.get("status", "direct_override")
                     if reason != "ebx_field_conflict":
                         collector.add_record_conflict(
@@ -1422,6 +1439,7 @@ def scan_fuse_decisions(
             [rdr for _, _, rdr in readers],
             by_key,
             base_dir,
+            merged_raw_by_key=merged_raw_by_key,
         )
     except Exception:
         pass
