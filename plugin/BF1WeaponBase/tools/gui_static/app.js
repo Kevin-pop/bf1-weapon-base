@@ -3246,6 +3246,8 @@ async function scanWeaponMod() {
             <label style="font-size:11.5px;">Mod Manager 显示标题</label>
             <input type="text" id="wep_title_${idx}" value="${esc(w.suggested_title)}" placeholder="例如 MP18 Custom Standalone" />
           </div>
+          ${renderPolicyPickerHtml("wep_fac", idx, "适用阵营", w.detected_factions || res.detected_factions || [], res.known_factions || [], "新阵营代号（逗号分隔，可填其他 Mod 新增阵营）", "全阵营通用")}
+          ${renderPolicyPickerHtml("wep_cls", idx, "适用兵种", w.detected_classes || [], w.known_classes || [], "新兵种代号（逗号分隔，可填其他 Mod 新增兵种）", "全兵种通用")}
         </div>
       `;
     }).join("") + `</div>`;
@@ -3282,7 +3284,18 @@ async function runWeaponRelocate() {
     if (!w) return;
     const slug = (document.getElementById("wep_slug_" + idx).value || "").trim() || w.suggested_slug;
     const title = (document.getElementById("wep_title_" + idx).value || "").trim() || w.suggested_title;
-    targets.push({ weapon_key: w.weapon_key, root_prefix: w.root_prefix, new_slug: slug, title });
+    const fac = collectPolicySelection("wep_fac", idx);
+    const cls = collectPolicySelection("wep_cls", idx);
+    targets.push({
+      weapon_key: w.weapon_key,
+      root_prefix: w.root_prefix,
+      new_slug: slug,
+      title,
+      faction_mode: fac.mode,
+      target_factions: fac.items,
+      class_mode: cls.mode,
+      target_classes: cls.items,
+    });
   });
   if (!targets.length) {
     alert("请至少勾选 1 把要转为新增武器 Mod 的武器。");
@@ -3353,6 +3366,68 @@ async function copyWeaponOutputsToManager() {
   } catch (e) {
     alert("复制失败：" + e.message);
   }
+}
+
+// ---- Shared Faction / Class Policy Picker Helpers ----
+function renderPolicyPickerHtml(prefix, idx, label, detectedList, knownList, customPlaceholder, allLabel) {
+  const detected = Array.isArray(detectedList) ? detectedList : [];
+  const known = Array.isArray(knownList) ? knownList : [];
+  const mergedMap = new Map();
+  known.forEach(it => mergedMap.set(it.code, { code: it.code, label: it.label || it.code, is_custom: !!it.is_custom }));
+  detected.forEach(it => {
+    if (!mergedMap.has(it.code)) {
+      mergedMap.set(it.code, { code: it.code, label: it.label || it.code, is_custom: true });
+    }
+  });
+  const detCodes = new Set(detected.map(x => x.code));
+  const followSummary = detected.length
+    ? `按原 Mod：${detected.map(x => x.label || x.code).join(" / ")}`
+    : `按原 Mod：${allLabel}（未限定）`;
+  const checksHtml = Array.from(mergedMap.values()).map(it => {
+    const checked = detCodes.size ? detCodes.has(it.code) : false;
+    const badge = it.is_custom ? ` <span class="tag-warn" style="font-size:10px; padding:0 4px;">新</span>` : "";
+    return `<label style="display:inline-flex; align-items:center; gap:3px; font-size:11px; margin:2px 8px 2px 0; cursor:pointer;">
+      <input type="checkbox" class="${prefix}-chk-${idx}" value="${esc(it.code)}" ${checked ? "checked" : ""} />
+      <span>${esc(it.label)}${badge}</span>
+    </label>`;
+  }).join("");
+  return `
+    <div class="field-col" style="margin-top:4px;">
+      <label style="font-size:11.5px;">${esc(label)}</label>
+      <select id="${prefix}_mode_${idx}" onchange="togglePolicyCustomBox('${prefix}', ${idx})" style="font-size:12px;">
+        <option value="follow_mod" selected>${esc(followSummary)}</option>
+        <option value="all">${esc(allLabel)}</option>
+        <option value="custom">指定勾选（支持新代号）</option>
+      </select>
+      <div id="${prefix}_custom_box_${idx}" style="display:none; margin-top:4px; padding:6px 8px; border:1px dashed var(--border); border-radius:6px; background:var(--surface-alt,#f8fafc);">
+        <div style="display:flex; flex-wrap:wrap;">${checksHtml}</div>
+        <input type="text" id="${prefix}_extra_${idx}" placeholder="${esc(customPlaceholder)}" style="margin-top:4px; font-size:11.5px;" />
+      </div>
+    </div>
+  `;
+}
+
+function togglePolicyCustomBox(prefix, idx) {
+  const sel = document.getElementById(`${prefix}_mode_${idx}`);
+  const box = document.getElementById(`${prefix}_custom_box_${idx}`);
+  if (!sel || !box) return;
+  box.style.display = sel.value === "custom" ? "block" : "none";
+}
+
+function collectPolicySelection(prefix, idx) {
+  const mode = document.getElementById(`${prefix}_mode_${idx}`)?.value || "follow_mod";
+  if (mode !== "custom") return { mode, items: [] };
+  const items = [];
+  document.querySelectorAll(`.${prefix}-chk-${idx}:checked`).forEach(el => {
+    const v = String(el.value || "").trim().toLowerCase();
+    if (v && !items.includes(v)) items.push(v);
+  });
+  const extraRaw = String(document.getElementById(`${prefix}_extra_${idx}`)?.value || "");
+  extraRaw.split(/[,，\s;]+/).forEach(tok => {
+    const v = tok.trim().toLowerCase();
+    if (v && !items.includes(v)) items.push(v);
+  });
+  return { mode: items.length ? "custom" : "all", items };
 }
 
 // ---- Toolbox: Vehicle Standalone Relocation & Env Quick Cards ----
@@ -3490,6 +3565,7 @@ async function scanVehicleMod() {
             <label style="font-size:11.5px;">Mod Manager 显示标题</label>
             <input type="text" id="veh_title_${idx}" value="${esc(v.suggested_title)}" placeholder="例如 A-10 Warthog Standalone" />
           </div>
+          ${renderPolicyPickerHtml("veh_fac", idx, "适用阵营", v.detected_factions || res.detected_factions || [], res.known_factions || [], "新阵营代号（逗号分隔，可填其他 Mod 新增阵营）", "全阵营通用")}
         </div>
       `;
     };
@@ -3540,7 +3616,14 @@ async function runVehicleRelocate() {
     if (!v) return;
     const slug = (document.getElementById("veh_slug_" + idx).value || "").trim() || v.suggested_slug;
     const title = (document.getElementById("veh_title_" + idx).value || "").trim() || v.suggested_title;
-    targets.push({ vehicle_key: v.vehicle_key, new_slug: slug, title });
+    const fac = collectPolicySelection("veh_fac", idx);
+    targets.push({
+      vehicle_key: v.vehicle_key,
+      new_slug: slug,
+      title,
+      faction_mode: fac.mode,
+      target_factions: fac.items,
+    });
   });
   if (!targets.length) {
     alert("请至少勾选 1 辆要转为新增载具 Mod 的载具。");

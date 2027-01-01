@@ -31,6 +31,183 @@ import split_mod  # noqa: E402
 import export_base_assets  # noqa: E402
 
 
+_KNOWN_BF1_FACTIONS: list[tuple[str, str]] = [
+    ("ger", "德军 (GER)"),
+    ("gbr", "英军 (GBR)"),
+    ("fra", "法军 (FRA)"),
+    ("ahu", "奥匈 (AHU)"),
+    ("ita", "意军 (ITA)"),
+    ("ott", "奥斯曼 (OTT)"),
+    ("usa", "美军 (USA)"),
+    ("rus", "俄军 (RUS)"),
+    ("rm", "皇家海军 (RM)"),
+    ("red", "红军 (RED)"),
+    ("whi", "白军 (WHI)"),
+]
+_KNOWN_FACTION_LABEL: dict[str, str] = dict(_KNOWN_BF1_FACTIONS)
+_TEAM_PATH_RE = re.compile(r"^gameplay/teams/([a-z0-9_-]+)", re.IGNORECASE)
+_FACTION_TOKEN_RE = re.compile(r"^[a-z0-9_-]{2,20}$")
+
+
+def _faction_entry(code: str) -> dict[str, object]:
+    c = code.strip().lower()
+    if c in _KNOWN_FACTION_LABEL:
+        return {"code": c, "label": _KNOWN_FACTION_LABEL[c], "is_custom": False}
+    return {"code": c, "label": f"{c} (新阵营)", "is_custom": True}
+
+
+def _detect_mod_factions(reader: object, subgraphs: list | None = None, kind: str = "vehicle") -> dict[str, object]:
+    """Detect stock & custom factions referenced by a mod (.fbmod).
+
+    - Scans EBX paths under ``gameplay/teams/<key>`` to capture both vanilla and
+      custom/new factions introduced by the mod itself.
+    - For vehicles, collects faction prefixes across all scanned subgraphs sharing
+      the same archetype so folded faction reuse shells (e.g. A10_AllFactions) never
+      drop their faction coverage from the primary vehicle's default option.
+    """
+    detected_order: list[str] = []
+    seen: set[str] = set()
+
+    def _add(code: str) -> None:
+        c = code.strip().lower()
+        if not c or c in seen or not _FACTION_TOKEN_RE.match(c):
+            return
+        if c in ("team", "teams", "generic", "neutral", "default", "common", "all", "shared"):
+            return
+        seen.add(c)
+        detected_order.append(c)
+
+    ebx_recs = getattr(reader, "ebx", None) or getattr(reader, "ebx_records", None) or []
+    for rec in ebx_recs:
+        name = (rec.get("name") if isinstance(rec, dict) else getattr(rec, "name", "")) or ""
+        m = _TEAM_PATH_RE.match(str(name).strip().replace("\\", "/").lower())
+        if m:
+            _add(m.group(1))
+
+    if kind == "vehicle" and subgraphs:
+        for sg in subgraphs:
+            vk = str(getattr(sg, "vehicle_key", "") or "").lower()
+            if "_" in vk:
+                pref = vk.split("_", 1)[0]
+                if pref in _KNOWN_FACTION_LABEL or len(pref) >= 2:
+                    _add(pref)
+
+    detected_entries = [_faction_entry(c) for c in detected_order]
+    custom_entries = [e for e in detected_entries if e["is_custom"]]
+    known_entries = [{"code": c, "label": lbl, "is_custom": False} for c, lbl in _KNOWN_BF1_FACTIONS]
+    return {
+        "known_factions": known_entries,
+        "detected_factions": detected_entries,
+        "custom_factions": custom_entries,
+        "default_faction_mode": "follow_mod" if detected_entries else "all",
+    }
+
+
+def _normalize_target_factions(raw_mode: str, raw_list: object, fallback_detected: list[str]) -> tuple[str, list[str]]:
+    mode = str(raw_mode or "follow_mod").strip().lower()
+    if mode not in ("follow_mod", "all", "custom"):
+        mode = "follow_mod"
+    if mode == "all":
+        return "all", ["all"]
+    if mode == "follow_mod":
+        cleaned = [str(x).strip().lower() for x in (fallback_detected or []) if str(x).strip()]
+        return ("follow_mod", cleaned) if cleaned else ("all", ["all"])
+    items: list[str] = []
+    if isinstance(raw_list, str):
+        parts = re.split(r"[,，\s;]+", raw_list)
+    elif isinstance(raw_list, (list, tuple)):
+        parts = [str(x) for x in raw_list]
+    else:
+        parts = []
+    seen: set[str] = set()
+    for p in parts:
+        c = p.strip().lower()
+        if c and c not in seen and _FACTION_TOKEN_RE.match(c):
+            seen.add(c)
+            items.append(c)
+    if not items:
+        return "all", ["all"]
+    return "custom", items
+
+
+_KNOWN_BF1_CLASSES: list[tuple[str, str]] = [
+    ("assault", "突击兵"),
+    ("medic", "医疗兵"),
+    ("support", "支援兵"),
+    ("scout", "侦察兵"),
+    ("pilot", "飞行员"),
+    ("tanker", "坦克手"),
+    ("cavalry", "骑兵"),
+]
+_KNOWN_CLASS_LABEL: dict[str, str] = dict(_KNOWN_BF1_CLASSES)
+_KIT_PATH_RE = re.compile(r"^gameplay/kits/([a-z0-9_-]+)", re.IGNORECASE)
+_WEAPON_CLASS_TO_KITS: dict[str, list[str]] = {
+    "smg": ["assault"],
+    "shotgun": ["assault"],
+    "slr": ["medic"],
+    "lmg": ["support"],
+    "sniper": ["scout"],
+    "ba": ["scout"],
+    "carbine": ["pilot", "tanker"],
+    "pistol": ["assault", "medic", "support", "scout", "pilot", "tanker"],
+    "sidearm": ["assault", "medic", "support", "scout", "pilot", "tanker"],
+    "melee": ["assault", "medic", "support", "scout", "pilot", "tanker"],
+}
+
+
+def _class_entry(code: str) -> dict[str, object]:
+    c = code.strip().lower()
+    if c in _KNOWN_CLASS_LABEL:
+        return {"code": c, "label": _KNOWN_CLASS_LABEL[c], "is_custom": False}
+    return {"code": c, "label": f"{c} (新兵种)", "is_custom": True}
+
+
+def _detect_weapon_classes(reader: object, weapon_class: str) -> dict[str, object]:
+    detected_order: list[str] = []
+    seen: set[str] = set()
+
+    def _add(code: str) -> None:
+        c = code.strip().lower()
+        if not c or c in seen or not _FACTION_TOKEN_RE.match(c):
+            return
+        if c in ("kit", "kits", "soldier", "generic", "default", "common", "all"):
+            return
+        seen.add(c)
+        detected_order.append(c)
+
+    ebx_recs = getattr(reader, "ebx", None) or getattr(reader, "ebx_records", None) or []
+    for rec in ebx_recs:
+        name = (rec.get("name") if isinstance(rec, dict) else getattr(rec, "name", "")) or ""
+        m = _KIT_PATH_RE.match(str(name).strip().replace("\\", "/").lower())
+        if m:
+            raw_k = m.group(1)
+            for k_code in _KNOWN_CLASS_LABEL:
+                if k_code in raw_k:
+                    _add(k_code)
+                    break
+            else:
+                _add(raw_k)
+
+    if not detected_order:
+        for k_code in _WEAPON_CLASS_TO_KITS.get(str(weapon_class or "").lower(), []):
+            _add(k_code)
+
+    detected_entries = [_class_entry(c) for c in detected_order]
+    known_entries = [{"code": c, "label": lbl, "is_custom": False} for c, lbl in _KNOWN_BF1_CLASSES]
+    return {
+        "known_classes": known_entries,
+        "detected_classes": detected_entries,
+        "custom_classes": [e for e in detected_entries if e["is_custom"]],
+        "default_class_mode": "follow_mod" if detected_entries else "all",
+    }
+
+
+def _write_spawn_hook_sidecar(out_file: Path, payload: dict[str, object]) -> Path:
+    sidecar = out_file.with_suffix(".spawn_hook.json")
+    sidecar.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return sidecar
+
+
 def _prefs_path() -> Path:
     local_app = os.environ.get("LOCALAPPDATA")
     if local_app:
@@ -1548,6 +1725,16 @@ def make_handler(job: JobState):
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.VehicleRelocator()
                     subgraphs = rel.analyze(reader)
+                    faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
+                    arch_factions: dict[str, list[dict[str, object]]] = {}
+                    for sg in subgraphs:
+                        a = sg.archetype or "generic_vehicle"
+                        vk = sg.vehicle_key.lower()
+                        if "_" in vk:
+                            pref = vk.split("_", 1)[0]
+                            lst = arch_factions.setdefault(a, [])
+                            if not any(x["code"] == pref for x in lst):
+                                lst.append(_faction_entry(pref))
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
                     stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_p.stem.lower()).strip("_")
                     stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or "standalone_veh"
@@ -1562,6 +1749,10 @@ def make_handler(job: JobState):
                             s_slug = f"{stem_slug}_{vk_short}"
                         s_slug = re.sub(r"[^a-z0-9_]+", "_", s_slug).strip("_") or f"{sg.vehicle_key}_standalone"
                         s_title = f"{raw_title} ({sg.vehicle_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
+                        sg_factions = list(arch_factions.get(sg.archetype or "generic_vehicle", []))
+                        for fe in faction_info["detected_factions"]:
+                            if not any(x["code"] == fe["code"] for x in sg_factions):
+                                sg_factions.append(fe)
                         vehicles.append({
                             "vehicle_key": sg.vehicle_key,
                             "archetype": sg.archetype,
@@ -1574,6 +1765,7 @@ def make_handler(job: JobState):
                             "warnings": list(sg.warnings),
                             "suggested_slug": s_slug,
                             "suggested_title": s_title,
+                            "detected_factions": sg_factions,
                         })
                     self._send_json(200, {
                         "ok": True,
@@ -1581,6 +1773,7 @@ def make_handler(job: JobState):
                         "filename": mod_p.name,
                         "title": raw_title,
                         "vehicles": vehicles,
+                        **faction_info,
                     })
                     return
 
@@ -1634,7 +1827,14 @@ def make_handler(job: JobState):
                                     continue
                                 new_slug = str(t.get("new_slug") or f"{vkey}_standalone").strip()
                                 title = str(t.get("title") or "").strip()
-                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.vehicle_key} -> {new_slug}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
+                                mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
+                                fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
+                                fac_mode, fac_targets = _normalize_target_factions(
+                                    str(t.get("faction_mode") or "follow_mod"),
+                                    t.get("target_factions"),
+                                    fallback_f,
+                                )
+                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.vehicle_key} -> {new_slug}（阵营策略={fac_mode}: {','.join(fac_targets)}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
                                 plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
                                 res = rel.relocate(reader, sg, plan)
                                 _check_cancel()
@@ -1646,9 +1846,22 @@ def make_handler(job: JobState):
                                     title=title or f"Standalone Vehicle - {plan.new_slug}",
                                     version="1.0",
                                 )
+                                hook_path = _write_spawn_hook_sidecar(out_file, {
+                                    "kind": "vehicle",
+                                    "source_mod": mod_p.name,
+                                    "vehicle_key": sg.vehicle_key,
+                                    "new_slug": plan.new_slug,
+                                    "bundle_name": info["bundle_name"],
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                    "detected_factions": fallback_f,
+                                    "custom_factions": [x["code"] for x in mod_finfo["custom_factions"]],
+                                    "note": "阵营策略已记录；如含第三方 Mod 新增阵营，需按该阵营的出生池/TeamData 挂载。",
+                                })
                                 _emit(
                                     f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
                                     f"BlueprintBundle={'已合成' if info['blueprint_bundle_synthesized'] else '未合成'}，"
+                                    f"阵营配置={hook_path.name}，"
                                     f"审计={'通过' if info['audit_passed'] else '异常'}）"
                                 )
                                 outputs.append({
@@ -1662,6 +1875,9 @@ def make_handler(job: JobState):
                                     "blueprint_bundle_synthesized": info["blueprint_bundle_synthesized"],
                                     "audit_passed": info["audit_passed"],
                                     "shuffled_ebx": info["shuffled_ebx"],
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                    "spawn_hook_file": hook_path.name,
                                 })
                             job.finish({
                                 "action": "vehicle_relocate",
@@ -1692,6 +1908,7 @@ def make_handler(job: JobState):
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.WeaponRelocator()
                     subgraphs = rel.analyze(reader)
+                    faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
                     stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_p.stem.lower()).strip("_")
                     stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or "standalone_wep"
@@ -1706,6 +1923,7 @@ def make_handler(job: JobState):
                             s_slug = f"{stem_slug}_{wk_short}"
                         s_slug = re.sub(r"[^a-z0-9_]+", "_", s_slug).strip("_") or f"{sg.weapon_key}_standalone"
                         s_title = f"{raw_title} ({sg.weapon_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
+                        w_cls_info = _detect_weapon_classes(reader, sg.weapon_class)
                         weapons.append({
                             "weapon_key": sg.weapon_key,
                             "weapon_class": sg.weapon_class,
@@ -1719,6 +1937,9 @@ def make_handler(job: JobState):
                             "warnings": list(sg.warnings),
                             "suggested_slug": s_slug,
                             "suggested_title": s_title,
+                            "detected_factions": list(faction_info["detected_factions"]),
+                            "detected_classes": list(w_cls_info["detected_classes"]),
+                            "known_classes": list(w_cls_info["known_classes"]),
                         })
                     self._send_json(200, {
                         "ok": True,
@@ -1726,6 +1947,7 @@ def make_handler(job: JobState):
                         "filename": mod_p.name,
                         "title": raw_title,
                         "weapons": weapons,
+                        **faction_info,
                     })
                     return
 
@@ -1779,7 +2001,21 @@ def make_handler(job: JobState):
                                     continue
                                 new_slug = str(t.get("new_slug") or f"{sg.weapon_key}_standalone").strip()
                                 title = str(t.get("title") or "").strip()
-                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.weapon_key} -> {new_slug}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
+                                mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
+                                fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
+                                fac_mode, fac_targets = _normalize_target_factions(
+                                    str(t.get("faction_mode") or "follow_mod"),
+                                    t.get("target_factions"),
+                                    fallback_f,
+                                )
+                                mod_cinfo = _detect_weapon_classes(reader, sg.weapon_class)
+                                fallback_c = [x["code"] for x in mod_cinfo["detected_classes"]]
+                                cls_mode, cls_targets = _normalize_target_factions(
+                                    str(t.get("class_mode") or "follow_mod"),
+                                    t.get("target_classes"),
+                                    fallback_c,
+                                )
+                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.weapon_key} -> {new_slug}（阵营={fac_mode}:{','.join(fac_targets)}，兵种={cls_mode}:{','.join(cls_targets)}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
                                 plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
                                 res = rel.relocate(reader, sg, plan)
                                 _check_cancel()
@@ -1790,8 +2026,26 @@ def make_handler(job: JobState):
                                     title=title or f"Standalone Weapon - {plan.new_slug}",
                                     version="1.0",
                                 )
+                                hook_path = _write_spawn_hook_sidecar(out_file, {
+                                    "kind": "weapon",
+                                    "source_mod": mod_p.name,
+                                    "weapon_key": sg.weapon_key,
+                                    "weapon_class": sg.weapon_class,
+                                    "new_slug": plan.new_slug,
+                                    "bundle_name": info["bundle_name"],
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                    "detected_factions": fallback_f,
+                                    "custom_factions": [x["code"] for x in mod_finfo["custom_factions"]],
+                                    "class_mode": cls_mode,
+                                    "target_classes": cls_targets,
+                                    "detected_classes": fallback_c,
+                                    "custom_classes": [x["code"] for x in mod_cinfo["custom_classes"]],
+                                    "note": "阵营与兵种策略已记录；如含第三方 Mod 新增阵营/兵种，需按对应的配装池/TeamData 挂载。",
+                                })
                                 _emit(
                                     f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                    f"配置={hook_path.name}，"
                                     f"审计={'通过' if info['audit_passed'] else '异常'}，"
                                     f"音频Chunk注册={info.get('audio_chunks_registered', 0)}）"
                                 )
@@ -1810,6 +2064,11 @@ def make_handler(job: JobState):
                                     "audio_chunks_registered": info.get("audio_chunks_registered", 0),
                                     "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
                                     "shuffled_ebx": info["shuffled_ebx"],
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                    "class_mode": cls_mode,
+                                    "target_classes": cls_targets,
+                                    "spawn_hook_file": hook_path.name,
                                 })
                             job.finish({
                                 "action": "weapon_relocate",
