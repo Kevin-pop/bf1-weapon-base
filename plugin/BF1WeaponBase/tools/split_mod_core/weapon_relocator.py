@@ -73,6 +73,8 @@ _WEAPON_DIR_RE = re.compile(
 
 _IGNORED_WEAPON_CLASSES = frozenset({
     "common",
+    "bundling",
+    "prefabs",
     "accessories",
     "shared",
     "attachments",
@@ -132,6 +134,22 @@ class WeaponRelocationPlan:
     chunk_guid_map: dict[bytes, bytes] = field(default_factory=dict)
     skipped_shared: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+    def remap_path(self, raw_path: str) -> str:
+        """Remap an exact path or longest matching lowercase prefix."""
+        low = raw_path.lower()
+        exact = self.path_map.get(low)
+        if exact is not None:
+            return exact
+        best_old = ""
+        best_new = ""
+        for old_p, new_p in self.path_map.items():
+            if low.startswith(old_p + "/") and len(old_p) > len(best_old):
+                best_old = old_p
+                best_new = new_p
+        if best_old:
+            return best_new + low[len(best_old):]
+        return raw_path
 
 
 @dataclass
@@ -222,6 +240,8 @@ class WeaponRelocator:
                 except Exception:
                     pass
 
+            if is_shared:
+                continue
             m = _WEAPON_DIR_RE.match(nl)
             if m:
                 wclass = m.group("wclass").lower()
