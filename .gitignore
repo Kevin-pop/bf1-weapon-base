@@ -47,3 +47,6 @@
 !/plugin/BF1WeaponBase/Compiler/*.cs
 !/plugin/BF1WeaponBase/tools/stock.json
 !/skills/bf1-weapon-mod/references/stock.json
+!/plugin/BF1WeaponBase/tools/gui_static/*.html
+!/plugin/BF1WeaponBase/tools/gui_static/*.css
+!/plugin/BF1WeaponBase/tools/gui_static/*.js

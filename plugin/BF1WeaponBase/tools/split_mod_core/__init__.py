@@ -25,3 +25,4 @@ from .fuser import *  # noqa: F401, F403
 from .splitter import *  # noqa: F401, F403
 from .vehicle_relocator import *  # noqa: F401, F403
 from .field_decisions import *  # noqa: F401, F403
+from .param_tuner import *  # noqa: F401, F403

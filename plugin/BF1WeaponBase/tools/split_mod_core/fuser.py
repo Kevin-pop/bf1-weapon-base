@@ -13,7 +13,7 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from .binary_io import FbmodReader, _open_input_reader, encode_cas, write_fbmod_streaming
+from .binary_io import FbmodReader, _open_input_reader, decode_cas, encode_cas, write_fbmod_streaming
 from .classifier import (
     _absorb_exclusive_deps,
     _bucket_label,
@@ -56,6 +56,11 @@ from .conflicts import detect_mod_version_duplicates
 from .ebx_codec import find_base_ant, find_base_chunk, find_base_ebx, find_base_tex_chunk
 from .ebx_merger import try_three_way_merge_ebx
 from .field_decisions import DecisionCollector, DecisionManifest, FieldDecisionResolver
+from .param_tuner import (
+    apply_scalar_patches_to_ebx,
+    build_unlock_guid_map_from_reader,
+    detect_rof_changed_weapon,
+)
 from .handlers import (
     _try_merge_handler_group,
     build_loc_reg,
@@ -806,6 +811,32 @@ def fuse_mods(
                     out_path = out_dir / fname
                     slots = size = 0
                     if not dry_run:
+                        if decision_resolver is not None and decision_resolver.manifest.param_overrides:
+                            po_norm = {k.lower(): v for k, v in decision_resolver.manifest.param_overrides.items() if v}
+                            for sp in part_specs:
+                                if sp.get("kind") == "ebx" and str(sp.get("name", "")).lower() in po_norm:
+                                    sp_name = str(sp["name"])
+                                    patches = po_norm[sp_name.lower()]
+                                    try:
+                                        if sp.get("payload_bytes") is not None:
+                                            unpacked = decode_cas(sp["payload_bytes"])
+                                        elif sp.get("payload_slice") is not None:
+                                            p_path, p_off, p_sz, _ = sp["payload_slice"]
+                                            with open(p_path, "rb") as _pf:
+                                                _pf.seek(p_off)
+                                                unpacked = decode_cas(_pf.read(p_sz))
+                                        else:
+                                            continue
+                                        new_raw, p_cnt, p_warns = apply_scalar_patches_to_ebx(unpacked, patches)
+                                        if p_cnt > 0:
+                                            sp["payload_bytes"] = encode_cas(new_raw)
+                                            sp["size"] = len(new_raw)
+                                            sp.pop("payload_slice", None)
+                                            _log(f"  [参数调优] {sp_name} 已应用 {p_cnt} 处自定义视觉/手感参数")
+                                        for pw in p_warns:
+                                            decision_resolver.warnings.append(f"[参数调优] {sp_name}: {pw}")
+                                    except Exception as _pe:
+                                        decision_resolver.warnings.append(f"[参数调优] {sp_name} 写回失败: {_pe}")
                         _log(f"写入融合包：{fname}（{len(non_embed)} 条记录）...")
                         slots, size = write_fbmod_streaming(out_path, profile, head, meta, part_specs)
 
@@ -1108,6 +1139,53 @@ def fuse_mods(
 
     decisions_exported_str: str | None = None
     if decision_collector is not None and export_decisions_path is not None:
+        # Detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod for standalone weapons)
+        try:
+            unlock_gmap: dict[str, str] = {}
+            for st in staged_sources:
+                unlock_gmap.update(build_unlock_guid_map_from_reader(st["reader"]))
+            tuning_suggestions: list[dict] = []
+            for (kind, name_cf), per_src in by_key.items():
+                if kind != "ebx" or "/weapons/" not in name_cf or name_cf.endswith("_gunsway"):
+                    continue
+                src_ids = sorted(per_src.keys())
+                first_rdr, first_rec = per_src[src_ids[0]][0]
+                asset_name = first_rec["name"]
+                if (kind, name_cf) in merged_regular_ebx:
+                    try:
+                        final_raw = decode_cas(merged_regular_ebx[(kind, name_cf)]["payload_bytes"])
+                    except Exception:
+                        continue
+                else:
+                    last_rdr, last_rec = per_src[src_ids[-1]][0]
+                    try:
+                        final_raw = last_rdr.read_unpacked(last_rec)
+                    except Exception:
+                        continue
+                stock_path = find_base_ebx(base_dir, asset_name)
+                if stock_path is not None:
+                    base_raw = stock_path.read_bytes()
+                    is_standalone = False
+                elif len(src_ids) >= 2:
+                    base_raw = first_rdr.read_unpacked(first_rec)
+                    is_standalone = True
+                else:
+                    continue
+                sug = detect_rof_changed_weapon(
+                    asset_name,
+                    final_raw,
+                    base_raw,
+                    guid_to_name=unlock_gmap,
+                    is_standalone_new=is_standalone,
+                )
+                if sug is not None:
+                    tuning_suggestions.append(sug)
+            tuning_suggestions.sort(key=lambda x: (0 if x.get("needs_shake_attention") else 1, x["asset"].lower()))
+            decision_collector.tuning_suggestions = tuning_suggestions
+            if tuning_suggestions:
+                _log(f"检测到 {len(tuning_suggestions)} 把武器射速相对原版有变动，已开放按镜子槽位调优。")
+        except Exception as _te:
+            _log(f"  [提示] 射速变动扫描跳过: {_te}")
         prev_manifest = decision_resolver.manifest if decision_resolver is not None else None
         saved_dec = decision_collector.build_manifest(previous=prev_manifest).save(export_decisions_path)
         decisions_exported_str = str(saved_dec)

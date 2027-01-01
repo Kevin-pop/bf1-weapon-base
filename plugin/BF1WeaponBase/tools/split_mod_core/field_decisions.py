@@ -325,6 +325,8 @@ class DecisionManifest:
     batch_rules: list[BatchRule] = field(default_factory=list)
     field_decisions: list[FieldConflictItem] = field(default_factory=list)
     record_decisions: list[RecordConflictItem] = field(default_factory=list)
+    param_overrides: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    tuning_suggestions: list[dict[str, Any]] = field(default_factory=list)
 
     def summary_by_group(self) -> list[dict[str, Any]]:
         """Group conflicts by (candidate mods, asset prefix) for compact UI/CLI overview."""
@@ -372,6 +374,8 @@ class DecisionManifest:
             "batch_rules": [rule.to_dict() for rule in self.batch_rules],
             "field_decisions": [item.to_dict() for item in self.field_decisions],
             "record_decisions": [item.to_dict() for item in self.record_decisions],
+            "param_overrides": {k: list(v) for k, v in self.param_overrides.items() if v},
+            "tuning_suggestions": list(self.tuning_suggestions),
         }
 
     @classmethod
@@ -379,6 +383,12 @@ class DecisionManifest:
         version = int(data.get("schema_version", 1))
         if version > SCHEMA_VERSION:
             raise ValueError(f"unsupported decisions schema_version: {version}")
+        raw_po = data.get("param_overrides") or {}
+        param_overrides = {
+            str(k): list(v)
+            for k, v in raw_po.items()
+            if isinstance(v, list) and v
+        } if isinstance(raw_po, dict) else {}
         return cls(
             schema_version=version,
             default_policy=str(data.get("default_policy", "last_wins")),
@@ -386,6 +396,8 @@ class DecisionManifest:
             batch_rules=[BatchRule.from_dict(x) for x in data.get("batch_rules", [])],
             field_decisions=[FieldConflictItem.from_dict(x) for x in data.get("field_decisions", [])],
             record_decisions=[RecordConflictItem.from_dict(x) for x in data.get("record_decisions", [])],
+            param_overrides=param_overrides,
+            tuning_suggestions=list(data.get("tuning_suggestions") or []),
         )
 
     def save(self, path: str | Path) -> Path:
@@ -552,6 +564,8 @@ class DecisionCollector:
             batch_rules=list(previous.batch_rules) if previous is not None else [],
             field_decisions=field_list,
             record_decisions=record_list,
+            param_overrides=dict(previous.param_overrides) if previous is not None else {},
+            tuning_suggestions=list(getattr(self, "tuning_suggestions", [])),
         )
 
 
