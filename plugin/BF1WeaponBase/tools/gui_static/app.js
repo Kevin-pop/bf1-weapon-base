@@ -2762,16 +2762,16 @@ function _renderOpticZldRowsHtml(asset, zld, mode) {
     const presetBtns = (f.presets || []).map(pr => {
       const act = Number(curVal) === Number(pr.value) ? "active" : "";
       const fnCall = mode === "dec"
-        ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)`
-        : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)`;
+        ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${esc(JSON.stringify(String(pr.value)))}, ${esc(JSON.stringify(f.value))}, true)`
+        : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${esc(JSON.stringify(String(pr.value)))}, ${esc(JSON.stringify(f.value))}, true)`;
       return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="${fnCall}">${esc(pr.label)}</button>`;
     }).join("");
     const resetCall = mode === "dec"
-      ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)`
-      : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)`;
+      ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${esc(JSON.stringify(f.value))}, true)`
+      : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${esc(JSON.stringify(f.value))}, true)`;
     const inputCall = mode === "dec"
-      ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false)`
-      : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false)`;
+      ? `setDecParamOverride(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${esc(JSON.stringify(f.value))}, false)`
+      : `setTunerFieldPatch(${esc(JSON.stringify(asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${esc(JSON.stringify(f.value))}, false)`;
     const resetStyle = isModified ? "font-size:11px;padding:2px 7px;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "font-size:11px;padding:2px 7px;opacity:0.45;";
     const hintTag = f.recommend_hint ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:6px;">${esc(f.recommend_hint)}</span>` : "";
     const modTag = isModified ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#dbeafe;color:#1d4ed8;margin-left:6px;">已调: ${esc(String(f.value))} → ${esc(String(curVal))}</span>` : "";
@@ -2786,7 +2786,7 @@ function _renderOpticZldRowsHtml(asset, zld, mode) {
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
           ${presetBtns}
-          <input type="text" value="${esc(String(curVal ?? ""))}" style="width:82px;font-size:12px;padding:3px 6px;${isModified ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="${inputCall}; _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
+          <input type="text" value="${esc(String(curVal ?? ""))}" style="width:82px;font-size:12px;padding:3px 6px;${isModified ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="${inputCall}; _syncTunerRowDirty(this, ${esc(JSON.stringify(f.value))});" />
           <button type="button" class="tuner-row-reset-btn" style="${resetStyle}" ${isModified ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="${resetCall}">↺ 恢复</button>
         </div>
       </div>`;
@@ -2802,6 +2802,10 @@ function renderDecTuningSection() {
     box.innerHTML = "";
     return;
   }
+  const hadRendered = !!box.querySelector("details[data-tune-wep]");
+  const openWeps = new Set([...box.querySelectorAll("details[data-tune-wep][open]")].map(el => el.dataset.tuneWep));
+  const openSlots = new Set([...box.querySelectorAll("details[data-tune-slot][open]")].map(el => el.dataset.tuneSlot));
+  const openHips = new Set([...box.querySelectorAll("details[data-tune-hip][open]")].map(el => el.dataset.tuneHip));
   const wepCards = sugs.map((w, wi) => {
     const badge = w.needs_shake_attention
       ? `<span style="font-size:11px;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">高射速建议调优晃动</span>`
@@ -2809,18 +2813,22 @@ function renderDecTuningSection() {
     const slotCards = (w.slots || []).map((s, si) => {
       const adsHtml = s.ads ? _renderOpticZldRowsHtml(w.asset, s.ads, "dec") : "";
       const hipHtml = s.hip ? _renderOpticZldRowsHtml(w.asset, s.hip, "dec") : "";
+      const slotKey = `${w.asset}::${si}`;
+      const slotOpen = hadRendered ? openSlots.has(slotKey) : (si < 2);
+      const hipOpen = hadRendered ? openHips.has(slotKey) : false;
       return `
-        <details ${si < 2 ? "open" : ""} style="border:1px solid #e2e8f0;border-radius:7px;padding:6px 10px;margin-top:6px;background:#fff;">
+        <details data-tune-slot="${esc(slotKey)}" ${slotOpen ? "open" : ""} style="border:1px solid #e2e8f0;border-radius:7px;padding:6px 10px;margin-top:6px;background:#fff;">
           <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#1e293b;">
             🔭 ${esc(s.slot_label)}
             ${s.ads && s.ads.render_fov != null ? `<span class="muted" style="font-weight:400;margin-left:6px;">开镜 RenderFov=${esc(String(s.ads.render_fov))}</span>` : ""}
           </summary>
           ${s.ads ? `<div style="margin-top:6px;"><div style="font-size:11.5px;font-weight:600;color:#0369a1;margin-bottom:2px;">开镜 (ADS)</div>${adsHtml}</div>` : ""}
-          ${s.hip ? `<details style="margin-top:6px;padding-top:4px;border-top:1px dashed #e2e8f0;"><summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:#475569;">腰射 (Hip) 晃动与偏移（点击展开）</summary><div style="margin-top:4px;">${hipHtml}</div></details>` : ""}
+          ${s.hip ? `<details data-tune-hip="${esc(slotKey)}" ${hipOpen ? "open" : ""} style="margin-top:6px;padding-top:4px;border-top:1px dashed #e2e8f0;"><summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:#475569;">腰射 (Hip) 晃动与偏移（点击展开）</summary><div style="margin-top:4px;">${hipHtml}</div></details>` : ""}
         </details>`;
     }).join("");
+    const wepOpen = hadRendered && openWeps.has(w.asset);
     return `
-      <details style="border:1px solid #bae6fd;border-radius:8px;padding:8px 10px;margin-top:8px;background:#f8fafc;">
+      <details data-tune-wep="${esc(w.asset)}" ${wepOpen ? "open" : ""} style="border:1px solid #bae6fd;border-radius:8px;padding:8px 10px;margin-top:8px;background:#f8fafc;">
         <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong>${esc(w.weapon_label)}</strong>
           <code style="font-size:11.5px;color:#0369a1;">射速 ${esc(String(w.base_rof))} → ${esc(String(w.merged_rof))} RPM</code>
