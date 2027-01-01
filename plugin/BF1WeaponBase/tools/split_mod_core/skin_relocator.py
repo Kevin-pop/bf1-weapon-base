@@ -1309,6 +1309,21 @@ class SkinRelocator:
                     )
                 )
 
+        # 5c. Register UnlockAsset in MP/SP PlayerTypeProfile.UnlockInfos (BasicUnlockInfo)
+        # BF1's persistence layer looks up UnlockInfos by UnlockGuid/Identifier; without it the skin stays hidden.
+        unlock_info_row = bytearray(52)
+        unlock_info_row[0:16] = unlock_ig
+        struct.pack_into("<I", unlock_info_row, 16, unlock_identifier & 0xFFFFFFFF)
+        struct.pack_into("<I", unlock_info_row, 28, 0xFFFFFFFF)  # KitRankAwardCode = empty
+        struct.pack_into("<i", unlock_info_row, 36, -1)  # PurchasePrice = -1
+        unlock_info_op = f"rowset=PlayerTypeProfile.UnlockInfos,52,16,{unlock_info_row.hex()},44:{debug_id}"
+        for prof_name in (
+            "persistence/playertypeprofiles/mpprofile",
+            "persistence/playertypeprofiles/spprofile",
+        ):
+            if find_base_ebx(base_dir, prof_name) is not None:
+                handler_specs.append(make_table_handler_spec(prof_name, owner, [unlock_info_op]))
+
         # 6. Register UI metadata & localization
         name_sid = f"ID_P_SKIN_NAME_{debug_id}"
         desc_sid = f"ID_P_SKIN_DESC_{debug_id}"
