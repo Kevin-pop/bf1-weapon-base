@@ -1296,7 +1296,7 @@ function renderConflictBrief(r) {
   if ((r.direct_overlap_count || 0) > 0) {
     const { hasVeh, hasWep } = _detectStandaloneHint(r);
     if (hasVeh || hasWep) {
-      const lbl = hasVeh && hasWep ? "武器/载具可转独立包" : (hasVeh ? "载具可转独立包" : "武器可转独立包");
+      const lbl = hasVeh && hasWep ? "武器/载具可尝试转独立包" : (hasVeh ? "载具可尝试转独立包" : "武器可尝试转独立包");
       parts.push(`<span class="tag-auto" style="font-size:10.5px;">💡 ${lbl}</span>`);
     }
   }
@@ -1321,14 +1321,14 @@ function renderConflictDetailHtml(r) {
       const targetNames = hasVeh && hasWep ? "武器与载具" : (hasVeh ? "载具" : "武器");
       const btns = [];
       if (hasVeh) {
-        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(r.input_path || ""))})">🚗 去「载具转独立包」处理 →</button>`);
+        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(r.input_path || ""))})">🚗 尝试「载具转独立包」→</button>`);
       }
       if (hasWep) {
-        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(r.input_path || ""))})">🔫 去「武器转独立包」处理 →</button>`);
+        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(r.input_path || ""))})">🔫 尝试「武器转独立包」→</button>`);
       }
       explains.push(
         `<div style="margin-top:4px;padding:6px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span>💡 <strong>独立包解法：</strong>此类${targetNames}覆盖冲突可通过「实用工具箱」将其中一方转为<strong>只追加独立包</strong>，即可与原版及其他 Mod 零冲突共存。</span>
+          <span>💡 <strong>可尝试独立包方案：</strong>此类${targetNames}覆盖冲突可尝试将其中一方转为<strong>只追加独立包</strong>来共存（实验性功能，不保证所有复杂 Mod 均能一键成功；如遇特殊结构可自行使用 AI Agent 进一步探索与调整）。</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap;">${btns.join("")}</span>
         </div>`
       );
@@ -1463,7 +1463,7 @@ function renderConflictBatchReport() {
     ].filter(Boolean).join("");
     standaloneBanner = `
       <div class="banner banner-info" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px;">
-        <span>💡 <strong>检测到${kindTxt}直接覆盖冲突：</strong>不必二选一！可以把其中一方的${kindTxt} Mod 转为<strong>只追加独立包</strong>，就能与原版及其他 Mod 零冲突共存。</span>
+        <span>💡 <strong>检测到${kindTxt}直接覆盖冲突：</strong>可以尝试将其中一方的${kindTxt} Mod 转为<strong>只追加独立包</strong>来共存（实验性自动转换，不保证所有复杂 Mod 均能成功；如需深度适配可自行使用 AI Agent 探索）。</span>
         <span style="display:flex;gap:6px;flex-wrap:wrap;">${ctaBtns}</span>
       </div>`;
   }
