@@ -99,6 +99,18 @@ class TestSkinRelocator(unittest.TestCase):
             self.assertGreater(info["records"], 10)
 
             out_rd = FbmodReader(out_p)
+            # Mandatory 5 Frosty embed placeholders (Icon + Screenshot0..3, index=-1) prevent FMM startup crash
+            self.assertEqual(out_rd.head, 1386013)
+            self.assertEqual(
+                [(r["kind"], r["name"], r["index"]) for r in out_rd.records[:5]],
+                [
+                    ("embed", "Icon", -1),
+                    ("embed", "Screenshot0", -1),
+                    ("embed", "Screenshot1", -1),
+                    ("embed", "Screenshot2", -1),
+                    ("embed", "Screenshot3", -1),
+                ],
+            )
             # Validate every non-handler EBX round-trips cleanly
             regular_ebxs = [r for r in out_rd.records if r["kind"] == "ebx" and r["handler"] == 0]
             self.assertGreaterEqual(len(regular_ebxs), 4)

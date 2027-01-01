@@ -767,7 +767,13 @@ class WeaponRegistryMounter:
         bundle_type: int = 2,
     ) -> dict[str, Any]:
         """Materialize a relocated standalone weapon as a valid additive-only Frosty v5 .fbmod."""
-        from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+        from .binary_io import (
+            BF1_STOCK_HEAD,
+            FbmodReader,
+            default_frosty_embed_specs,
+            encode_cas,
+            write_fbmod_streaming,
+        )
         from .ebx_codec import check_ebx_layout
         from .relocator_mounter import build_weapon_kit_mount_specs
 
@@ -836,7 +842,7 @@ class WeaponRegistryMounter:
             f"{len(mount_specs)} kit table mount(s)."
         )
         details = [mod_title, author, "Weapons", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
 
         verify_reader = FbmodReader(dest)
         rid_odd_ok = all(
@@ -878,7 +884,13 @@ class WeaponRegistryMounter:
         bundle_type: int = 2,
     ) -> dict[str, Any]:
         """Materialize multiple relocated standalone weapons into one additive Frosty v5 .fbmod."""
-        from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+        from .binary_io import (
+            BF1_STOCK_HEAD,
+            FbmodReader,
+            default_frosty_embed_specs,
+            encode_cas,
+            write_fbmod_streaming,
+        )
         from .ebx_codec import check_ebx_layout
         from .relocator_mounter import build_weapon_kit_mount_specs, merge_table_handler_specs
 
@@ -985,7 +997,7 @@ class WeaponRegistryMounter:
             f"{len(mounted_kits)} kit table mount(s)."
         )
         details = [mod_title, author, "Weapons", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
 
         verify_reader = FbmodReader(dest)
         return {

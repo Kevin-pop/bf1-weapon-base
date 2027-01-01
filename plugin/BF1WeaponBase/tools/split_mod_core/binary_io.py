@@ -297,6 +297,35 @@ class FbmodReader:
         return decode_cas(self.read_stored(rec), expected)
 
 
+BF1_STOCK_HEAD = 1386013
+
+
+def default_frosty_embed_specs() -> list[dict]:
+    """Return the 5 mandatory Frosty v5 embed placeholder records (Icon + Screenshot0..3).
+
+    FrostyModManager's ``FrostyMod`` constructor unconditionally parses
+    ``Resources[0..4]`` as Icon and Screenshot0..3 via ``BitmapDecoder`` when
+    ``ResourceIndex >= 0``.  Omitting these 5 records causes FMM to feed the
+    first asset payload (chunk/EBX/RES) into ``BitmapDecoder`` and crash on
+    startup with ``AggregateException`` -> ``NotSupportedException``.
+    Omitting ``payload_bytes``/``payload_slice`` writes ``ResourceIndex = -1``,
+    matching Frosty Editor's native empty icon/screenshot slots.
+    """
+    return [
+        {
+            "kind": "embed",
+            "name": name,
+            "size": 0,
+            "flags": 0,
+            "handler": 0,
+            "user_data": "",
+            "bundles": (),
+            "extra_bytes": b"",
+        }
+        for name in ("Icon", "Screenshot0", "Screenshot1", "Screenshot2", "Screenshot3")
+    ]
+
+
 def write_fbmod_streaming(dest: Path, profile: str, head: int, details: list[str], specs: list[dict]) -> tuple[int, int]:
     """Write a Frosty v5 .fbmod streaming slice payloads in 4 MB chunks.
 

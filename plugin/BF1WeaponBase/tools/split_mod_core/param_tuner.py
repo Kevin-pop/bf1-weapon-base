@@ -23,7 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+from .binary_io import FbmodReader, default_frosty_embed_specs, encode_cas, write_fbmod_streaming
 from .ebx_codec import _ebx_inst_guid, find_base_ebx, parse_ebx, walk_ebx_instances
 from .param_glossary import (
     explain_asset_i18n,
@@ -5376,20 +5376,7 @@ def export_tuned_fbmod(
     head = readers[0].head if readers else 1386013
 
     # Mandatory 5 embed placeholders (Icon + Screenshot0..3) so FMM never throws AggregateException
-    specs: list[dict[str, Any]] = [
-        {
-            "kind": "embed",
-            "name": name,
-            "size": 0,
-            "flags": 0,
-            "handler": 0,
-            "user_data": "",
-            "bundles": (),
-            "extra_bytes": b"",
-            "payload_bytes": b"",
-        }
-        for name in ("Icon", "Screenshot0", "Screenshot1", "Screenshot2", "Screenshot3")
-    ]
+    specs: list[dict[str, Any]] = default_frosty_embed_specs()
 
     total_applied = 0
     patched_assets: list[str] = []

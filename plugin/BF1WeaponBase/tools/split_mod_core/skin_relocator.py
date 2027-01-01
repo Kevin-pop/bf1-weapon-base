@@ -26,7 +26,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+from .binary_io import (
+    BF1_STOCK_HEAD,
+    FbmodReader,
+    default_frosty_embed_specs,
+    encode_cas,
+    write_fbmod_streaming,
+)
 from .constants import H_FROSTY_LOC, H_MVDB, H_TABLE
 from .ebx_codec import _djb2, _ebx_inst_guid, _find_field_offset, _get_str, find_base_ebx, parse_ebx, walk_ebx_instances
 from .handlers import _mvdb_entries, build_loc_reg
@@ -1405,14 +1411,14 @@ def write_standalone_skin_fbmod(
             )
     merged_handlers = merge_table_handler_specs(all_handlers, owner="skin_pack")
     # Also merge duplicate H_MVDB specs targeting the same MVDB EBX
-    final_specs = _merge_mvdb_and_loc_specs(encoded_specs + merged_handlers)
+    final_specs = default_frosty_embed_specs() + _merge_mvdb_and_loc_specs(encoded_specs + merged_handlers)
 
     safe_title = _sanitize_fbmod_title(
         title or (f"Skin - {results[0].skin_slug}" if len(results) == 1 else f"Combined Skins ({len(results)})"),
         results[0].skin_slug,
     )
     details = [safe_title, author, "Skins", version, "Converted to additive selectable weapon skin(s).", ""]
-    rec_cnt, payload_cnt = write_fbmod_streaming(dest_path, "bf1", 0, details, final_specs)
+    rec_cnt, payload_cnt = write_fbmod_streaming(dest_path, "bf1", BF1_STOCK_HEAD, details, final_specs)
     return {
         "output": str(dest_path),
         "title": safe_title,

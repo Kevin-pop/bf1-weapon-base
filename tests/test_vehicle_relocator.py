@@ -516,10 +516,20 @@ class VehicleRelocatorTests(unittest.TestCase):
             )
             self.assertNotEqual(bb_raw[40:56], b"\x77" * 16)
 
-            # Verify every non-bundle record is additive (flags & 0x08) and assigned to new bundle hash
+            # Verify every non-bundle, non-embed record is additive (flags & 0x08) and assigned to new bundle hash
             expected_hash = mount_info["bundle_hash"]
+            self.assertEqual(
+                [(r["kind"], r["name"], r["index"]) for r in rd.records[:5]],
+                [
+                    ("embed", "Icon", -1),
+                    ("embed", "Screenshot0", -1),
+                    ("embed", "Screenshot1", -1),
+                    ("embed", "Screenshot2", -1),
+                    ("embed", "Screenshot3", -1),
+                ],
+            )
             for rec in rd.records:
-                if rec["kind"] != "bundle":
+                if rec["kind"] not in ("bundle", "embed"):
                     self.assertTrue(rec["flags"] & 0x08, rec["name"])
                     self.assertIn(expected_hash, rec["bundles"])
 

@@ -184,10 +184,22 @@ class WeaponRelocatorTests(unittest.TestCase):
             self.assertEqual(info["shuffled_ebx"], [])
             # Pitfall I1: internal .fbmod title must be strictly ASCII
             self.assertTrue(all(32 <= ord(c) <= 126 for c in info["mod_title"]))
-            # 1 bundle + 4 ebx + 1 res + 2 chunks = 8 records
-            self.assertEqual(info["records"], 8)
+            # 5 mandatory embeds + 1 bundle + 4 ebx + 1 res + 2 chunks = 13 records
+            self.assertEqual(info["records"], 13)
             verify_reader = bio.FbmodReader(out_fbmod)
+            self.assertEqual(verify_reader.head, bio.BF1_STOCK_HEAD)
+            self.assertEqual(
+                [(r["kind"], r["name"], r["index"]) for r in verify_reader.records[:5]],
+                [
+                    ("embed", "Icon", -1),
+                    ("embed", "Screenshot0", -1),
+                    ("embed", "Screenshot1", -1),
+                    ("embed", "Screenshot2", -1),
+                    ("embed", "Screenshot3", -1),
+                ],
+            )
             kinds = [r["kind"] for r in verify_reader.records]
+            self.assertEqual(kinds.count("embed"), 5)
             self.assertEqual(kinds.count("bundle"), 1)
             self.assertEqual(kinds.count("ebx"), 4)
             self.assertEqual(kinds.count("res"), 1)
