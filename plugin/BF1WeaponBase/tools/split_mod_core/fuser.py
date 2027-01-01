@@ -13,7 +13,15 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from .binary_io import FbmodReader, _open_input_reader, decode_cas, encode_cas, write_fbmod_streaming
+from .binary_io import (
+    BF1_STOCK_HEAD,
+    FbmodReader,
+    _open_input_reader,
+    decode_cas,
+    default_frosty_embed_specs,
+    encode_cas,
+    write_fbmod_streaming,
+)
 from .classifier import (
     _absorb_exclusive_deps,
     _bucket_label,
@@ -836,7 +844,7 @@ def fuse_mods(
                                     })
 
                     all_non_embed = shard_handlers + shard_regular
-                    part_specs = list(embed_specs)
+                    part_specs = list(embed_specs) if embed_specs else default_frosty_embed_specs()
                     if bundle_specs and any(bool(s.get("bundles")) for s in all_non_embed):
                         part_specs.extend(bundle_specs)
                     part_specs.extend(all_non_embed)
@@ -966,7 +974,7 @@ def fuse_mods(
                                     except Exception as _pe:
                                         decision_resolver.warnings.append(f"[参数调优] {sp_name} 写回失败: {_pe}")
                         _log(f"写入融合包：{fname}（{len(non_embed)} 条记录）...")
-                        slots, size = write_fbmod_streaming(out_path, profile, head, meta, part_specs)
+                        slots, size = write_fbmod_streaming(out_path, profile, head or BF1_STOCK_HEAD, meta, part_specs)
 
                     modules_output.append({
                         "bucket": bkt,
@@ -1081,7 +1089,7 @@ def fuse_mods(
                 non_embed_c = list(rec_by_key_c.values())
                 if not non_embed_c:
                     continue
-                specs = list(embed_specs_c)
+                specs = list(embed_specs_c) if embed_specs_c else default_frosty_embed_specs()
                 if bundle_by_name_c and any(bool(s.get("bundles")) for s in non_embed_c):
                     specs.extend(bundle_by_name_c.values())
                 specs.extend(non_embed_c)
@@ -1133,7 +1141,7 @@ def fuse_mods(
                 slots = size = 0
                 if not dry_run:
                     _log(f"写入冲突独立包：{fname}（仅含 {len(non_embed_c)} 条硬冲突/关联记录）...")
-                    slots, size = write_fbmod_streaming(out_path, base_rdr.profile, base_rdr.head, meta, specs)
+                    slots, size = write_fbmod_streaming(out_path, base_rdr.profile, base_rdr.head or BF1_STOCK_HEAD, meta, specs)
                 modules_output.append({
                     "bucket": "all",
                     "label": label,
@@ -1181,7 +1189,7 @@ def fuse_mods(
                         non_embed_b.append(spec_item)
                 if not non_embed_b:
                     continue
-                specs = list(embed_specs_b)
+                specs = list(embed_specs_b) if embed_specs_b else default_frosty_embed_specs()
                 if bundle_specs_b and any(bool(s.get("bundles")) for s in non_embed_b):
                     specs.extend(bundle_specs_b)
                 specs.extend(non_embed_b)
@@ -1226,7 +1234,7 @@ def fuse_mods(
                 slots = size = 0
                 if not dry_run:
                     _log(f"写入冲突独立包：{fname}（仅含 {len(non_embed_b)} 条硬冲突/关联记录）...")
-                    slots, size = write_fbmod_streaming(out_path, rdr.profile, rdr.head, meta, specs)
+                    slots, size = write_fbmod_streaming(out_path, rdr.profile, rdr.head or BF1_STOCK_HEAD, meta, specs)
 
                 modules_output.append({
                     "bucket": bkt,
