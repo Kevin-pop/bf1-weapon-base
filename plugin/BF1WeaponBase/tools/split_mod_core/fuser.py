@@ -57,6 +57,8 @@ from .ebx_codec import find_base_ant, find_base_chunk, find_base_ebx, find_base_
 from .ebx_merger import try_three_way_merge_ebx
 from .field_decisions import DecisionCollector, DecisionManifest, FieldDecisionResolver
 from .param_tuner import (
+    _build_sibling_unlock_guid_map,
+    _build_weapon_customization_reachability,
     apply_scalar_patches_to_ebx,
     build_unlock_guid_map_from_reader,
     detect_rof_changed_weapon,
@@ -1222,6 +1224,9 @@ def _collect_rof_tuning_suggestions(
 
     merged_map = merged_regular_ebx or {}
     merged_raw_map = merged_raw_by_key or {}
+    opened_mods: list[tuple[Path, FbmodReader]] = [
+        (Path(getattr(rdr, "path", "")), rdr) for rdr in readers
+    ]
     tuning_suggestions: list[dict] = []
     for (kind, name_cf), per_src in by_key.items():
         if kind != "ebx" or "/weapons/" not in name_cf or name_cf.endswith("_gunsway"):
@@ -1269,18 +1274,48 @@ def _collect_rof_tuning_suggestions(
                 except Exception:
                     continue
 
+        w_gmap: dict[str, str] = {}
+        try:
+            w_gmap.update(_build_sibling_unlock_guid_map(base_dir, asset_name))
+        except Exception:
+            pass
+        w_gmap.update(unlock_gmap)
+
         sug = None
         for final_raw in candidate_raws:
             sug = detect_rof_changed_weapon(
                 asset_name,
                 final_raw,
                 base_raw,
-                guid_to_name=unlock_gmap,
+                guid_to_name=w_gmap,
                 is_standalone_new=is_standalone,
             )
             if sug is not None:
                 break
         if sug is not None:
+            # Prune unreachable/SP/AI optic slots and enrich remaining labels using customization reachability
+            try:
+                reach = _build_weapon_customization_reachability(base_dir, opened_mods, asset_name)
+                if reach.get("has_customization") and reach.get("reachable_guids"):
+                    r_guids: set[str] = reach["reachable_guids"]
+                    g2v: dict[str, list[str]] = reach["guid_to_variants"]
+                    pruned_slots: list[dict] = []
+                    for slot in (sug.get("slots") or []):
+                        ug = str(slot.get("unlock_guid") or "")
+                        if ug and ug not in r_guids:
+                            continue
+                        if ug and ug in g2v:
+                            slot["equipped_by_variants"] = g2v[ug]
+                            sl = str(slot.get("slot_label") or "")
+                            if any(k in sl for k in ("未命名瞄具槽", "基础无包", "nopackage", "nooptics")):
+                                v_str = " / ".join(g2v[ug])
+                                u_leaf = str(slot.get("unlock_asset") or "").rsplit("/", 1)[-1]
+                                slot["slot_label"] = f"{v_str} ({u_leaf})" if u_leaf else v_str
+                        pruned_slots.append(slot)
+                    if pruned_slots:
+                        sug["slots"] = pruned_slots
+            except Exception:
+                pass
             tuning_suggestions.append(sug)
     tuning_suggestions.sort(key=lambda x: (0 if x.get("needs_shake_attention") else 1, x["asset"].lower()))
     return tuning_suggestions
