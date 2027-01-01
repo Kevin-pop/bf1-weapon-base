@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .ebx_codec import parse_ebx, walk_ebx_instances
+from .ebx_codec import _djb2, parse_ebx, walk_ebx_instances
 from .vehicle_relocator import (
     AdditiveAuditReport,
     EbxRelocationRewriter,
@@ -84,6 +84,40 @@ _IGNORED_WEAPON_CLASSES = frozenset({
     "fx",
     "sounds",
     "animations",
+    "weaponports",
+    "gadgets",
+    "ui",
+})
+
+_IGNORED_WEAPON_KEYS = frozenset({
+    "common",
+    "bundling",
+    "prefabs",
+    "accessories",
+    "shared",
+    "attachments",
+    "skins",
+    "camo",
+    "camos",
+    "fx",
+    "sounds",
+    "animations",
+    "ui",
+    "kbullet",
+    "bullets",
+    "equipment",
+    "gear",
+    "optic",
+    "optics",
+    "theme",
+    "deploy",
+    "wpplayer",
+    "rifles",
+    "pistols",
+    "support",
+    "assault",
+    "medic",
+    "scout",
 })
 
 _WEAPON_ROOT_PRIORITY = {
@@ -200,8 +234,20 @@ class WeaponRelocator:
             return True
         return any(tok in name_low for tok in cls._SHARED_SKIP_SUBSTRINGS)
 
-    def analyze(self, reader: ModRecordReader) -> list[WeaponSubgraph]:
-        """Discover all stock-overriding weapons inside ``reader`` and extract closed subgraphs."""
+    def analyze(
+        self,
+        reader: ModRecordReader,
+        *,
+        fast_scan: bool = False,
+        target_prefixes: set[str] | None = None,
+    ) -> list[WeaponSubgraph]:
+        """Discover all stock-overriding weapons inside ``reader`` and extract closed subgraphs.
+
+        When ``fast_scan=True``, groups weapons purely from the archive TOC without
+        decompressing EBX/RES payloads (used by the GUI scan button for instant previews
+        even on 15k+ record packs). When ``target_prefixes`` is provided, only those
+        weapon prefixes undergo full RES/Chunk extraction.
+        """
         ebx_recs = [r for r in reader.records if r["kind"] == "ebx"]
         res_recs = [r for r in reader.records if r["kind"] == "res"]
         chunk_recs = [r for r in reader.records if r["kind"] == "chunk"]
@@ -212,6 +258,13 @@ class WeaponRelocator:
         relocatable_ebx_by_fg: dict[bytes, dict[str, Any]] = {}
         ebx_imports_by_name: dict[str, list[bytes]] = {}
         root_class_by_name: dict[str, str] = {}
+        unpacked_ebx_cache: dict[str, bytes] = {}
+
+        use_fast_hdr = (self._parse is parse_ebx and self._walk is walk_ebx_instances)
+        known_cls_by_hash = {
+            _djb2(cname): cname
+            for cname in (set(_WEAPON_ROOT_PRIORITY) | set(_AUDIO_EBX_CLASSES))
+        }
 
         for rec in ebx_recs:
             if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
@@ -221,32 +274,53 @@ class WeaponRelocator:
             is_shared = self._is_shared_global(nl, is_added)
             if is_shared:
                 shared_global_set.add(nl)
-
-            try:
-                raw = reader.read_unpacked(rec)
-            except Exception:
                 continue
+
             rcls = ""
-            if len(raw) >= 64:
+            if not fast_scan:
                 try:
-                    p_rec = self._parse(raw)
-                    ebx_imports_by_name[nl] = [imp[:16] for imp in p_rec["imports"]]
-                    _, insts = self._walk(p_rec)
-                    if insts:
-                        rcls = str(insts[0][2] or "")
-                        root_class_by_name[nl] = rcls
-                    if not is_shared:
-                        relocatable_ebx_by_fg[raw[40:56]] = rec
+                    raw = reader.read_unpacked(rec)
                 except Exception:
-                    pass
+                    continue
+                unpacked_ebx_cache[nl] = raw
+                if len(raw) >= 64:
+                    if use_fast_hdr:
+                        magic = struct.unpack_from("<I", raw, 0)[0]
+                        if magic == 0x0FB2D1CE:
+                            imp = struct.unpack_from("<I", raw, 12)[0]
+                            rep, _, _, nc, nf, ns = struct.unpack_from("<6H", raw, 16)
+                            ebx_imports_by_name[nl] = [
+                                raw[64 + 32 * i : 80 + 32 * i] for i in range(imp)
+                            ]
+                            relocatable_ebx_by_fg[raw[40:56]] = rec
+                            if rep > 0 and nc > 0:
+                                d0 = 64 + 32 * imp
+                                class_at = d0 + ns + 16 * nf
+                                inst_at = class_at + 16 * nc
+                                if inst_at + 2 <= len(raw):
+                                    cidx = struct.unpack_from("<H", raw, inst_at)[0]
+                                    if cidx < nc:
+                                        chash = struct.unpack_from("<I", raw, class_at + 16 * cidx)[0]
+                                        rcls = known_cls_by_hash.get(chash, "")
+                                        if rcls:
+                                            root_class_by_name[nl] = rcls
+                    else:
+                        try:
+                            p_rec = self._parse(raw)
+                            ebx_imports_by_name[nl] = [imp[:16] for imp in p_rec["imports"]]
+                            _, insts = self._walk(p_rec)
+                            if insts:
+                                rcls = str(insts[0][2] or "")
+                                root_class_by_name[nl] = rcls
+                            relocatable_ebx_by_fg[raw[40:56]] = rec
+                        except Exception:
+                            pass
 
-            if is_shared:
-                continue
             m = _WEAPON_DIR_RE.match(nl)
             if m:
                 wclass = m.group("wclass").lower()
                 wkey = m.group("wkey").lower()
-                if wclass in _IGNORED_WEAPON_CLASSES:
+                if wclass in _IGNORED_WEAPON_CLASSES or wkey in _IGNORED_WEAPON_KEYS:
                     continue
                 prefix = m.group(0).lower()
                 bucket = grouped.setdefault(
@@ -260,14 +334,27 @@ class WeaponRelocator:
                     },
                 )
                 bucket["recs"].append(rec)
-                if rcls == "SoldierWeaponUnlockAsset":
+                if rcls == "SoldierWeaponUnlockAsset" or (fast_scan and f"/u_{wkey}" in nl):
                     bucket["unlocks"].append(nl)
 
         shared_global = tuple(sorted(shared_global_set))
         all_prefixes = set(grouped.keys())
+        norm_targets = {p.lower() for p in target_prefixes} if target_prefixes else None
         subgraphs: list[WeaponSubgraph] = []
 
+        # Pre-index chunk GUIDs once outside the weapon loop
+        parsed_chunks: list[tuple[bytes, dict[str, Any], str]] = []
+        if not fast_scan:
+            for crec in chunk_recs:
+                try:
+                    cguid_le = uuid.UUID(crec["name"]).bytes_le
+                except ValueError:
+                    continue
+                parsed_chunks.append((cguid_le, crec, crec["name"].lower()))
+
         for prefix in sorted(grouped.keys()):
+            if norm_targets is not None and prefix not in norm_targets:
+                continue
             g = grouped[prefix]
             wkey = g["weapon_key"]
             wclass = g["weapon_class"]
@@ -295,19 +382,20 @@ class WeaponRelocator:
                     queue.append(nl)
 
             # BFS transitive closure over imports to pull in cross-folder bullets/meshes/textures/unlocks
-            while queue:
-                cur_nl = queue.popleft()
-                for imp_fg in ebx_imports_by_name.get(cur_nl, ()):
-                    dep = relocatable_ebx_by_fg.get(imp_fg)
-                    if dep is None:
-                        continue
-                    dnl = dep["name"].lower()
-                    if other_prefixes and dnl.startswith(other_prefixes):
-                        continue
-                    if dnl not in seen_ebx:
-                        seen_ebx.add(dnl)
-                        sub_ebx.append(dep)
-                        queue.append(dnl)
+            if not fast_scan:
+                while queue:
+                    cur_nl = queue.popleft()
+                    for imp_fg in ebx_imports_by_name.get(cur_nl, ()):
+                        dep = relocatable_ebx_by_fg.get(imp_fg)
+                        if dep is None:
+                            continue
+                        dnl = dep["name"].lower()
+                        if other_prefixes and dnl.startswith(other_prefixes):
+                            continue
+                        if dnl not in seen_ebx:
+                            seen_ebx.add(dnl)
+                            sub_ebx.append(dep)
+                            queue.append(dnl)
 
             sub_res: list[dict[str, Any]] = []
             seen_res: set[str] = set()
@@ -318,33 +406,34 @@ class WeaponRelocator:
                         seen_res.add(nl)
                         sub_res.append(rec)
 
-            sub_ebx_blobs = {r["name"].lower(): reader.read_unpacked(r) for r in sub_ebx}
-            sound_blobs = [
-                sub_ebx_blobs[r["name"].lower()]
-                for r in sub_ebx
-                if root_class_by_name.get(r["name"].lower(), "") in _AUDIO_EBX_CLASSES
-            ]
-            rel_blobs = (
-                [reader.read_unpacked(r) for r in sub_res]
-                + [r.get("extra_bytes", b"") for r in sub_res]
-                + list(sub_ebx_blobs.values())
-            )
             sub_chunks: list[dict[str, Any]] = []
             audio_chunk_names: list[str] = []
             streaming_chunk_names: list[str] = []
-            for crec in chunk_recs:
-                try:
-                    cguid_le = uuid.UUID(crec["name"]).bytes_le
-                except ValueError:
-                    continue
-                if any(cguid_le in blob for blob in rel_blobs):
-                    sub_chunks.append(crec)
-                    cnl = crec["name"].lower()
-                    if sound_blobs and any(cguid_le in sblob for sblob in sound_blobs):
-                        audio_chunk_names.append(cnl)
-                    src_bundles = tuple(crec.get("bundles") or ())
-                    if CHUNKS_BUNDLE_HASH in src_bundles and len(src_bundles) == 1:
-                        streaming_chunk_names.append(cnl)
+            if not fast_scan and parsed_chunks:
+                sub_ebx_blobs = {
+                    r["name"].lower(): unpacked_ebx_cache.get(r["name"].lower()) or reader.read_unpacked(r)
+                    for r in sub_ebx
+                }
+                sound_blobs = [
+                    sub_ebx_blobs[r["name"].lower()]
+                    for r in sub_ebx
+                    if root_class_by_name.get(r["name"].lower(), "") in _AUDIO_EBX_CLASSES
+                ]
+                rel_blobs = (
+                    [reader.read_unpacked(r) for r in sub_res]
+                    + [r.get("extra_bytes", b"") for r in sub_res]
+                    + list(sub_ebx_blobs.values())
+                )
+                joined_rel = b"\x00".join(b for b in rel_blobs if b)
+                joined_sound = b"\x00".join(b for b in sound_blobs if b) if sound_blobs else b""
+                for cguid_le, crec, cnl in parsed_chunks:
+                    if cguid_le in joined_rel:
+                        sub_chunks.append(crec)
+                        if joined_sound and cguid_le in joined_sound:
+                            audio_chunk_names.append(cnl)
+                        src_bundles = tuple(crec.get("bundles") or ())
+                        if CHUNKS_BUNDLE_HASH in src_bundles and len(src_bundles) == 1:
+                            streaming_chunk_names.append(cnl)
 
             warnings: list[str] = []
             if shared_global:
@@ -352,7 +441,7 @@ class WeaponRelocator:
                     f"源包同时改动了 {len(shared_global)} 项全局共享表"
                     f"（如 {', '.join(shared_global[:3])}），已排除在武器重定位之外以保证零覆盖。"
                 )
-            if not any(root_class_by_name.get(r["name"].lower()) == "SoldierWeaponBlueprint" for r in sub_ebx):
+            if not fast_scan and not any(root_class_by_name.get(r["name"].lower()) == "SoldierWeaponBlueprint" for r in sub_ebx):
                 warnings.append("包内未包含主 SoldierWeaponBlueprint，仅对包含的附属资产（如模型/弹药/手感）做独立重定位。")
 
             subgraphs.append(

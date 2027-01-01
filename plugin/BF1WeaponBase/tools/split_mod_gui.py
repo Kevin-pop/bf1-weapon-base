@@ -2051,7 +2051,7 @@ def make_handler(job: JobState):
                         return
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.WeaponRelocator()
-                    subgraphs = rel.analyze(reader)
+                    subgraphs = rel.analyze(reader, fast_scan=True)
                     faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
                     slugs = _build_suggested_slugs(mod_p.stem, [sg.weapon_key for sg in subgraphs], "standalone_wep")
@@ -2135,7 +2135,12 @@ def make_handler(job: JobState):
                             reader = split_mod.FbmodReader(mod_p)
                             rel = split_mod.WeaponRelocator()
                             mounter = split_mod.WeaponRegistryMounter()
-                            subgraphs = rel.analyze(reader)
+                            req_prefixes = {
+                                str(t.get("root_prefix") or "").strip().lower()
+                                for t in targets
+                                if str(t.get("root_prefix") or "").strip()
+                            }
+                            subgraphs = rel.analyze(reader, target_prefixes=req_prefixes or None)
                             sg_by_prefix = {sg.root_prefix.lower(): sg for sg in subgraphs}
                             sg_by_key = {sg.weapon_key.lower(): sg for sg in subgraphs}
                             mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
