@@ -35,7 +35,7 @@ from .binary_io import (
 )
 from .constants import H_FROSTY_LOC, H_MVDB, H_TABLE
 from .ebx_codec import _djb2, _ebx_inst_guid, _find_field_offset, _get_str, find_base_ebx, parse_ebx, walk_ebx_instances
-from .handlers import _mvdb_entries, build_loc_reg
+from .handlers import _mvdb_entries, build_loc_reg, merge_loc_handler_payloads
 from .relocator_mounter import make_table_handler_spec, merge_table_handler_specs
 from .vehicle_relocator import (
     ModRecordReader,
@@ -1305,19 +1305,24 @@ class SkinRelocator:
                     (_djb2(desc_sid), display_name or slug),
                 ]
             )
-            handler_specs.append(
-                {
-                    "kind": "ebx",
-                    "name": "localization/wslocalizedstringresource_en",
-                    "size": len(loc_payload),
-                    "flags": 0,
-                    "handler": H_FROSTY_LOC,
-                    "user_data": "",
-                    "bundles": (),
-                    "extra_bytes": b"",
-                    "payload_bytes": loc_payload,
-                }
-            )
+            for loc_ebx in (
+                "localization/fs_zh_loc",
+                "localization/fs_wc_loc",
+                "localization/fs_us_loc",
+            ):
+                handler_specs.append(
+                    {
+                        "kind": "ebx",
+                        "name": loc_ebx,
+                        "size": len(loc_payload),
+                        "flags": 0,
+                        "handler": H_FROSTY_LOC,
+                        "user_data": "",
+                        "bundles": (),
+                        "extra_bytes": b"",
+                        "payload_bytes": loc_payload,
+                    }
+                )
 
         return SkinRelocationResult(
             weapon_key=wk,
@@ -1468,43 +1473,32 @@ def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]]) -> list[dict[str, Any
                 }
             )
 
-    # Merge H_FROSTY_LOC payloads if multiple
-    if len(loc_specs) == 1:
-        out.append(loc_specs[0])
-    elif len(loc_specs) > 1:
-        merged_map: dict[int, str] = {}
-        for lsp in loc_specs:
-            raw = lsp.get("payload_bytes") or b""
-            pos = 0
-            while pos + 4 <= len(raw):
-                sid = struct.unpack_from("<I", raw, pos)[0]
-                pos += 4
-                # read 7-bit length-prefixed UTF-8 string
-                length = 0
-                shift = 0
-                while pos < len(raw):
-                    b = raw[pos]
-                    pos += 1
-                    length |= (b & 0x7F) << shift
-                    if not (b & 0x80):
-                        break
-                    shift += 7
-                txt = raw[pos : pos + length].decode("utf-8", errors="replace")
-                pos += length
-                merged_map[sid] = txt
-        if merged_map:
-            payload = build_loc_reg(list(merged_map.items()))
-            out.append(
-                {
-                    "kind": "ebx",
-                    "name": "localization/wslocalizedstringresource_en",
-                    "size": len(payload),
-                    "flags": 0,
-                    "handler": H_FROSTY_LOC,
-                    "user_data": "",
-                    "bundles": (),
-                    "extra_bytes": b"",
-                    "payload_bytes": payload,
-                }
-            )
+    # Merge H_FROSTY_LOC payloads per target localization EBX (e.g. fs_zh_loc / fs_wc_loc / fs_us_loc)
+    loc_by_name: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    loc_order: list[str] = []
+    for lsp in loc_specs:
+        nm = str(lsp["name"]).lower()
+        if nm not in loc_by_name:
+            loc_order.append(nm)
+        loc_by_name[nm].append(lsp)
+    for nm in loc_order:
+        group = loc_by_name[nm]
+        if len(group) == 1:
+            out.append(group[0])
+        else:
+            merged = merge_loc_handler_payloads([g.get("payload_bytes") or b"" for g in group])
+            if merged:
+                out.append(
+                    {
+                        "kind": "ebx",
+                        "name": nm,
+                        "size": len(merged),
+                        "flags": 0,
+                        "handler": H_FROSTY_LOC,
+                        "user_data": "",
+                        "bundles": (),
+                        "extra_bytes": b"",
+                        "payload_bytes": merged,
+                    }
+                )
     return out

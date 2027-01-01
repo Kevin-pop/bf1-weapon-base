@@ -124,11 +124,16 @@ class TestSkinRelocator(unittest.TestCase):
             self.assertNotIn("gameplay/weapons/smg/berettam1918/t_berettam1918_cs", res_names)
             self.assertTrue(any("/skins/skin_a/t_berettam1918_cs" in nm for nm in res_names))
 
-            # Ensure H_TABLE, H_MVDB, and H_FROSTY_LOC handlers are emitted
+            # Ensure H_TABLE, H_MVDB, and H_FROSTY_LOC handlers are emitted on real BF1 EBX paths
             handlers = {r["handler"] for r in out_rd.records if r["kind"] == "ebx" and r["handler"] != 0}
             self.assertIn(H_TABLE, handlers)
             self.assertIn(H_MVDB, handlers)
             self.assertIn(H_FROSTY_LOC, handlers)
+            loc_names = {r["name"].lower() for r in out_rd.records if r["handler"] == H_FROSTY_LOC}
+            self.assertEqual(
+                loc_names,
+                {"localization/fs_zh_loc", "localization/fs_wc_loc", "localization/fs_us_loc"},
+            )
 
     def test_patch_weapon_ebx_add_skins_idempotent_and_multi(self) -> None:
         wp = BASE_DIR / "ebx" / "gameplay__weapons__smg__berettam1918__berettam1918.ebx"
