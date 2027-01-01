@@ -338,12 +338,12 @@ function updateViewUI() {
     if (descEl) descEl.textContent = "专项辅助小工具集中入口，不影响主线「冲突检查 / 拆分 / 融合」流程。";
     if (activeTool === "weapon") {
       const checkedWep = document.querySelectorAll(".wep-check:checked").length;
-      if (footerScope) footerScope.textContent = checkedWep ? `已勾选 ${checkedWep} 把待转独立包的武器` : "武器转独立包：请先扫描武器 Mod";
-      if (btn && !btn.disabled) btn.textContent = "生成独立武器包";
+      if (footerScope) footerScope.textContent = checkedWep ? `已勾选 ${checkedWep} 把待转为新增武器 Mod 的武器` : "转为新增武器 Mod：请先扫描武器 Mod";
+      if (btn && !btn.disabled) btn.textContent = "生成新增武器 Mod";
     } else if (activeTool === "vehicle") {
       const checkedVeh = document.querySelectorAll(".veh-check:checked").length;
-      if (footerScope) footerScope.textContent = checkedVeh ? `已勾选 ${checkedVeh} 辆待转独立包的载具` : "载具转独立包：请先扫描载具 Mod";
-      if (btn && !btn.disabled) btn.textContent = "生成独立载具包";
+      if (footerScope) footerScope.textContent = checkedVeh ? `已勾选 ${checkedVeh} 辆待转为新增载具 Mod 的载具` : "转为新增载具 Mod：请先扫描载具 Mod";
+      if (btn && !btn.disabled) btn.textContent = "生成新增载具 Mod";
     } else if (activeTool === "tuner") {
       if (footerScope) footerScope.textContent = "BF1 参数调校工坊";
       if (btn && !btn.disabled) btn.textContent = "加载可调资产";
@@ -1296,7 +1296,7 @@ function renderConflictBrief(r) {
   if ((r.direct_overlap_count || 0) > 0) {
     const { hasVeh, hasWep } = _detectStandaloneHint(r);
     if (hasVeh || hasWep) {
-      const lbl = hasVeh && hasWep ? "武器/载具可尝试转独立包" : (hasVeh ? "载具可尝试转独立包" : "武器可尝试转独立包");
+      const lbl = hasVeh && hasWep ? "可尝试转为新增武器/载具 Mod" : (hasVeh ? "可尝试转为新增载具 Mod" : "可尝试转为新增武器 Mod");
       parts.push(`<span class="tag-auto" style="font-size:10.5px;">💡 ${lbl}</span>`);
     }
   }
@@ -1321,14 +1321,14 @@ function renderConflictDetailHtml(r) {
       const targetNames = hasVeh && hasWep ? "武器与载具" : (hasVeh ? "载具" : "武器");
       const btns = [];
       if (hasVeh) {
-        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(r.input_path || ""))})">🚗 尝试「载具转独立包」→</button>`);
+        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(r.input_path || ""))})">🚗 尝试「转为新增载具 Mod」→</button>`);
       }
       if (hasWep) {
-        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(r.input_path || ""))})">🔫 尝试「武器转独立包」→</button>`);
+        btns.push(`<button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(r.input_path || ""))})">🔫 尝试「转为新增武器 Mod」→</button>`);
       }
       explains.push(
         `<div style="margin-top:4px;padding:6px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span>💡 <strong>可尝试独立包方案：</strong>此类${targetNames}覆盖冲突可尝试将其中一方转为<strong>只追加独立包</strong>来共存（实验性功能，不保证所有复杂 Mod 均能一键成功；如遇特殊结构可自行使用 AI Agent 进一步探索与调整）。</span>
+          <span>💡 <strong>可尝试转为新增 ${targetNames} Mod：</strong>此类${targetNames}覆盖冲突可尝试将其中一方转为<strong>新增${targetNames} Mod</strong>来共存（实验性功能，不保证所有复杂 Mod 均能一键成功；如遇特殊结构可自行使用 AI Agent 进一步探索与调整）。</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap;">${btns.join("")}</span>
         </div>`
       );
@@ -1458,12 +1458,12 @@ function renderConflictBatchReport() {
     const firstVeh = anyVehDirect ? (directItems.find(r => _detectStandaloneHint(r).hasVeh)?.input_path || "") : "";
     const firstWep = anyWepDirect ? (directItems.find(r => _detectStandaloneHint(r).hasWep)?.input_path || "") : "";
     const ctaBtns = [
-      anyVehDirect ? `<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(firstVeh))})">🚗 载具转独立包 →</button>` : "",
-      anyWepDirect ? `<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(firstWep))})">🔫 武器转独立包 →</button>` : "",
+      anyVehDirect ? `<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="jumpToStandaloneRelocator('vehicle', ${esc(JSON.stringify(firstVeh))})">🚗 转为新增载具 Mod →</button>` : "",
+      anyWepDirect ? `<button type="button" class="btn-primary" style="padding:4px 10px;font-size:12px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(firstWep))})">🔫 转为新增武器 Mod →</button>` : "",
     ].filter(Boolean).join("");
     standaloneBanner = `
       <div class="banner banner-info" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px;">
-        <span>💡 <strong>检测到${kindTxt}直接覆盖冲突：</strong>可以尝试将其中一方的${kindTxt} Mod 转为<strong>只追加独立包</strong>来共存（实验性自动转换，不保证所有复杂 Mod 均能成功；如需深度适配可自行使用 AI Agent 探索）。</span>
+        <span>💡 <strong>检测到${kindTxt}直接覆盖冲突：</strong>可以尝试将其中一方转为<strong>新增${kindTxt} Mod</strong>来共存（实验性自动转换，不保证所有复杂 Mod 均能成功；如需深度适配可自行使用 AI Agent 探索）。</span>
         <span style="display:flex;gap:6px;flex-wrap:wrap;">${ctaBtns}</span>
       </div>`;
   }
@@ -1490,8 +1490,8 @@ function renderConflictBatchReport() {
     <div class="row-actions">
       ${cleanItems.length ? `<button type="button" class="btn-ok" onclick="copyCleanToManager()">复制全部 ${cleanItems.length} 个无冲突项到 Mod Manager 目录</button>` : ""}
       ${hasNonClean ? `<button type="button" class="btn-primary" onclick="switchView('split'); inspectMod();">去 Mod 拆分 →</button><button type="button" onclick="switchView('fuse'); inspectMod();">去 Mod 融合 →</button>` : ""}
-      ${anyVehDirect ? `<button type="button" class="btn-ghost" onclick="jumpToStandaloneRelocator('vehicle')">🚗 载具转独立包 →</button>` : ""}
-      ${anyWepDirect ? `<button type="button" class="btn-ghost" onclick="jumpToStandaloneRelocator('weapon')">🔫 武器转独立包 →</button>` : ""}
+      ${anyVehDirect ? `<button type="button" class="btn-ghost" onclick="jumpToStandaloneRelocator('vehicle')">🚗 转为新增载具 Mod →</button>` : ""}
+      ${anyWepDirect ? `<button type="button" class="btn-ghost" onclick="jumpToStandaloneRelocator('weapon')">🔫 转为新增武器 Mod →</button>` : ""}
     </div>
   `;
 }
@@ -3195,7 +3195,7 @@ async function scanWeaponMod() {
     const weps = res.weapons || [];
     if (!weps.length) {
       if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版武器的资产目录。`;
-      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器路径（<code>gameplay/weapons/&lt;分类&gt;/&lt;武器名&gt;/...</code>）的资产，该 Mod 可能本身已是独立武器包或非武器 Mod。</div>`;
+      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器路径（<code>gameplay/weapons/&lt;分类&gt;/&lt;武器名&gt;/...</code>）的资产，该 Mod 可能本身已是新增武器 Mod 或非武器 Mod。</div>`;
       updateViewUI();
       return;
     }
@@ -3271,14 +3271,14 @@ async function runWeaponRelocate() {
     targets.push({ weapon_key: w.weapon_key, root_prefix: w.root_prefix, new_slug: slug, title });
   });
   if (!targets.length) {
-    alert("请至少勾选 1 把要转独立包的武器。");
+    alert("请至少勾选 1 把要转为新增武器 Mod 的武器。");
     return;
   }
   await savePrefs();
   setJobRunningUi(true, "weapon_relocate");
-  document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-info">正在重映射 EBX/RES/Chunk GUID 并打包 ${targets.length} 把独立武器...</div>`;
-  document.getElementById("log_box").textContent = `开始武器转独立包（共 ${targets.length} 把）...`;
-  updateLogLatest(`开始武器转独立包（共 ${targets.length} 把）...`);
+  document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-info">正在重映射 EBX/RES/Chunk GUID 并打包 ${targets.length} 把新增武器 Mod...</div>`;
+  document.getElementById("log_box").textContent = `开始转为新增武器 Mod（共 ${targets.length} 把）...`;
+  updateLogLatest(`开始转为新增武器 Mod（共 ${targets.length} 把）...`);
   try {
     await api("/api/weapon/relocate", "POST", {
       path: weaponScanData.path,
@@ -3300,7 +3300,7 @@ function renderWeaponRelocateResult(rep) {
   lastWeaponOutputs = outs.map(o => o.output).filter(Boolean);
   const rows = outs.map(o => `
     <tr>
-      <td><span class="tag-on">独立包</span> <code>${esc(o.filename)}</code>${o.mod_title ? `<div class="muted" style="font-size:11px;">ASCII 标题：${esc(o.mod_title)}</div>` : ""}</td>
+      <td><span class="tag-on">新增武器</span> <code>${esc(o.filename)}</code>${o.mod_title ? `<div class="muted" style="font-size:11px;">ASCII 标题：${esc(o.mod_title)}</div>` : ""}</td>
       <td>${esc(o.weapon_key)} → <strong>${esc(o.new_slug)}</strong></td>
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>
@@ -3313,7 +3313,7 @@ function renderWeaponRelocateResult(rep) {
   `).join("");
   box.innerHTML = `
     <div class="banner banner-ok">
-      <strong>✓ 独立武器包生成完成（共 ${outs.length} 个）：</strong>已保存至 <code>${esc(rep.out_dir || "")}</code>，全部为只追加资产，与原版武器及其他武器 Mod 零覆盖冲突。
+      <strong>✓ 新增武器 Mod 生成完成（共 ${outs.length} 个）：</strong>已保存至 <code>${esc(rep.out_dir || "")}</code>，全部为只追加资产，与原版武器及其他武器 Mod 零覆盖冲突。
     </div>
     <table>
       <thead><tr><th>输出文件</th><th>原版 → 独立代号</th><th>记录与体积</th><th>完整性审计</th></tr></thead>
@@ -3333,8 +3333,8 @@ async function copyWeaponOutputsToManager() {
   try {
     const res = await api("/api/copy_to_manager", "POST", { inputs: lastWeaponOutputs, mods_dir });
     const copied = res.copied || [];
-    copied.forEach(p => logMsg("已复制独立武器包到 Mod Manager：" + p));
-    alert(`已复制 ${copied.length} 个独立武器包到 Mod Manager 目录！`);
+    copied.forEach(p => logMsg("已复制新增武器 Mod 到 Mod Manager：" + p));
+    alert(`已复制 ${copied.length} 个新增武器 Mod 到 Mod Manager 目录！`);
     if (managerMods.length) refreshModList(true);
   } catch (e) {
     alert("复制失败：" + e.message);
@@ -3411,7 +3411,7 @@ async function scanVehicleMod() {
     const vehs = res.vehicles || [];
     if (!vehs.length) {
       if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版载具的 VehicleBlueprint。`;
-      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版载具路径（<code>gameplay/vehicles/&lt;载具名&gt;/...</code>）的 <code>VehicleBlueprint</code>，该 Mod 可能本身已是独立载具包或非载具 Mod。</div>`;
+      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版载具路径（<code>gameplay/vehicles/&lt;载具名&gt;/...</code>）的 <code>VehicleBlueprint</code>，该 Mod 可能本身已是新增载具 Mod 或非载具 Mod。</div>`;
       updateViewUI();
       return;
     }
@@ -3484,14 +3484,14 @@ async function runVehicleRelocate() {
     targets.push({ vehicle_key: v.vehicle_key, new_slug: slug, title });
   });
   if (!targets.length) {
-    alert("请至少勾选 1 辆要转独立包的载具。");
+    alert("请至少勾选 1 辆要转为新增载具 Mod 的载具。");
     return;
   }
   await savePrefs();
   setJobRunningUi(true, "vehicle_relocate");
-  document.getElementById("vehicle_output_container").innerHTML = `<div class="banner banner-info">正在重映射 GUID、合成 BlueprintBundle 并打包 ${targets.length} 辆独立载具...</div>`;
-  document.getElementById("log_box").textContent = `开始载具转独立包（共 ${targets.length} 辆）...`;
-  updateLogLatest(`开始载具转独立包（共 ${targets.length} 辆）...`);
+  document.getElementById("vehicle_output_container").innerHTML = `<div class="banner banner-info">正在重映射 GUID、合成 BlueprintBundle 并打包 ${targets.length} 辆新增载具 Mod...</div>`;
+  document.getElementById("log_box").textContent = `开始转为新增载具 Mod（共 ${targets.length} 辆）...`;
+  updateLogLatest(`开始转为新增载具 Mod（共 ${targets.length} 辆）...`);
   try {
     await api("/api/vehicle/relocate", "POST", {
       path: vehicleScanData.path,
@@ -3514,7 +3514,7 @@ function renderVehicleRelocateResult(rep) {
   lastVehicleOutputs = outs.map(o => o.output).filter(Boolean);
   const rows = outs.map(o => `
     <tr>
-      <td><span class="tag-on">独立包</span> <code>${esc(o.filename)}</code></td>
+      <td><span class="tag-on">新增载具</span> <code>${esc(o.filename)}</code></td>
       <td>${esc(o.vehicle_key)} → <strong>${esc(o.new_slug)}</strong></td>
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>
@@ -3526,7 +3526,7 @@ function renderVehicleRelocateResult(rep) {
   `).join("");
   box.innerHTML = `
     <div class="banner banner-ok">
-      <strong>✓ 独立载具包生成完成（共 ${outs.length} 个）：</strong>已保存至 <code>${esc(rep.out_dir || "")}</code>，全部为只追加资产，与原版载具及其他载具 Mod 零冲突。
+      <strong>✓ 新增载具 Mod 生成完成（共 ${outs.length} 个）：</strong>已保存至 <code>${esc(rep.out_dir || "")}</code>，全部为只追加资产，与原版载具及其他载具 Mod 零冲突。
     </div>
     <table>
       <thead><tr><th>输出文件</th><th>原版 → 独立代号</th><th>记录与体积</th><th>完整性审计</th></tr></thead>
@@ -3546,8 +3546,8 @@ async function copyVehicleOutputsToManager() {
   try {
     const res = await api("/api/copy_to_manager", "POST", { inputs: lastVehicleOutputs, mods_dir });
     const copied = res.copied || [];
-    copied.forEach(p => logMsg("已复制独立载具包到 Mod Manager：" + p));
-    alert(`已复制 ${copied.length} 个独立载具包到 Mod Manager 目录！`);
+    copied.forEach(p => logMsg("已复制新增载具 Mod 到 Mod Manager：" + p));
+    alert(`已复制 ${copied.length} 个新增载具 Mod 到 Mod Manager 目录！`);
     if (managerMods.length) refreshModList(true);
   } catch (e) {
     alert("复制失败：" + e.message);
