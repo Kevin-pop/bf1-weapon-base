@@ -848,6 +848,25 @@ def check_mod_conflicts(
     is_clean = len(convertible_overlaps) == 0 and len(direct_overlaps) == 0
     auto_resolvable = len(direct_overlaps) == 0 and len(convertible_overlaps) > 0
     direct_by_aspect, conflict_impact = _summarize_conflict_impact(direct_overlaps)
+    in_wep_mesh_count = sum(
+        1
+        for rec in (getattr(in_reader, "records", None) or [])
+        if str(rec.get("kind") or "").lower() == "res"
+        and "gameplay/weapons/" in str(rec.get("name") or "").lower()
+        and (
+            int(rec.get("res_type") or 0) == 0x49B156D4
+            or str(rec.get("name") or "").lower().endswith("_mesh")
+        )
+    )
+    if in_wep_mesh_count > 0 and conflict_impact.get("badge") == "贴图/外观覆盖":
+        conflict_impact = {
+            "level": "cosmetic",
+            "badge": "含模型修改（贴图+模型）",
+            "summary": (
+                f"该 Mod 自身同时修改了 {in_wep_mesh_count} 个武器模型（Mesh）；虽然本次冲突仅重叠在贴图，"
+                "但转为纯贴图皮肤会出现 UV 错位，建议按加载顺序二选一或转为新增武器 Mod。"
+            ),
+        }
     return {
         "input": str(in_path),
         "input_filename": in_path.name,
@@ -855,6 +874,7 @@ def check_mod_conflicts(
         "parse_warning": getattr(in_reader, "parse_warning", None),
         "input_title": in_title,
         "input_display": f"{in_path.name} ({in_title})" if in_title else in_path.name,
+        "input_weapon_mesh_count": in_wep_mesh_count,
         "checked_mod_count": len(checked_mods),
         "checked_mods": checked_mods,
         "is_clean": is_clean,

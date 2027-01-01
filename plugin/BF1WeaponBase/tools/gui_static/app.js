@@ -1273,9 +1273,10 @@ function _detectStandaloneHint(r) {
       else if (isTex) wepTex += 1;
     }
   }
+  const inputWepMesh = Number(r.input_weapon_mesh_count || 0);
   const hasVeh = vehMesh >= 2 || vehGp >= 2 || (vehMesh >= 1 && vehGp >= 1);
-  const hasWep = wepMesh >= 2 || wepGp >= 2 || (wepMesh >= 1 && wepGp >= 1);
-  const hasSkin = wepTex >= 1 && !hasWep;
+  const hasWep = wepMesh >= 2 || wepGp >= 2 || (wepMesh >= 1 && wepGp >= 1) || (wepTex >= 1 && inputWepMesh > 0);
+  const hasSkin = wepTex >= 1 && !hasWep && inputWepMesh === 0;
   return { hasVeh, hasWep, hasSkin };
 }
 
