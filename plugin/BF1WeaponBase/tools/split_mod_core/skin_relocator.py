@@ -33,7 +33,7 @@ from .binary_io import (
     encode_cas,
     write_fbmod_streaming,
 )
-from .constants import H_FROSTY_LOC, H_MVDB, H_TABLE
+from .constants import H_FROSTY_LOC, H_MVDB, H_TABLE, H_TEXT
 from .ebx_codec import _djb2, _ebx_inst_guid, _find_field_offset, _get_str, find_base_ebx, parse_ebx, walk_ebx_instances
 from .handlers import _mvdb_entries, build_loc_reg, merge_loc_handler_payloads
 from .relocator_mounter import make_table_handler_spec, merge_table_handler_specs
@@ -705,39 +705,42 @@ def _build_uibattlepackskinmetadata_item_spec(
     classes, insts = walk_ebx_instances(e)
     if len(insts) < 2:
         return None
-    # Clone last UIWeaponAccessoryDescription row (cls=1, base_off=20, row_size=80)
+    # Clone last UIWeaponAccessoryDescription physical row (DataContainer 8-byte header is omitted in EBX stream:
+    # logical sz=80 -> physical row_sz=72, physical base_off = insts[1][3] + 8 = 28, field offsets = logical - 8).
     last_it = insts[-1]
     idx, ci, cn, off, sz, _exp = last_it
     if cn != "UIWeaponAccessoryDescription" or sz != 80:
         return None
-    row = bytearray(e["objs"][off : off + sz])
-    # Collect string fields to rewrite
+    row_sz = sz - 8
+    phys_off = off + 8
+    row = bytearray(e["objs"][phys_off : phys_off + row_sz])
+    # Collect string fields to rewrite (physical offsets = logical - 8)
     str_fields = {
-        20: name_sid,
-        24: "",
-        28: desc_sid,
-        32: "ID_P_CAT_PAINT",
-        36: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
-        40: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
-        44: "",
+        12: name_sid,
+        16: "",
+        20: desc_sid,
+        24: "ID_P_CAT_PAINT",
+        28: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
+        32: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
+        36: "",
     }
     texts = []
     for foff, val in str_fields.items():
         texts.append(f"{foff}:{val}")
         struct.pack_into("<I", row, foff, 0)
-    # Rarity & flags
-    struct.pack_into("<I", row, 68, max(0, min(4, int(rarity))))
-    row[74] = 0  # HiddenInProgression = False
-    row[75] = 1  # Battlepack = True
-    row[76] = 0  # IsVehicleAccessory = False
-    # ItemIds sub-array at offset 8 (type=5, elem_size=4, 1 uint32 = unlock_identifier)
-    struct.pack_into("<I", row, 8, 0)
-    struct.pack_into("<I", row, 12, 0)
+    # Rarity & flags (logical 68/74/75/76 -> physical 60/66/67/68)
+    struct.pack_into("<I", row, 60, max(0, min(4, int(rarity))))
+    row[66] = 0  # HiddenInProgression = False
+    row[67] = 1  # Battlepack = True
+    row[68] = 0  # IsVehicleAccessory = False
+    # ItemIds sub-array at physical offset 0 (logical 8, type=5, elem_size=4, 1 uint32 = unlock_identifier)
+    struct.pack_into("<I", row, 0, 0)
+    struct.pack_into("<I", row, 4, 0)
     item_id_hex = struct.pack("<I", unlock_identifier & 0xFFFFFFFF).hex()
-    arr_specs = [f"8/5/4/{item_id_hex}", "12/5/4/"]
+    arr_specs = [f"0/5/4/{item_id_hex}"]
     cls_idx = e["rep"] - 1
-    base_off = insts[1][3]
-    item_op = f"item=1,{cls_idx},{base_off},{sz},{row.hex()}," + ",".join(texts) + ";" + ";".join(arr_specs)
+    base_off = insts[1][3] + 8
+    item_op = f"item=1,{cls_idx},{base_off},{row_sz},{row.hex()}," + ",".join(texts) + ";" + ";".join(arr_specs)
     return make_table_handler_spec("ui/metadata/uibattlepackskinmetadata", owner, [item_op])
 
 
@@ -1316,7 +1319,7 @@ class SkinRelocator:
                         "name": loc_ebx,
                         "size": len(loc_payload),
                         "flags": 0,
-                        "handler": H_FROSTY_LOC,
+                        "handler": H_TEXT,
                         "user_data": "",
                         "bundles": (),
                         "extra_bytes": b"",
@@ -1450,7 +1453,7 @@ def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]]) -> list[dict[str, Any
                 s = ln.strip()
                 if s.startswith("entry=") and s not in mvdb_lines[nm]:
                     mvdb_lines[nm].append(s)
-        elif sp.get("kind") == "ebx" and sp.get("handler") == H_FROSTY_LOC:
+        elif sp.get("kind") == "ebx" and sp.get("handler") in (H_FROSTY_LOC, H_TEXT):
             loc_specs.append(sp)
         else:
             out.append(sp)
@@ -1494,7 +1497,7 @@ def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]]) -> list[dict[str, Any
                         "name": nm,
                         "size": len(merged),
                         "flags": 0,
-                        "handler": H_FROSTY_LOC,
+                        "handler": group[0].get("handler", H_TEXT),
                         "user_data": "",
                         "bundles": (),
                         "extra_bytes": b"",

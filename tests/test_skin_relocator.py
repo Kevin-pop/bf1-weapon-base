@@ -15,7 +15,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from split_mod_core.binary_io import FbmodReader, encode_cas, write_fbmod_streaming
-from split_mod_core.constants import H_FROSTY_LOC, H_MVDB, H_TABLE
+from split_mod_core.constants import H_FROSTY_LOC, H_MVDB, H_TABLE, H_TEXT
 from split_mod_core.ebx_codec import parse_ebx, walk_ebx_instances
 from split_mod_core.fuser import fuse_mods
 from split_mod_core.skin_relocator import (
@@ -124,12 +124,12 @@ class TestSkinRelocator(unittest.TestCase):
             self.assertNotIn("gameplay/weapons/smg/berettam1918/t_berettam1918_cs", res_names)
             self.assertTrue(any("/skins/skin_a/t_berettam1918_cs" in nm for nm in res_names))
 
-            # Ensure H_TABLE, H_MVDB, and H_FROSTY_LOC handlers are emitted on real BF1 EBX paths
+            # Ensure H_TABLE, H_MVDB, and H_TEXT handlers are emitted on real BF1 EBX paths
             handlers = {r["handler"] for r in out_rd.records if r["kind"] == "ebx" and r["handler"] != 0}
             self.assertIn(H_TABLE, handlers)
             self.assertIn(H_MVDB, handlers)
-            self.assertIn(H_FROSTY_LOC, handlers)
-            loc_names = {r["name"].lower() for r in out_rd.records if r["handler"] == H_FROSTY_LOC}
+            self.assertIn(H_TEXT, handlers)
+            loc_names = {r["name"].lower() for r in out_rd.records if r["handler"] == H_TEXT}
             self.assertEqual(
                 loc_names,
                 {"localization/fs_zh_loc", "localization/fs_wc_loc", "localization/fs_us_loc"},
