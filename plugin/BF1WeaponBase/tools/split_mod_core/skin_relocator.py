@@ -697,7 +697,13 @@ def _build_uibattlepackskinmetadata_item_spec(
     desc_sid: str,
     rarity: int = 3,
 ) -> dict[str, Any] | None:
-    meta_path = find_base_ebx(base_dir, "ui/metadata/uibattlepackskinmetadata")
+    """Register the custom skin in ui/metadata/uiweaponaccessorymetadata (Battlepack=False, ID_P_CAT_SKIN).
+
+    Stock battlepack skins live in uibattlepackskinmetadata with Battlepack=True and require a server-side
+    license; non-battlepack skins (like ID_P_SKIN_NAME_DEFAULT) and custom unlocks (like ZK383 reflex)
+    live in uiweaponaccessorymetadata with Battlepack=False so the BF1 UI always displays them.
+    """
+    meta_path = find_base_ebx(base_dir, "ui/metadata/uiweaponaccessorymetadata")
     if meta_path is None:
         return None
     raw = meta_path.read_bytes()
@@ -715,23 +721,26 @@ def _build_uibattlepackskinmetadata_item_spec(
     phys_off = off + 8
     row = bytearray(e["objs"][phys_off : phys_off + row_sz])
     # Collect string fields to rewrite (physical offsets = logical - 8)
+    icon_path = "UI/Textures/Icons/HudIcons/Customize/NoSelection"
     str_fields = {
         12: name_sid,
         16: "",
         20: desc_sid,
-        24: "ID_P_CAT_PAINT",
-        28: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
-        32: "UI/Assets/Persistence/Weapons/Lineart/NoSelection_lineart",
-        36: "",
+        24: "ID_P_CAT_SKIN",
+        28: icon_path,
+        32: icon_path,
+        36: icon_path,
     }
     texts = []
     for foff, val in str_fields.items():
         texts.append(f"{foff}:{val}")
         struct.pack_into("<I", row, foff, 0)
-    # Rarity & flags (logical 68/74/75/76 -> physical 60/66/67/68)
+    # Rarity & flags (logical 68/72/73/74/75/76 -> physical 60/64/65/66/67/68)
     struct.pack_into("<I", row, 60, max(0, min(4, int(rarity))))
+    row[64] = 1  # HasComparableStats = True
+    row[65] = 0  # CoreAccessory = False
     row[66] = 0  # HiddenInProgression = False
-    row[67] = 1  # Battlepack = True
+    row[67] = 0  # Battlepack = False (must be False for non-battlepack custom skins!)
     row[68] = 0  # IsVehicleAccessory = False
     # ItemIds sub-array at physical offset 0 (logical 8, type=5, elem_size=4, 1 uint32 = unlock_identifier)
     struct.pack_into("<I", row, 0, 0)
@@ -741,7 +750,7 @@ def _build_uibattlepackskinmetadata_item_spec(
     cls_idx = e["rep"] - 1
     base_off = insts[1][3] + 8
     item_op = f"item=1,{cls_idx},{base_off},{row_sz},{row.hex()}," + ",".join(texts) + ";" + ";".join(arr_specs)
-    return make_table_handler_spec("ui/metadata/uibattlepackskinmetadata", owner, [item_op])
+    return make_table_handler_spec("ui/metadata/uiweaponaccessorymetadata", owner, [item_op])
 
 
 # ---------------------------------------------------------------------------
@@ -1375,10 +1384,17 @@ class SkinRelocator:
         )
         if ui_spec is not None:
             handler_specs.append(ui_spec)
+            # BF1 FsUITextDatabase hashes SIDs with seed=0xFFFFFFFF and additive djb2 (h * 33 + b).
+            def _loc_hash(s: str) -> int:
+                h = 0xFFFFFFFF
+                for b in s.encode("utf-8"):
+                    h = ((h * 33) + b) & 0xFFFFFFFF
+                return h
+
             loc_payload = build_loc_reg(
                 [
-                    (_djb2(name_sid), display_name or slug),
-                    (_djb2(desc_sid), display_name or slug),
+                    (_loc_hash(name_sid), display_name or slug),
+                    (_loc_hash(desc_sid), display_name or slug),
                 ]
             )
             for loc_ebx in (
