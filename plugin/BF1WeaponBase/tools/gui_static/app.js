@@ -3628,7 +3628,7 @@ async function runSkinRelocate() {
   box.innerHTML = `<div class="banner banner-info">正在重定位贴图、生成独立皮肤变体与外观表补丁...</div>`;
   try {
     const res = await api("/api/skin/relocate", "POST", {
-      path: skinScanData.path,
+      path: skinScanData.path || skinScanData.source_path || (document.getElementById("skin_mod_path")?.value || "").trim(),
       base_dir,
       out_dir,
       targets,

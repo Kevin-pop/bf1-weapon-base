@@ -2177,6 +2177,7 @@ def make_handler(job: JobState):
                         c["suggested_slug"] = make_skin_slug(mod_p.stem, c["weapon_key"])
                         c["suggested_display_name"] = (an.mod_title or mod_p.stem).strip()
                     out["ok"] = True
+                    out["path"] = str(mod_p)
                     out["filename"] = mod_p.name
                     self._send_json(200, out)
                     return
