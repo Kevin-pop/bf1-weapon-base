@@ -161,6 +161,50 @@ class RelocatedRecord:
     extra_bytes: bytes = b""
     bundles: tuple[int, ...] = ()
     extra_meta: dict[str, Any] = field(default_factory=dict)
+    payload_slice: tuple[Path, int, int, bytes] | None = None
+    orig_size: int = 0
+
+
+def _make_chunk_payload(
+    reader: ModRecordReader,
+    crec: dict[str, Any],
+) -> tuple[bytes, int, tuple[Path, int, int, bytes] | None]:
+    """Return zero-copy payload_slice for FbmodReader chunks; fallback to read_unpacked for mocks."""
+    rpath = getattr(reader, "path", None)
+    stored_sz = int(crec.get("stored_size", 0) or 0)
+    sha1 = crec.get("sha1") or b""
+    if rpath is not None and stored_sz > 0 and len(sha1) == 20:
+        return (
+            b"",
+            int(crec.get("size", 0) or 0),
+            (Path(rpath), int(crec["file_offset"]), stored_sz, bytes(sha1)),
+        )
+    raw = reader.read_unpacked(crec)
+    return raw, len(raw), None
+
+
+def _encode_relocated_records_parallel(
+    records: list[RelocatedRecord],
+    encode_cas_fn: Any,
+) -> list[bytes | None]:
+    """Encode CAS payloads in parallel (skipping records that use zero-copy payload_slice)."""
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    need_idx = [i for i, r in enumerate(records) if r.payload_slice is None]
+    out: list[bytes | None] = [None] * len(records)
+    if not need_idx:
+        return out
+    if len(need_idx) >= 16:
+        workers = min(8, os.cpu_count() or 4, len(need_idx))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            encoded = list(ex.map(lambda i: encode_cas_fn(records[i].payload), need_idx))
+        for i, blob in zip(need_idx, encoded):
+            out[i] = blob
+    else:
+        for i in need_idx:
+            out[i] = encode_cas_fn(records[i].payload)
+    return out
 
 
 @dataclass
@@ -541,6 +585,20 @@ class EbxRelocationRewriter:
 # ---------------------------------------------------------------------------
 # Main Pipeline Facade: VehicleRelocator
 # ---------------------------------------------------------------------------
+
+def _relocate_vehicle_worker(
+    args: tuple[str, VehicleSubgraph, str, str],
+) -> tuple[RelocationPlan, RelocationResult]:
+    """Top-level picklable worker for multi-process vehicle relocation on Windows."""
+    from .binary_io import FbmodReader
+
+    mod_path, sg, new_slug, namespace = args
+    reader = FbmodReader(Path(mod_path))
+    rel = VehicleRelocator()
+    plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
+    res = rel.relocate(reader, sg, plan)
+    return plan, res
+
 
 class VehicleRelocator:
     """High-level facade to analyze, plan, relocate, and audit stock-overriding vehicle mods."""
@@ -960,14 +1018,17 @@ class VehicleRelocator:
             chunk_extra = crec.get("extra_bytes", b"")
             if len(chunk_extra) != 24:
                 chunk_extra = b"\x00" * 24
+            chunk_payload, chunk_orig_size, chunk_slice = _make_chunk_payload(reader, crec)
             relocated.append(
                 RelocatedRecord(
                     kind="chunk",
                     old_name=old_low,
                     new_name=new_name,
-                    payload=reader.read_unpacked(crec),
+                    payload=chunk_payload,
                     flags=0x08,
                     extra_bytes=chunk_extra,
+                    payload_slice=chunk_slice,
+                    orig_size=chunk_orig_size,
                 )
             )
             agg_stats["chunks_relocated"] += 1
@@ -1186,23 +1247,27 @@ class VehicleRegistryMounter:
         ]
 
         shuffled_ebx: list[str] = []
-        for rec in all_recs:
+        encoded_blobs = _encode_relocated_records_parallel(all_recs, encode_cas)
+        for rec, stored in zip(all_recs, encoded_blobs):
             if rec.kind == "ebx" and len(rec.payload) >= 64:
                 shuf = check_ebx_layout(rec.payload)
                 if shuf:
                     shuffled_ebx.append(rec.new_name)
-            stored = encode_cas(rec.payload)
-            specs.append({
+            spec: dict[str, Any] = {
                 "kind": rec.kind,
                 "name": rec.new_name.lower(),
-                "size": len(rec.payload),
+                "size": rec.orig_size if rec.payload_slice is not None else len(rec.payload),
                 "flags": rec.flags | 0x08,
                 "handler": 0,
                 "user_data": "",
                 "bundles": rec.bundles if rec.bundles else (bundle_hash,),
                 "extra_bytes": rec.extra_bytes,
-                "payload_bytes": stored,
-            })
+            }
+            if rec.payload_slice is not None:
+                spec["payload_slice"] = rec.payload_slice
+            else:
+                spec["payload_bytes"] = stored
+            specs.append(spec)
 
         strat = self.registry.resolve(plan.vehicle_key, plan.new_blueprint_name)
         stock_bundle_name = strat.stock_bundle_name(plan.vehicle_key)
@@ -1307,23 +1372,27 @@ class VehicleRegistryMounter:
                 "payload_slice": None,
             })
 
-            for rec in all_recs:
+            encoded_blobs = _encode_relocated_records_parallel(all_recs, encode_cas)
+            for rec, stored in zip(all_recs, encoded_blobs):
                 if rec.kind == "ebx" and len(rec.payload) >= 64:
                     shuf = check_ebx_layout(rec.payload)
                     if shuf:
                         shuffled_ebx.append(rec.new_name)
-                stored = encode_cas(rec.payload)
-                raw_specs.append({
+                spec: dict[str, Any] = {
                     "kind": rec.kind,
                     "name": rec.new_name.lower(),
-                    "size": len(rec.payload),
+                    "size": rec.orig_size if rec.payload_slice is not None else len(rec.payload),
                     "flags": rec.flags | 0x08,
                     "handler": 0,
                     "user_data": "",
                     "bundles": rec.bundles if rec.bundles else (bundle_hash,),
                     "extra_bytes": rec.extra_bytes,
-                    "payload_bytes": stored,
-                })
+                }
+                if rec.payload_slice is not None:
+                    spec["payload_slice"] = rec.payload_slice
+                else:
+                    spec["payload_bytes"] = stored
+                raw_specs.append(spec)
             total_assets += len(all_recs)
 
             strat = self.registry.resolve(plan.vehicle_key, plan.new_blueprint_name)

@@ -29,7 +29,9 @@ from .vehicle_relocator import (
     RelocatedRecord,
     _deterministic_guid_bytes,
     _deterministic_res_rid,
+    _encode_relocated_records_parallel,
     _fnv1_i32,
+    _make_chunk_payload,
     _sanitize_slug,
 )
 
@@ -194,6 +196,20 @@ class WeaponRelocationResult:
     records: list[RelocatedRecord]
     audit: AdditiveAuditReport
     stats: dict[str, Any] = field(default_factory=dict)
+
+
+def _relocate_weapon_worker(
+    args: tuple[str, WeaponSubgraph, str, str],
+) -> tuple[WeaponRelocationPlan, WeaponRelocationResult]:
+    """Top-level picklable worker for multi-process weapon relocation on Windows."""
+    from .binary_io import FbmodReader
+
+    mod_path, sg, new_slug, namespace = args
+    reader = FbmodReader(Path(mod_path))
+    rel = WeaponRelocator()
+    plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
+    res = rel.relocate(reader, sg, plan)
+    return plan, res
 
 
 class WeaponRelocator:
@@ -673,15 +689,18 @@ class WeaponRelocator:
                 # Pitfall B10: streaming LOD chunks stay in 0x5c4c462d only
                 chunk_bundles = (CHUNKS_BUNDLE_HASH,)
                 agg_stats["streaming_chunks_preserved"] += 1
+            chunk_payload, chunk_orig_size, chunk_slice = _make_chunk_payload(reader, crec)
             relocated.append(
                 RelocatedRecord(
                     kind="chunk",
                     old_name=old_low,
                     new_name=new_name,
-                    payload=reader.read_unpacked(crec),
+                    payload=chunk_payload,
                     flags=0x08,
                     bundles=chunk_bundles,
                     extra_bytes=chunk_extra,
+                    payload_slice=chunk_slice,
+                    orig_size=chunk_orig_size,
                 )
             )
             agg_stats["chunks_relocated"] += 1
@@ -776,23 +795,27 @@ class WeaponRegistryMounter:
         ]
 
         shuffled_ebx: list[str] = []
-        for rec in all_recs:
+        encoded_blobs = _encode_relocated_records_parallel(all_recs, encode_cas)
+        for rec, stored in zip(all_recs, encoded_blobs):
             if rec.kind == "ebx" and len(rec.payload) >= 64:
                 shuf = check_ebx_layout(rec.payload)
                 if shuf:
                     shuffled_ebx.append(rec.new_name)
-            stored = encode_cas(rec.payload)
-            specs.append({
+            spec: dict[str, Any] = {
                 "kind": rec.kind,
                 "name": rec.new_name.lower(),
-                "size": len(rec.payload),
+                "size": rec.orig_size if rec.payload_slice is not None else len(rec.payload),
                 "flags": rec.flags | 0x08,
                 "handler": 0,
                 "user_data": "",
                 "bundles": rec.bundles if rec.bundles else (bundle_hash,),
                 "extra_bytes": rec.extra_bytes,
-                "payload_bytes": stored,
-            })
+            }
+            if rec.payload_slice is not None:
+                spec["payload_slice"] = rec.payload_slice
+            else:
+                spec["payload_bytes"] = stored
+            specs.append(spec)
 
         mount_specs, mount_report = build_weapon_kit_mount_specs(
             Path(base_dir) if base_dir is not None else None,
@@ -906,23 +929,27 @@ class WeaponRegistryMounter:
                 "payload_slice": None,
             })
 
-            for rec in all_recs:
+            encoded_blobs = _encode_relocated_records_parallel(all_recs, encode_cas)
+            for rec, stored in zip(all_recs, encoded_blobs):
                 if rec.kind == "ebx" and len(rec.payload) >= 64:
                     shuf = check_ebx_layout(rec.payload)
                     if shuf:
                         shuffled_ebx.append(rec.new_name)
-                stored = encode_cas(rec.payload)
-                raw_specs.append({
+                spec: dict[str, Any] = {
                     "kind": rec.kind,
                     "name": rec.new_name.lower(),
-                    "size": len(rec.payload),
+                    "size": rec.orig_size if rec.payload_slice is not None else len(rec.payload),
                     "flags": rec.flags | 0x08,
                     "handler": 0,
                     "user_data": "",
                     "bundles": rec.bundles if rec.bundles else (bundle_hash,),
                     "extra_bytes": rec.extra_bytes,
-                    "payload_bytes": stored,
-                })
+                }
+                if rec.payload_slice is not None:
+                    spec["payload_slice"] = rec.payload_slice
+                else:
+                    spec["payload_bytes"] = stored
+                raw_specs.append(spec)
             total_assets += len(all_recs)
 
             mount_specs, mount_report = build_weapon_kit_mount_specs(

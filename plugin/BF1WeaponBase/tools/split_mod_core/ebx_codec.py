@@ -1,6 +1,7 @@
 """Frosty EBX v2 binary parser, instance walker, base-asset lookup, and EbxBinaryBuilder."""
 from __future__ import annotations
 
+import functools
 import struct
 from pathlib import Path
 
@@ -41,6 +42,7 @@ def parse_ebx(data: bytes) -> dict:
     }
 
 
+@functools.lru_cache(maxsize=8192)
 def _djb2(name: str) -> int:
     h = 5381
     for b in name.encode("utf-8"):

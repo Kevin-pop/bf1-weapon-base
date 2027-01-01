@@ -984,16 +984,51 @@ def make_handler(job: JobState):
                         if pk not in existing_norm:
                             pending_only_norm.add(pk)
                     reader_cache: dict[str, object] = {}
-                    results = [
-                        split_mod.check_mod_conflicts(
-                            ip,
-                            all_targets,
-                            base_dir=base_dir,
-                            pending_target_paths=pending_only_norm,
-                            reader_cache=reader_cache,
-                        )
-                        for ip in inputs
-                    ]
+                    if len(all_targets) >= 4:
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        def _open_one(tp: Path) -> tuple[str, object | None]:
+                            try:
+                                k = str(Path(tp).resolve()).casefold()
+                                if Path(tp).exists():
+                                    return k, split_mod._open_input_reader(Path(tp))
+                            except Exception:
+                                pass
+                            return "", None
+
+                        w_open = min(8, os.cpu_count() or 4, len(all_targets))
+                        with ThreadPoolExecutor(max_workers=w_open) as ex:
+                            for k, rdr in ex.map(_open_one, all_targets):
+                                if k and rdr is not None:
+                                    reader_cache[k] = rdr
+                    if len(inputs) >= 2:
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        w_chk = min(8, os.cpu_count() or 4, len(inputs))
+                        with ThreadPoolExecutor(max_workers=w_chk) as ex:
+                            results = list(
+                                ex.map(
+                                    lambda ip: split_mod.check_mod_conflicts(
+                                        ip,
+                                        all_targets,
+                                        base_dir=base_dir,
+                                        pending_target_paths=pending_only_norm,
+                                        reader_cache=reader_cache,
+                                    ),
+                                    inputs,
+                                )
+                            )
+                    else:
+                        results = [
+                            split_mod.check_mod_conflicts(
+                                ip,
+                                all_targets,
+                                base_dir=base_dir,
+                                pending_target_paths=pending_only_norm,
+                                reader_cache=reader_cache,
+                            )
+                            for ip in inputs
+                        ]
                     clean_files = [r["input"] for r in results if r["is_clean"]]
                     pending_meta = [
                         {"path": r["input"], "filename": r["input_filename"], "title": r.get("input_title", ""), "source": "pending"}
@@ -1887,6 +1922,7 @@ def make_handler(job: JobState):
                             veh_out_dir.mkdir(parents=True, exist_ok=True)
                             outputs = []
                             relocated_batch = []
+                            prepared_veh: list[dict] = []
                             for idx, t in enumerate(targets, 1):
                                 _check_cancel()
                                 vkey = str(t.get("vehicle_key") or "").strip().lower()
@@ -1901,18 +1937,91 @@ def make_handler(job: JobState):
                                     t.get("target_factions"),
                                     fallback_f,
                                 )
-                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.vehicle_key} -> {new_slug}（阵营策略={fac_mode}: {','.join(fac_targets)}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
-                                plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
-                                res = rel.relocate(reader, sg, plan)
-                                _check_cancel()
-                                relocated_batch.append({
+                                prepared_veh.append({
+                                    "order": idx,
                                     "sg": sg,
-                                    "plan": plan,
-                                    "result": res,
+                                    "new_slug": new_slug,
                                     "title": title,
                                     "faction_mode": fac_mode,
                                     "target_factions": fac_targets,
                                 })
+
+                            if len(prepared_veh) >= 2:
+                                from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+                                from split_mod_core.vehicle_relocator import _relocate_vehicle_worker
+
+                                workers = min(8, os.cpu_count() or 4, len(prepared_veh))
+                                use_proc = len(prepared_veh) >= 3
+                                _emit(f"正在并行重定位 {len(prepared_veh)} 辆载具（{workers} {'进程' if use_proc else '线程'}）...")
+                                done_map: dict[int, dict] = {}
+                                done_cnt = 0
+                                try:
+                                    if use_proc:
+                                        with ProcessPoolExecutor(max_workers=workers) as ex:
+                                            futs = {
+                                                ex.submit(_relocate_vehicle_worker, (str(mod_p), it["sg"], it["new_slug"], namespace)): it
+                                                for it in prepared_veh
+                                            }
+                                            for fut in as_completed(futs):
+                                                _check_cancel()
+                                                it = futs[fut]
+                                                plan, res = fut.result()
+                                                done_cnt += 1
+                                                sg = it["sg"]
+                                                _emit(f"[{done_cnt}/{len(prepared_veh)}] 已重定位 {sg.vehicle_key} -> {it['new_slug']}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）")
+                                                done_map[it["order"]] = {
+                                                    "sg": sg,
+                                                    "plan": plan,
+                                                    "result": res,
+                                                    "title": it["title"],
+                                                    "faction_mode": it["faction_mode"],
+                                                    "target_factions": it["target_factions"],
+                                                }
+                                    else:
+                                        raise RuntimeError("use_thread")
+                                except JobCancelled:
+                                    raise
+                                except Exception:
+                                    done_map.clear()
+                                    done_cnt = 0
+                                    def _veh_t(it: dict) -> tuple:
+                                        pl = rel.build_plan(reader, it["sg"], it["new_slug"], namespace=namespace)
+                                        rs = rel.relocate(reader, it["sg"], pl)
+                                        return pl, rs
+                                    with ThreadPoolExecutor(max_workers=workers) as ex:
+                                        futs = {ex.submit(_veh_t, it): it for it in prepared_veh}
+                                        for fut in as_completed(futs):
+                                            _check_cancel()
+                                            it = futs[fut]
+                                            plan, res = fut.result()
+                                            done_cnt += 1
+                                            sg = it["sg"]
+                                            _emit(f"[{done_cnt}/{len(prepared_veh)}] 已重定位 {sg.vehicle_key} -> {it['new_slug']}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）")
+                                            done_map[it["order"]] = {
+                                                "sg": sg,
+                                                "plan": plan,
+                                                "result": res,
+                                                "title": it["title"],
+                                                "faction_mode": it["faction_mode"],
+                                                "target_factions": it["target_factions"],
+                                            }
+                                relocated_batch = [done_map[it["order"]] for it in prepared_veh]
+                            else:
+                                for it in prepared_veh:
+                                    _check_cancel()
+                                    sg = it["sg"]
+                                    _emit(f"[1/1] 正在重定位 {sg.vehicle_key} -> {it['new_slug']}（阵营策略={it['faction_mode']}: {','.join(it['target_factions'])}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
+                                    plan = rel.build_plan(reader, sg, it["new_slug"], namespace=namespace)
+                                    res = rel.relocate(reader, sg, plan)
+                                    _check_cancel()
+                                    relocated_batch.append({
+                                        "sg": sg,
+                                        "plan": plan,
+                                        "result": res,
+                                        "title": it["title"],
+                                        "faction_mode": it["faction_mode"],
+                                        "target_factions": it["target_factions"],
+                                    })
 
                             if combine_pack and len(relocated_batch) > 1:
                                 raw_mod_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
@@ -2153,6 +2262,7 @@ def make_handler(job: JobState):
                             wep_out_dir.mkdir(parents=True, exist_ok=True)
                             outputs = []
                             relocated_batch = []
+                            prepared_wep: list[dict] = []
                             for idx, t in enumerate(targets, 1):
                                 _check_cancel()
                                 rpref = str(t.get("root_prefix") or "").strip().lower()
@@ -2175,20 +2285,99 @@ def make_handler(job: JobState):
                                     t.get("target_classes"),
                                     fallback_c,
                                 )
-                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.weapon_key} -> {new_slug}（阵营={fac_mode}:{','.join(fac_targets)}，兵种={cls_mode}:{','.join(cls_targets)}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
-                                plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
-                                res = rel.relocate(reader, sg, plan)
-                                _check_cancel()
-                                relocated_batch.append({
+                                prepared_wep.append({
+                                    "order": idx,
                                     "sg": sg,
-                                    "plan": plan,
-                                    "result": res,
+                                    "new_slug": new_slug,
                                     "title": title,
                                     "faction_mode": fac_mode,
                                     "target_factions": fac_targets,
                                     "class_mode": cls_mode,
                                     "target_classes": cls_targets,
                                 })
+
+                            if len(prepared_wep) >= 2:
+                                from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+                                from split_mod_core.weapon_relocator import _relocate_weapon_worker
+
+                                workers = min(8, os.cpu_count() or 4, len(prepared_wep))
+                                use_proc = len(prepared_wep) >= 3
+                                _emit(f"正在并行重定位 {len(prepared_wep)} 把武器（{workers} {'进程' if use_proc else '线程'}）...")
+                                done_map: dict[int, dict] = {}
+                                done_cnt = 0
+                                try:
+                                    if use_proc:
+                                        with ProcessPoolExecutor(max_workers=workers) as ex:
+                                            futs = {
+                                                ex.submit(_relocate_weapon_worker, (str(mod_p), it["sg"], it["new_slug"], namespace)): it
+                                                for it in prepared_wep
+                                            }
+                                            for fut in as_completed(futs):
+                                                _check_cancel()
+                                                it = futs[fut]
+                                                plan, res = fut.result()
+                                                done_cnt += 1
+                                                sg = it["sg"]
+                                                _emit(f"[{done_cnt}/{len(prepared_wep)}] 已重定位 {sg.weapon_key} -> {it['new_slug']}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）")
+                                                done_map[it["order"]] = {
+                                                    "sg": sg,
+                                                    "plan": plan,
+                                                    "result": res,
+                                                    "title": it["title"],
+                                                    "faction_mode": it["faction_mode"],
+                                                    "target_factions": it["target_factions"],
+                                                    "class_mode": it["class_mode"],
+                                                    "target_classes": it["target_classes"],
+                                                }
+                                    else:
+                                        raise RuntimeError("use_thread")
+                                except JobCancelled:
+                                    raise
+                                except Exception:
+                                    done_map.clear()
+                                    done_cnt = 0
+                                    def _wep_t(it: dict) -> tuple:
+                                        pl = rel.build_plan(reader, it["sg"], it["new_slug"], namespace=namespace)
+                                        rs = rel.relocate(reader, it["sg"], pl)
+                                        return pl, rs
+                                    with ThreadPoolExecutor(max_workers=workers) as ex:
+                                        futs = {ex.submit(_wep_t, it): it for it in prepared_wep}
+                                        for fut in as_completed(futs):
+                                            _check_cancel()
+                                            it = futs[fut]
+                                            plan, res = fut.result()
+                                            done_cnt += 1
+                                            sg = it["sg"]
+                                            _emit(f"[{done_cnt}/{len(prepared_wep)}] 已重定位 {sg.weapon_key} -> {it['new_slug']}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）")
+                                            done_map[it["order"]] = {
+                                                "sg": sg,
+                                                "plan": plan,
+                                                "result": res,
+                                                "title": it["title"],
+                                                "faction_mode": it["faction_mode"],
+                                                "target_factions": it["target_factions"],
+                                                "class_mode": it["class_mode"],
+                                                "target_classes": it["target_classes"],
+                                            }
+                                relocated_batch = [done_map[it["order"]] for it in prepared_wep]
+                            else:
+                                for it in prepared_wep:
+                                    _check_cancel()
+                                    sg = it["sg"]
+                                    _emit(f"[1/1] 正在重定位 {sg.weapon_key} -> {it['new_slug']}（阵营={it['faction_mode']}:{','.join(it['target_factions'])}，兵种={it['class_mode']}:{','.join(it['target_classes'])}，EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
+                                    plan = rel.build_plan(reader, sg, it["new_slug"], namespace=namespace)
+                                    res = rel.relocate(reader, sg, plan)
+                                    _check_cancel()
+                                    relocated_batch.append({
+                                        "sg": sg,
+                                        "plan": plan,
+                                        "result": res,
+                                        "title": it["title"],
+                                        "faction_mode": it["faction_mode"],
+                                        "target_factions": it["target_factions"],
+                                        "class_mode": it["class_mode"],
+                                        "target_classes": it["target_classes"],
+                                    })
 
                             if combine_pack and len(relocated_batch) > 1:
                                 raw_mod_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem

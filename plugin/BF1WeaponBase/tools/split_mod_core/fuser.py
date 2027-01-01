@@ -171,10 +171,10 @@ def fuse_mods(
         staged_sources: list[dict] = []
         bucket_order = ["shared"] + [b for b in selected if b != "features"] + ([] if no_features else ["features"])
 
-        # Stage 1: split every input .fbmod into modular packages in temp dir
-        for idx, ip in enumerate(input_paths):
+        # Stage 1: split every input .fbmod into modular packages in temp dir (parallel when >= 2)
+        def _stage_one(idx_ip: tuple[int, Path]) -> dict:
+            idx, ip = idx_ip
             ip = Path(ip)
-            _log(f"[{idx + 1}/{len(input_paths)}] 预拆分 {ip.name} ...")
             sub_dir = stage_root / f"src_{idx}"
             rep = _split_mod_multi(
                 input_path=ip,
@@ -193,7 +193,7 @@ def fuse_mods(
                     bkt = m["bucket"]
                     readers_by_bucket[bkt] = FbmodReader(Path(m["output"]))
                     meta_by_bucket[bkt] = m
-            staged_sources.append({
+            return {
                 "idx": idx,
                 "input": ip,
                 "stem": ip.stem,
@@ -202,7 +202,27 @@ def fuse_mods(
                 "report": rep,
                 "readers_by_bucket": readers_by_bucket,
                 "meta_by_bucket": meta_by_bucket,
-            })
+            }
+
+        if len(input_paths) >= 2:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            workers = min(8, os.cpu_count() or 4, len(input_paths))
+            _log(f"正在并发预拆分 {len(input_paths)} 个 Mod（{workers} 线程）...")
+            staged_by_idx: dict[int, dict] = {}
+            done_cnt = 0
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                fut_map = {ex.submit(_stage_one, (idx, Path(ip))): (idx, Path(ip)) for idx, ip in enumerate(input_paths)}
+                for fut in as_completed(fut_map):
+                    idx, ip = fut_map[fut]
+                    staged_by_idx[idx] = fut.result()
+                    done_cnt += 1
+                    _log(f"[{done_cnt}/{len(input_paths)}] 已预拆分 {ip.name}")
+            staged_sources = [staged_by_idx[i] for i in range(len(input_paths))]
+        else:
+            for idx, ip in enumerate(input_paths):
+                ip = Path(ip)
+                _log(f"[{idx + 1}/{len(input_paths)}] 预拆分 {ip.name} ...")
+                staged_sources.append(_stage_one((idx, ip)))
 
         # Stage 2: whole-mod post-conversion conflict detection across staged outputs
         # Map (kind, name_cf) -> {src_idx: list[(reader, rec)]}
@@ -1254,6 +1274,9 @@ def _collect_rof_tuning_suggestions(
         else:
             continue
 
+        if b"RateOfFire" not in base_raw:
+            continue
+
         candidate_raws: list[bytes] = []
         if (kind, name_cf) in merged_raw_map:
             candidate_raws.append(merged_raw_map[(kind, name_cf)])
@@ -1275,25 +1298,42 @@ def _collect_rof_tuning_suggestions(
                 except Exception:
                     continue
 
-        w_gmap: dict[str, str] = {}
-        try:
-            w_gmap.update(_build_sibling_unlock_guid_map(base_dir, asset_name))
-        except Exception:
-            pass
-        w_gmap.update(unlock_gmap)
+        if not candidate_raws or all(r == base_raw for r in candidate_raws):
+            continue
 
         sug = None
+        matched_raw: bytes | None = None
         for final_raw in candidate_raws:
+            if final_raw == base_raw:
+                continue
             sug = detect_rof_changed_weapon(
                 asset_name,
                 final_raw,
                 base_raw,
-                guid_to_name=w_gmap,
+                guid_to_name=unlock_gmap,
                 is_standalone_new=is_standalone,
             )
             if sug is not None:
+                matched_raw = final_raw
                 break
-        if sug is not None:
+        if sug is not None and matched_raw is not None:
+            # Only crawl sibling unlock GUIDs on disk for weapons whose ROF actually changed.
+            w_gmap: dict[str, str] = {}
+            try:
+                w_gmap.update(_build_sibling_unlock_guid_map(base_dir, asset_name))
+            except Exception:
+                pass
+            if w_gmap:
+                w_gmap.update(unlock_gmap)
+                sug2 = detect_rof_changed_weapon(
+                    asset_name,
+                    matched_raw,
+                    base_raw,
+                    guid_to_name=w_gmap,
+                    is_standalone_new=is_standalone,
+                )
+                if sug2 is not None:
+                    sug = sug2
             # Prune unreachable/SP/AI optic slots and enrich remaining labels using customization reachability
             try:
                 reach = _build_weapon_customization_reachability(base_dir, opened_mods, asset_name)
