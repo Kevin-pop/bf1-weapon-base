@@ -32,6 +32,7 @@ from .constants import (
     H_TEXT,
     MODULE_DEFS,
     MODULE_ORDER,
+    STOCK_LOC_CHUNK_GUIDS,
     SUBTAG_DEFS,
 )
 from .ebx_codec import find_base_ebx
@@ -401,6 +402,8 @@ def _is_convertible_record(rec: dict) -> bool:
         )
     if rec["kind"] == "res":
         return rec.get("res_type") == H_ANT
+    if rec["kind"] == "chunk":
+        return nc in STOCK_LOC_CHUNK_GUIDS
     return False
 
 
@@ -555,6 +558,8 @@ def _classify_conflict_aspect(kind: str, name: str) -> tuple[str, str]:
     p = (name or "").lower()
     leaf = p.rsplit("/", 1)[-1]
     if k == "chunk":
+        if p in STOCK_LOC_CHUNK_GUIDS:
+            return "ui", "🖼️ 语言文本块"
         return "chunk", "📎 关联数据块"
     if (
         p.startswith("sound/")
