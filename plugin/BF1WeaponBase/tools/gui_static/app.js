@@ -3150,8 +3150,9 @@ let lastWeaponOutputs = [];
 function refreshWeaponQuickPick() {
   const sel = document.getElementById("weapon_quick_pick");
   if (!sel) return;
+  const q = String(document.getElementById("weapon_quick_search")?.value || "").trim().toLowerCase();
   const seen = new Set();
-  const opts = [];
+  const allOpts = [];
   const addItems = (arr, tag) => {
     (arr || []).forEach(it => {
       const p = String(it.path || "").trim();
@@ -3159,15 +3160,28 @@ function refreshWeaponQuickPick() {
       const k = p.replace(/\//g, "\\").toLowerCase();
       if (seen.has(k)) return;
       seen.add(k);
-      opts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
+      allOpts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
     });
   };
   addItems(inputFiles, "待处理");
   addItems(managerMods, "Mod Manager");
+  const opts = q
+    ? allOpts.filter(o => o.label.toLowerCase().includes(q) || o.path.toLowerCase().includes(q))
+    : allOpts;
   const prev = sel.value;
-  sel.innerHTML = `<option value="">（从待处理 / Mod Manager 列表中快选，共 ${opts.length} 个 .fbmod）</option>`
+  const headTxt = q
+    ? `（匹配 ${opts.length} / ${allOpts.length} 个 .fbmod${opts.length === 1 ? "，回车直接选中" : ""}）`
+    : `（从待处理 / Mod Manager 列表中快选，共 ${allOpts.length} 个 .fbmod）`;
+  sel.innerHTML = `<option value="">${headTxt}</option>`
     + opts.map(o => `<option value="${esc(o.path)}">${esc(o.label)}</option>`).join("");
   if (prev && opts.some(o => o.path === prev)) sel.value = prev;
+}
+
+function pickFirstWeaponQuickMatch() {
+  const sel = document.getElementById("weapon_quick_pick");
+  if (!sel || sel.options.length < 2) return;
+  sel.selectedIndex = 1;
+  onWeaponQuickPick();
 }
 
 function onWeaponQuickPick() {
@@ -3348,8 +3362,9 @@ let lastVehicleOutputs = [];
 function refreshVehicleQuickPick() {
   const sel = document.getElementById("vehicle_quick_pick");
   if (!sel) return;
+  const q = String(document.getElementById("vehicle_quick_search")?.value || "").trim().toLowerCase();
   const seen = new Set();
-  const opts = [];
+  const allOpts = [];
   const addItems = (arr, tag) => {
     (arr || []).forEach(it => {
       const p = String(it.path || "").trim();
@@ -3357,15 +3372,28 @@ function refreshVehicleQuickPick() {
       const k = p.replace(/\//g, "\\").toLowerCase();
       if (seen.has(k)) return;
       seen.add(k);
-      opts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
+      allOpts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
     });
   };
   addItems(inputFiles, "待处理");
   addItems(managerMods, "Mod Manager");
+  const opts = q
+    ? allOpts.filter(o => o.label.toLowerCase().includes(q) || o.path.toLowerCase().includes(q))
+    : allOpts;
   const prev = sel.value;
-  sel.innerHTML = `<option value="">（从待处理 / Mod Manager 列表中快选，共 ${opts.length} 个 .fbmod）</option>`
+  const headTxt = q
+    ? `（匹配 ${opts.length} / ${allOpts.length} 个 .fbmod${opts.length === 1 ? "，回车直接选中" : ""}）`
+    : `（从待处理 / Mod Manager 列表中快选，共 ${allOpts.length} 个 .fbmod）`;
+  sel.innerHTML = `<option value="">${headTxt}</option>`
     + opts.map(o => `<option value="${esc(o.path)}">${esc(o.label)}</option>`).join("");
   if (prev && opts.some(o => o.path === prev)) sel.value = prev;
+}
+
+function pickFirstVehicleQuickMatch() {
+  const sel = document.getElementById("vehicle_quick_pick");
+  if (!sel || sel.options.length < 2) return;
+  sel.selectedIndex = 1;
+  onVehicleQuickPick();
 }
 
 function onVehicleQuickPick() {

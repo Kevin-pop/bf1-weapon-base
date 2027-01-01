@@ -555,7 +555,7 @@
           自动将覆盖原版武器（如 <code>gameplay/weapons/smg/mp18/...</code> 或 DLC 武器）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 与内部引用，产出零覆盖原版的<strong>新增武器 Mod</strong>（全局共享表自动隔离；实验性功能，不保证所有复杂 Mod 均能一键成功，可自行配合 AI Agent 探索）。
         </div>
 
-        <div class="field-grid-2" style="margin-top:10px;">
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
           <div class="field-col">
             <label><span>选择原版覆盖型武器 .fbmod</span><span class="badge-req">* 必填</span></label>
             <div class="input-group">
@@ -564,9 +564,10 @@
             </div>
           </div>
           <div class="field-col is-optional">
-            <label><span>或从已扫描 Mod 中快选</span><span class="badge-opt">快捷填充</span></label>
-            <div class="input-group">
-              <select id="weapon_quick_pick" onchange="onWeaponQuickPick()">
+            <label><span>或从已扫描 Mod 中搜索快选</span><span class="badge-opt">快捷填充</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="weapon_quick_search" placeholder="🔍 搜索 Mod 名称/关键词…" style="flex:0 0 220px;min-width:150px;" oninput="refreshWeaponQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstWeaponQuickMatch();}" />
+              <select id="weapon_quick_pick" style="flex:1;min-width:200px;" onchange="onWeaponQuickPick()">
                 <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
               </select>
               <button type="button" onclick="refreshWeaponQuickPick()">刷新</button>
@@ -597,10 +598,10 @@
           <span class="tag-on">只追加 · 零原版覆盖</span>
         </div>
         <div class="hint-line">
-          自动将覆盖原版载具（如 A-10 覆盖德军攻击机、T34 卡秋莎覆盖 FT-17）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 并合成独立 <code>BlueprintBundle</code>，产出可与原版及其他载具 Mod 共存的新包。
+          自动将覆盖原版载具（如 A-10 覆盖德军攻击机、T34 卡秋莎覆盖 FT-17）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 并合成独立 <code>BlueprintBundle</code>，产出可与原版及其他载具 Mod 共存的<strong>新增载具 Mod</strong>（实验性功能，不保证所有复杂 Mod 均能一键成功，可自行配合 AI Agent 探索）。
         </div>
 
-        <div class="field-grid-2" style="margin-top:10px;">
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
           <div class="field-col">
             <label><span>选择原版覆盖型载具 .fbmod</span><span class="badge-req">* 必填</span></label>
             <div class="input-group">
@@ -609,9 +610,10 @@
             </div>
           </div>
           <div class="field-col is-optional">
-            <label><span>或从已扫描 Mod 中快选</span><span class="badge-opt">快捷填充</span></label>
-            <div class="input-group">
-              <select id="vehicle_quick_pick" onchange="onVehicleQuickPick()">
+            <label><span>或从已扫描 Mod 中搜索快选</span><span class="badge-opt">快捷填充</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="vehicle_quick_search" placeholder="🔍 搜索 Mod 名称/关键词（如 A10 / T34）…" style="flex:0 0 220px;min-width:150px;" oninput="refreshVehicleQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstVehicleQuickMatch();}" />
+              <select id="vehicle_quick_pick" style="flex:1;min-width:200px;" onchange="onVehicleQuickPick()">
                 <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
               </select>
               <button type="button" onclick="refreshVehicleQuickPick()">刷新</button>
