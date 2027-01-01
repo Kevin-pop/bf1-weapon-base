@@ -3443,20 +3443,38 @@ async function scanVehicleMod() {
       updateViewUI();
       return;
     }
-    if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${vehs.length} 辆可搬迁载具`;
+    const maxEbxByArch = {};
+    vehs.forEach(v => {
+      const a = v.archetype || "generic_vehicle";
+      maxEbxByArch[a] = Math.max(maxEbxByArch[a] || 0, v.ebx_count || 0);
+    });
+    const primaryItems = [];
+    const shellItems = [];
+    vehs.forEach((v, idx) => {
+      const a = v.archetype || "generic_vehicle";
+      const maxEbx = maxEbxByArch[a] || 0;
+      const isShell = maxEbx >= 20 && (v.ebx_count || 0) <= Math.max(10, maxEbx * 0.2);
+      (isShell ? shellItems : primaryItems).push({ v, idx, isShell });
+    });
+    if (sumEl) {
+      sumEl.textContent = shellItems.length
+        ? `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${primaryItems.length} 辆主载具（另有 ${shellItems.length} 个阵营复用壳已折叠）`
+        : `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${primaryItems.length} 辆可搬迁载具`;
+    }
     const archLabel = { attack_plane: "攻击机", light_tank: "轻坦", generic_vehicle: "通用载具" };
-    box.innerHTML = `<div class="veh-grid">` + vehs.map((v, idx) => {
-      const checked = idx === 0 ? "checked" : "";
+    const renderCard = ({ v, idx, isShell }) => {
+      const checked = (!isShell && primaryItems.length && idx === primaryItems[0].idx) ? "checked" : "";
       const warnTag = (v.shared_non_relocated && v.shared_non_relocated.length)
         ? `<span class="tag-warn" title="共享全局表已自动剥离，不污染原版">隔离共享表 ${v.shared_non_relocated.length} 项</span>` : "";
+      const shellTag = isShell ? `<span class="tag-muted" title="资产数量远低于同型本体，通常为其他阵营的复用入口">复用壳</span>` : "";
       return `
-        <div class="veh-card">
+        <div class="veh-card${isShell ? " veh-card-shell" : ""}">
           <div class="veh-card-head">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:var(--text-strong);">
-              <input type="checkbox" class="veh-check" data-idx="${idx}" ${checked} onchange="updateViewUI()" />
+              <input type="checkbox" class="veh-check" data-idx="${idx}" data-shell="${isShell ? "1" : "0"}" ${checked} onchange="updateViewUI()" />
               <span>${esc(v.vehicle_key)}</span>
             </label>
-            <span class="tag-auto">${esc(archLabel[v.archetype] || v.archetype)}</span>
+            <span style="display:flex; gap:4px; align-items:center;">${shellTag}<span class="tag-auto">${esc(archLabel[v.archetype] || v.archetype)}</span></span>
           </div>
           <div class="veh-meta-row">
             <span>EBX <strong>${v.ebx_count}</strong></span>
@@ -3474,8 +3492,15 @@ async function scanVehicleMod() {
           </div>
         </div>
       `;
-    }).join("") + `</div>`;
-    logMsg(`载具扫描完成：${res.filename}，发现 ${vehs.length} 辆可搬迁载具。`);
+    };
+    const shellsHtml = shellItems.length
+      ? `<details class="veh-shells-fold" style="margin-top:10px; border:1px dashed var(--border); border-radius:8px; padding:8px 12px; background:var(--surface-alt,#f8fafc);">
+          <summary style="cursor:pointer; font-size:12.5px; color:var(--text-muted); user-select:none;">另有 ${shellItems.length} 个阵营复用壳已自动折叠（仅引用本体资产，通常无需单独勾选）</summary>
+          <div class="veh-grid" style="margin-top:10px;">${shellItems.map(renderCard).join("")}</div>
+        </details>`
+      : "";
+    box.innerHTML = `<div class="veh-grid">${primaryItems.map(renderCard).join("")}</div>${shellsHtml}`;
+    logMsg(`载具扫描完成：${res.filename}，发现 ${primaryItems.length} 辆主载具${shellItems.length ? `（折叠 ${shellItems.length} 个阵营复用壳）` : ""}。`);
     updateViewUI();
   } catch (e) {
     if (sumEl) sumEl.textContent = "";
@@ -3486,7 +3511,13 @@ async function scanVehicleMod() {
 }
 
 function selectAllVehicles(val) {
-  document.querySelectorAll(".veh-check").forEach(el => { el.checked = val; });
+  document.querySelectorAll(".veh-check").forEach(el => {
+    if (val && el.getAttribute("data-shell") === "1") {
+      el.checked = false;
+      return;
+    }
+    el.checked = val;
+  });
   updateViewUI();
 }
 
