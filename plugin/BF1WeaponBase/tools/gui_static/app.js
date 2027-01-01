@@ -127,7 +127,7 @@ async function api(url, method = "GET", body = null) {
   return data;
 }
 
-const PREF_KEYS = ["manager_dir","mods_dir","moddata_dir","input_dir","input_mod","base_dir","out_dir","compare_dir","frosty_dir","game_dir","fuse_name","vehicle_mod_path"];
+const PREF_KEYS = ["manager_dir","mods_dir","moddata_dir","input_dir","input_mod","base_dir","out_dir","compare_dir","frosty_dir","game_dir","fuse_name","vehicle_mod_path","skin_mod_path"];
 let saveTimer = null;
 let activeTool = "vehicle";
 let pickersCollapsed = false;
@@ -208,9 +208,9 @@ function switchView(view, skipSave = false) {
 }
 
 function switchTool(tool, skipSave = false) {
-  if (!["tuner", "weapon", "vehicle", "decisions", "env"].includes(tool)) tool = "tuner";
+  if (!["tuner", "weapon", "vehicle", "skin", "decisions", "env"].includes(tool)) tool = "tuner";
   activeTool = tool;
-  ["tuner", "weapon", "vehicle", "decisions", "env"].forEach(t => {
+  ["tuner", "weapon", "vehicle", "skin", "decisions", "env"].forEach(t => {
     const tab = document.getElementById("tool_tab_" + t);
     const pane = document.getElementById("tool_pane_" + t);
     if (tab) tab.classList.toggle("active", t === tool);
@@ -219,6 +219,7 @@ function switchTool(tool, skipSave = false) {
   if (tool === "tuner") refreshTunerQuickPick();
   if (tool === "weapon") refreshWeaponQuickPick();
   if (tool === "vehicle") refreshVehicleQuickPick();
+  if (tool === "skin") refreshSkinQuickPick();
   if (tool === "decisions") updateDecisionsHint();
   if (tool === "env") renderToolEnvCards();
   if (!skipSave) savePrefs();
@@ -231,6 +232,7 @@ function runPrimaryAction() {
     if (activeTool === "tuner") scanTunerMod();
     else if (activeTool === "weapon") runWeaponRelocate();
     else if (activeTool === "vehicle") runVehicleRelocate();
+    else if (activeTool === "skin") runSkinRelocate();
     else if (activeTool === "decisions") openDecisionsModal(false);
     else openEnvModal();
   }
@@ -344,6 +346,10 @@ function updateViewUI() {
       const checkedVeh = document.querySelectorAll(".veh-check:checked").length;
       if (footerScope) footerScope.textContent = checkedVeh ? `已勾选 ${checkedVeh} 辆待转为新增载具 Mod 的载具` : "转为新增载具 Mod：请先扫描载具 Mod";
       if (btn && !btn.disabled) btn.textContent = "生成新增载具 Mod";
+    } else if (activeTool === "skin") {
+      const checkedSkin = document.querySelectorAll(".skin-check:checked").length;
+      if (footerScope) footerScope.textContent = checkedSkin ? `已勾选 ${checkedSkin} 把待转为新增皮肤 Mod 的武器` : "转为新增皮肤 Mod：请先扫描武器贴图 Mod";
+      if (btn && !btn.disabled) btn.textContent = "生成新增皮肤 Mod";
     } else if (activeTool === "tuner") {
       if (footerScope) footerScope.textContent = "BF1 参数调校工坊";
       if (btn && !btn.disabled) btn.textContent = "加载可调资产";
@@ -590,6 +596,8 @@ document.getElementById("fuse_split_categories").addEventListener("change", () =
   updateViewUI();
   savePrefs();
 });
+const _autoSkinChk = document.getElementById("fuse_auto_convert_skins");
+if (_autoSkinChk) _autoSkinChk.addEventListener("change", () => { savePrefs(); });
 document.getElementById("fuse_conflict_policy").addEventListener("change", () => { updateFusePolicyHint(); savePrefs(); });
 function updateFusePolicyHint() {
   const el = document.getElementById("fuse_conflict_policy");
@@ -602,7 +610,7 @@ function updateFusePolicyHint() {
   }
 }
 document.getElementById("max_part_mb").addEventListener("change", () => { updateFuseAdvSummary(); savePrefs(); });
-["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name","vehicle_mod_path"].forEach(id => {
+["mods_dir","input_mod","base_dir","out_dir","frosty_dir","fuse_name","vehicle_mod_path","skin_mod_path"].forEach(id => {
   const el = document.getElementById(id);
   if (el) el.addEventListener("change", () => {
     if (id === "input_mod") updateViewUI();
@@ -628,6 +636,8 @@ async function loadPrefs() {
     document.getElementById("input_recursive").checked = !!p.input_recursive;
     document.getElementById("use_shared_base").checked = (p.shared_policy === "shared");
     document.getElementById("fuse_split_categories").checked = !!p.split_categories;
+    const autoSkinEl = document.getElementById("fuse_auto_convert_skins");
+    if (autoSkinEl) autoSkinEl.checked = (p.auto_convert_texture_skins !== false);
     const polEl = document.getElementById("fuse_conflict_policy");
     if (polEl) polEl.value = (p.conflict_policy === "whole_mod") ? "whole_mod" : "asset";
     const decEl = document.getElementById("decisions_path");
@@ -639,7 +649,7 @@ async function loadPrefs() {
     savedSelectedComparePaths = Array.isArray(p.selected_compare_paths) ? p.selected_compare_paths : null;
     const initMode = p.output_mode === "fuse" ? "fuse" : "split";
     const initView = ["check", "split", "fuse", "tools"].includes(p.active_view) ? p.active_view : initMode;
-    activeTool = ["tuner", "weapon", "vehicle", "decisions", "env"].includes(p.active_tool) ? p.active_tool : "tuner";
+    activeTool = ["tuner", "weapon", "vehicle", "skin", "decisions", "env"].includes(p.active_tool) ? p.active_tool : "tuner";
     document.getElementById("output_mode").value = initMode;
     if (p.max_part_mb !== undefined && p.max_part_mb !== null) document.getElementById("max_part_mb").value = String(p.max_part_mb);
     if (p.input_sort) document.getElementById("input_sort").value = p.input_sort;
@@ -677,6 +687,8 @@ async function savePrefs() {
   body.input_recursive = document.getElementById("input_recursive").checked;
   body.shared_policy = document.getElementById("use_shared_base").checked ? "shared" : "duplicate";
   body.split_categories = document.getElementById("fuse_split_categories").checked;
+  const autoSkinEl = document.getElementById("fuse_auto_convert_skins");
+  body.auto_convert_texture_skins = autoSkinEl ? autoSkinEl.checked : true;
   const polEl = document.getElementById("fuse_conflict_policy");
   body.conflict_policy = polEl ? polEl.value : "asset";
   const decEl = document.getElementById("decisions_path");
@@ -719,6 +731,7 @@ async function browse(kind, targetId) {
     game_dir: "选择《战地 1》游戏根目录",
     compare_dir: "选择 ModData 预设子目录或自定义 .fbmod 目录",
     vehicle_mod_path: "选择原版覆盖型载具 .fbmod 文件",
+    skin_mod_path: "选择武器贴图/外观 .fbmod 文件",
     decisions_path: "选择冲突决策表 (.json) 文件",
   };
   const chosen = await openFsPicker(kind, initial, titleMap[targetId] || (kind === "dir" ? "选择目录" : "选择文件"));
@@ -1243,12 +1256,13 @@ function formatModCounts(mapObj) {
 function _detectStandaloneHint(r) {
   const list = r.direct_overlaps || [];
   let vehMesh = 0, vehGp = 0;
-  let wepMesh = 0, wepGp = 0;
+  let wepMesh = 0, wepGp = 0, wepTex = 0;
   for (const it of list) {
     const asp = String(it.aspect || "");
     const isMesh = asp === "mesh";
+    const isTex = asp === "texture";
     const isGp = String(it.kind || "").toLowerCase() === "ebx" && (!asp || asp === "gameplay");
-    if (!isMesh && !isGp) continue;
+    if (!isMesh && !isGp && !isTex) continue;
     const p = String(it.name || "").toLowerCase();
     if (p.includes("gameplay/vehicles/")) {
       if (isMesh) vehMesh += 1;
@@ -1256,25 +1270,29 @@ function _detectStandaloneHint(r) {
     } else if (p.includes("gameplay/weapons/")) {
       if (isMesh) wepMesh += 1;
       else if (isGp) wepGp += 1;
+      else if (isTex) wepTex += 1;
     }
   }
   const hasVeh = vehMesh >= 2 || vehGp >= 2 || (vehMesh >= 1 && vehGp >= 1);
   const hasWep = wepMesh >= 2 || wepGp >= 2 || (wepMesh >= 1 && wepGp >= 1);
-  return { hasVeh, hasWep };
+  const hasSkin = wepTex >= 1 && !hasWep;
+  return { hasVeh, hasWep, hasSkin };
 }
 
 function jumpToStandaloneRelocator(kind, modPath) {
-  const targetTool = kind === "weapon" ? "weapon" : "vehicle";
+  const targetTool = kind === "weapon" ? "weapon" : (kind === "skin" ? "skin" : "vehicle");
   switchView("tools");
   switchTool(targetTool);
   const p = String(modPath || "").trim();
   if (p && p.toLowerCase().endsWith(".fbmod")) {
-    const inp = document.getElementById(targetTool === "weapon" ? "weapon_mod_path" : "vehicle_mod_path");
+    const inpId = targetTool === "weapon" ? "weapon_mod_path" : (targetTool === "skin" ? "skin_mod_path" : "vehicle_mod_path");
+    const inp = document.getElementById(inpId);
     if (inp) {
       inp.value = p;
       savePrefs();
     }
     if (targetTool === "weapon") scanWeaponMod();
+    else if (targetTool === "skin") scanSkinMod();
     else scanVehicleMod();
   }
 }
@@ -1308,10 +1326,12 @@ function renderConflictBrief(r) {
     if (tableConv > 0) parts.push(`共享表可自动合并 ${tableConv} 处`);
   }
   if ((r.direct_overlap_count || 0) > 0) {
-    const { hasVeh, hasWep } = _detectStandaloneHint(r);
+    const { hasVeh, hasWep, hasSkin } = _detectStandaloneHint(r);
     if (hasVeh || hasWep) {
       const lbl = hasVeh && hasWep ? "可尝试转为新增武器/载具 Mod" : (hasVeh ? "可尝试转为新增载具 Mod" : "可尝试转为新增武器 Mod");
       parts.push(`<span class="tag-auto" style="font-size:10.5px;">💡 ${lbl}</span>`);
+    } else if (hasSkin) {
+      parts.push(`<span class="tag-auto" style="font-size:10.5px;">🎨 可尝试转为新增皮肤 Mod</span>`);
     }
   }
   return parts.join(" · ");
@@ -1336,7 +1356,7 @@ function renderConflictDetailHtml(r) {
     explains.push(
       `<div><span class="${tagCls}">${esc(badgeTxt)}</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${da ? `（${esc(da)}）` : (dm ? `（主要在：${esc(dm)}）` : "")}：${esc(summaryTxt)}</div>`
     );
-    const { hasVeh, hasWep } = _detectStandaloneHint(r);
+    const { hasVeh, hasWep, hasSkin } = _detectStandaloneHint(r);
     if (hasVeh || hasWep) {
       const targetNames = hasVeh && hasWep ? "武器与载具" : (hasVeh ? "载具" : "武器");
       const btns = [];
@@ -1350,6 +1370,15 @@ function renderConflictDetailHtml(r) {
         `<div style="margin-top:4px;padding:6px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <span>💡 <strong>可尝试转为新增 ${targetNames} Mod：</strong>此类${targetNames}覆盖冲突可尝试将其中一方转为<strong>新增${targetNames} Mod</strong>来共存（实验性功能，不保证所有复杂 Mod 均能一键成功；如遇特殊结构可自行使用 AI Agent 进一步探索与调整）。</span>
           <span style="display:flex;gap:6px;flex-wrap:wrap;">${btns.join("")}</span>
+        </div>`
+      );
+    } else if (hasSkin) {
+      explains.push(
+        `<div style="margin-top:4px;padding:6px 9px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>🎨 <strong>可尝试转为新增皮肤 Mod：</strong>此类武器贴图外观冲突可将贴图转为原版武器「外观」菜单下的<strong>新增皮肤 Mod</strong>来共存；若为纯武器贴图 Mod，直接走「Mod 融合」时也会自动转为新增皮肤。</span>
+          <span style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('skin', ${esc(JSON.stringify(r.input_path || ""))})">🎨 尝试「转为新增皮肤 Mod」→</button>
+          </span>
         </div>`
       );
     }
@@ -2008,6 +2037,7 @@ async function startSplit() {
   const no_features = false;
   const fuse_name = document.getElementById("fuse_name").value.trim() || "Fused";
   const split_categories = document.getElementById("fuse_split_categories").checked;
+  const auto_convert_texture_skins = !!(document.getElementById("fuse_auto_convert_skins") || {}).checked;
   const conflict_policy = (document.getElementById("fuse_conflict_policy") || {}).value || "asset";
   const decisions_path = ((document.getElementById("decisions_path") || {}).value || "").trim();
   const max_part_mb = parseInt(document.getElementById("max_part_mb").value || "0", 10) || 0;
@@ -2038,7 +2068,7 @@ async function startSplit() {
   document.getElementById("log_box").textContent = startMsg;
   updateLogLatest(startMsg);
   try {
-    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, split_categories, conflict_policy, decisions_path, max_part_mb });
+    await api("/api/split", "POST", { inputs, compare_files, base_dir, out_dir, frosty_dir, game_dir, modules, shared_policy, no_features, output_mode, fuse_name, split_categories, conflict_policy, decisions_path, max_part_mb, auto_convert_texture_skins });
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(pollStatus, 800);
   } catch (e) {
@@ -3425,6 +3455,211 @@ async function copyWeaponOutputsToManager() {
     const copied = res.copied || [];
     copied.forEach(p => logMsg("已复制新增武器 Mod 到 Mod Manager：" + p));
     alert(`已复制 ${copied.length} 个新增武器 Mod 到 Mod Manager 目录！`);
+    if (managerMods.length) refreshModList(true);
+  } catch (e) {
+    alert("复制失败：" + e.message);
+  }
+}
+
+// ---- Toolbox: Weapon Texture to Additive Skin Relocator ----
+let skinScanData = null;
+let lastSkinOutput = "";
+
+function refreshSkinQuickPick() {
+  const sel = document.getElementById("skin_quick_pick");
+  if (!sel) return;
+  const q = String(document.getElementById("skin_quick_search")?.value || "").trim().toLowerCase();
+  const seen = new Set();
+  const allOpts = [];
+  const addItems = (arr, tag) => {
+    (arr || []).forEach(it => {
+      const p = String(it.path || "").trim();
+      if (!p || !p.toLowerCase().endsWith(".fbmod")) return;
+      const k = p.replace(/\//g, "\\").toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      allOpts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
+    });
+  };
+  addItems(inputFiles, "待处理");
+  addItems(managerMods, "Mod Manager");
+  const opts = q
+    ? allOpts.filter(o => o.label.toLowerCase().includes(q) || o.path.toLowerCase().includes(q))
+    : allOpts;
+  const prev = sel.value;
+  const headTxt = q
+    ? `（匹配 ${opts.length} / ${allOpts.length} 个 .fbmod${opts.length === 1 ? "，回车直接选中" : ""}）`
+    : `（从待处理 / Mod Manager 列表中快选，共 ${allOpts.length} 个 .fbmod）`;
+  sel.innerHTML = `<option value="">${headTxt}</option>`
+    + opts.map(o => `<option value="${esc(o.path)}">${esc(o.label)}</option>`).join("");
+  if (prev && opts.some(o => o.path === prev)) sel.value = prev;
+}
+
+function pickFirstSkinQuickMatch() {
+  const sel = document.getElementById("skin_quick_pick");
+  if (!sel || sel.options.length < 2) return;
+  sel.selectedIndex = 1;
+  onSkinQuickPick();
+}
+
+function onSkinQuickPick() {
+  const sel = document.getElementById("skin_quick_pick");
+  if (!sel || !sel.value) return;
+  document.getElementById("skin_mod_path").value = sel.value;
+  savePrefs();
+}
+
+async function scanSkinMod() {
+  const modPath = (document.getElementById("skin_mod_path")?.value || "").trim();
+  const baseDir = (document.getElementById("base_dir")?.value || "").trim();
+  if (!modPath) {
+    alert("请先选择需要转换的武器贴图 .fbmod 文件。");
+    return;
+  }
+  if (!baseDir) {
+    openEnvModal();
+    alert("转为新增皮肤需要先在「环境依赖设置」中配置原版资产对照缓存目录（BF1Resource）。");
+    return;
+  }
+  const btn = document.getElementById("btn_skin_scan");
+  const box = document.getElementById("skin_list_container");
+  const sumEl = document.getElementById("skin_scan_summary");
+  if (btn) { btn.disabled = true; btn.textContent = "扫描中..."; }
+  if (sumEl) sumEl.textContent = "正在分析武器贴图与原版皮肤模板...";
+  document.getElementById("skin_output_container").innerHTML = "";
+  try {
+    const res = await api("/api/skin/analyze", "POST", { path: modPath, base_dir: baseDir });
+    skinScanData = res;
+    const cands = res.candidates || [];
+    if (!cands.length) {
+      if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版武器贴图的记录。`;
+      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器贴图（<code>gameplay/weapons/...</code>）的资源。</div>`;
+      updateViewUI();
+      return;
+    }
+    const pureBadge = res.is_pure_texture
+      ? `<span class="tag-on">✓ 纯武器贴图 Mod（融合时也会自动转为新增皮肤）</span>`
+      : `<span class="tag-warn">⚠ 混合 Mod（含模型 ${res.mesh_res_count || 0} / EBX ${res.ebx_count || 0} / 其它 ${res.other_res_count || 0}，仅提取贴图，若贴图依赖自定义模型 UV 可能错位）</span>`;
+    if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.mod_title || "无标题"}）：发现 ${cands.length} 把含贴图覆盖的武器`;
+    box.innerHTML = `<div style="margin-bottom:8px;">${pureBadge}</div><div class="veh-grid">` + cands.map((c, idx) => {
+      const checked = c.can_convert ? "checked" : "";
+      const disabled = c.can_convert ? "" : "disabled";
+      const statusBadge = c.can_convert
+        ? `<span class="tag-on">可转换</span>`
+        : `<span class="tag-err" title="${esc(c.reason || "")}">暂不可转：${esc(c.reason || "缺少基准")}</span>`;
+      return `
+        <div class="veh-card">
+          <div class="veh-card-head">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:var(--text-strong);">
+              <input type="checkbox" class="skin-check" data-idx="${idx}" ${checked} ${disabled} onchange="updateViewUI()" />
+              <span>${esc(c.weapon_key)}</span>
+            </label>
+            ${statusBadge}
+          </div>
+          <div class="veh-meta-row">
+            <span>贴图 <strong>${c.texture_count}</strong></span>
+            <span>· 分类 <strong>${esc(c.weapon_class)}</strong></span>
+            ${c.has_3p_donor ? `<span class="tag-auto">含 3P 皮肤</span>` : `<span class="tag-opt">仅 1P</span>`}
+          </div>
+          <div class="field-col">
+            <label style="font-size:11.5px;">新增皮肤代号（仅小写字母/数字/下划线）</label>
+            <input type="text" id="skin_slug_${idx}" value="${esc(c.suggested_slug || "")}" placeholder="例如 m1918_custom_skin" ${disabled} />
+          </div>
+          <div class="field-col">
+            <label style="font-size:11.5px;">游戏内外观名称（中/英文均可）</label>
+            <input type="text" id="skin_name_${idx}" value="${esc(c.suggested_display_name || "")}" placeholder="例如 自定义皮肤" ${disabled} />
+          </div>
+          <div class="field-col">
+            <label style="font-size:11.5px;">外观品质标签</label>
+            <select id="skin_rarity_${idx}" style="font-size:12px;" ${disabled}>
+              <option value="3" selected>传奇（金）</option>
+              <option value="2">卓越（蓝）</option>
+              <option value="1">特殊（白）</option>
+            </select>
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+    logMsg(`皮肤扫描完成：${res.filename}，发现 ${cands.length} 把武器（${res.is_pure_texture ? "纯贴图" : "混合 Mod"}）。`);
+    updateViewUI();
+  } catch (e) {
+    if (sumEl) sumEl.textContent = "";
+    box.innerHTML = `<div class="banner banner-err">扫描失败：${esc(e.message)}</div>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "1. 扫描可转皮肤武器"; }
+  }
+}
+
+function selectAllSkins(val) {
+  document.querySelectorAll(".skin-check:not(:disabled)").forEach(el => { el.checked = val; });
+  updateViewUI();
+}
+
+async function runSkinRelocate() {
+  if (!skinScanData || !(skinScanData.candidates || []).length) {
+    alert("请先点击「1. 扫描可转皮肤武器」并至少勾选 1 把武器。");
+    return;
+  }
+  const base_dir = (document.getElementById("base_dir")?.value || "").trim();
+  const out_dir = (document.getElementById("out_dir")?.value || "").trim();
+  if (!base_dir || !out_dir) {
+    openEnvModal();
+    alert("请先在「环境依赖设置」中配置原版资产对照缓存目录与输出保存目录。");
+    return;
+  }
+  const targets = [];
+  document.querySelectorAll(".skin-check:checked").forEach(chk => {
+    const idx = parseInt(chk.getAttribute("data-idx"), 10);
+    const c = skinScanData.candidates[idx];
+    if (!c || !c.can_convert) return;
+    targets.push({
+      weapon_key: c.weapon_key,
+      skin_slug: (document.getElementById("skin_slug_" + idx)?.value || "").trim() || c.suggested_slug,
+      display_name: (document.getElementById("skin_name_" + idx)?.value || "").trim() || c.suggested_display_name,
+      rarity: parseInt(document.getElementById("skin_rarity_" + idx)?.value || "3", 10) || 3,
+    });
+  });
+  if (!targets.length) {
+    alert("请至少勾选 1 把可转换的武器。");
+    return;
+  }
+  await savePrefs();
+  const box = document.getElementById("skin_output_container");
+  box.innerHTML = `<div class="banner banner-info">正在重定位贴图、生成独立皮肤变体与外观表补丁...</div>`;
+  try {
+    const res = await api("/api/skin/relocate", "POST", {
+      path: skinScanData.path,
+      base_dir,
+      out_dir,
+      targets,
+    });
+    lastSkinOutput = res.output || "";
+    const warns = (res.warnings || []).map(w => `<li>${esc(w)}</li>`).join("");
+    box.innerHTML = `
+      <div class="banner banner-ok">
+        <strong>✓ 新增皮肤 Mod 生成完成：</strong><code>${esc(res.filename || "")}</code>（${res.records || 0} 条记录，${fmtMB(res.bytes || 0)}，已保存至 <code>${esc(res.output || "")}</code>）
+      </div>
+      ${warns ? `<div class="banner banner-warn" style="margin-top:6px;"><strong>注意事项：</strong><ul style="margin:4px 0 0 18px;">${warns}</ul></div>` : ""}
+      <div class="row-actions" style="margin-top:8px;">
+        <button type="button" class="btn-ok" onclick="copySkinOutputToManager()">一键复制到 Mod Manager 目录</button>
+        <button type="button" onclick="openOutDir()">打开保存目录</button>
+      </div>
+    `;
+    logMsg(`新增皮肤 Mod 已生成：${res.output || res.filename}`);
+  } catch (e) {
+    box.innerHTML = `<div class="banner banner-err">生成失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function copySkinOutputToManager() {
+  if (!lastSkinOutput) return;
+  const mods_dir = (document.getElementById("mods_dir")?.value || "").trim();
+  if (!mods_dir) { openEnvModal(); alert("请先配置 Mod Manager .fbmod 目录。"); return; }
+  try {
+    const res = await api("/api/copy_to_manager", "POST", { inputs: [lastSkinOutput], mods_dir });
+    const copied = res.copied || [];
+    copied.forEach(p => logMsg("已复制新增皮肤 Mod 到 Mod Manager：" + p));
+    alert(`已复制新增皮肤 Mod 到 Mod Manager 目录！`);
     if (managerMods.length) refreshModList(true);
   } catch (e) {
     alert("复制失败：" + e.message);

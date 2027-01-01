@@ -75,6 +75,12 @@ from .handlers import (
     diff_uiweaponmetadata,
     extract_loc_guids,
 )
+from .skin_relocator import (
+    SkinRelocator,
+    make_skin_slug,
+    patch_weapon_ebx_add_skins,
+    write_standalone_skin_fbmod,
+)
 
 
 class ConflictPolicyStrategy(ABC):
@@ -150,6 +156,7 @@ def fuse_mods(
     conflict_policy: str = "asset",
     decisions_path: Path | None = None,
     export_decisions_path: Path | None = None,
+    auto_convert_texture_skins: bool = False,
 ) -> dict:
     """Fuse non-conflicting mods into a single master pack (default) or 7 category packs, isolating only hard-conflicting mods."""
     policy = "whole_mod" if str(conflict_policy or "").strip().casefold() == "whole_mod" else "asset"
@@ -171,10 +178,68 @@ def fuse_mods(
         staged_sources: list[dict] = []
         bucket_order = ["shared"] + [b for b in selected if b != "features"] + ([] if no_features else ["features"])
 
+        # Pre-Stage 1: optionally auto-convert pure weapon texture-override mods into additive skins
+        effective_inputs: list[Path] = [Path(p) for p in input_paths]
+        orig_inputs: list[Path] = [Path(p) for p in input_paths]
+        pending_skin_weapon_patches: dict[str, list[tuple[bytes, int, int]]] = collections.defaultdict(list)
+        auto_converted_skins: list[dict] = []
+        if auto_convert_texture_skins:
+            for idx, ip in enumerate(orig_inputs):
+                try:
+                    rd_pre = FbmodReader(ip)
+                    an = SkinRelocator.analyze(rd_pre, base_dir)
+                    if not an.is_pure_texture:
+                        continue
+                    conv_cands = [c for c in an.candidates if c.can_convert]
+                    if not conv_cands:
+                        continue
+                    skin_results = []
+                    for cand in conv_cands:
+                        slug = make_skin_slug(ip.stem, cand.weapon_key)
+                        dname = (an.mod_title or ip.stem).strip()
+                        sres = SkinRelocator.relocate(
+                            rd_pre,
+                            base_dir,
+                            candidate=cand,
+                            skin_slug=slug,
+                            display_name=dname,
+                            rarity=3,
+                        )
+                        skin_results.append(sres)
+                        pending_skin_weapon_patches[sres.stock_weapon_ebx].append(sres.weapon_ebx_patch_entry)
+                    if skin_results:
+                        skin_tmp = stage_root / f"auto_skin_{idx}.fbmod"
+                        write_standalone_skin_fbmod(
+                            skin_results,
+                            base_dir,
+                            skin_tmp,
+                            title=an.mod_title or ip.stem,
+                            include_weapon_ebx=False,
+                        )
+                        effective_inputs[idx] = skin_tmp
+                        wkeys = [r.weapon_key for r in skin_results]
+                        auto_converted_skins.append({
+                            "source_file": ip.name,
+                            "mod_title": an.mod_title or ip.stem,
+                            "weapons": wkeys,
+                            "skins": [
+                                {
+                                    "weapon_key": r.weapon_key,
+                                    "skin_slug": r.skin_slug,
+                                    "display_name": r.display_name,
+                                }
+                                for r in skin_results
+                            ],
+                        })
+                        _log(f"[自动转皮肤] {ip.name} 为纯武器贴图 Mod，已自动转为独立新增皮肤（{', '.join(wkeys)}）")
+                except Exception as _se:
+                    _log(f"  [自动转皮肤] {ip.name} 跳过自动转换：{_se}")
+
         # Stage 1: split every input .fbmod into modular packages in temp dir (parallel when >= 2)
         def _stage_one(idx_ip: tuple[int, Path]) -> dict:
             idx, ip = idx_ip
             ip = Path(ip)
+            orig_ip = orig_inputs[idx]
             sub_dir = stage_root / f"src_{idx}"
             rep = _split_mod_multi(
                 input_path=ip,
@@ -195,33 +260,33 @@ def fuse_mods(
                     meta_by_bucket[bkt] = m
             return {
                 "idx": idx,
-                "input": ip,
-                "stem": ip.stem,
-                "title": rep.get("title") or ip.stem,
-                "display": f"{ip.name} ({rep.get('title') or ip.stem})",
+                "input": orig_ip,
+                "stem": orig_ip.stem,
+                "title": rep.get("title") or orig_ip.stem,
+                "display": f"{orig_ip.name} ({rep.get('title') or orig_ip.stem})",
                 "report": rep,
                 "readers_by_bucket": readers_by_bucket,
                 "meta_by_bucket": meta_by_bucket,
             }
 
-        if len(input_paths) >= 2:
+        if len(effective_inputs) >= 2:
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            workers = min(8, os.cpu_count() or 4, len(input_paths))
-            _log(f"正在并发预拆分 {len(input_paths)} 个 Mod（{workers} 线程）...")
+            workers = min(8, os.cpu_count() or 4, len(effective_inputs))
+            _log(f"正在并发预拆分 {len(effective_inputs)} 个 Mod（{workers} 线程）...")
             staged_by_idx: dict[int, dict] = {}
             done_cnt = 0
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                fut_map = {ex.submit(_stage_one, (idx, Path(ip))): (idx, Path(ip)) for idx, ip in enumerate(input_paths)}
+                fut_map = {ex.submit(_stage_one, (idx, Path(ip))): (idx, orig_inputs[idx]) for idx, ip in enumerate(effective_inputs)}
                 for fut in as_completed(fut_map):
-                    idx, ip = fut_map[fut]
+                    idx, orig_ip = fut_map[fut]
                     staged_by_idx[idx] = fut.result()
                     done_cnt += 1
-                    _log(f"[{done_cnt}/{len(input_paths)}] 已预拆分 {ip.name}")
-            staged_sources = [staged_by_idx[i] for i in range(len(input_paths))]
+                    _log(f"[{done_cnt}/{len(effective_inputs)}] 已预拆分 {orig_ip.name}")
+            staged_sources = [staged_by_idx[i] for i in range(len(effective_inputs))]
         else:
-            for idx, ip in enumerate(input_paths):
+            for idx, ip in enumerate(effective_inputs):
                 ip = Path(ip)
-                _log(f"[{idx + 1}/{len(input_paths)}] 预拆分 {ip.name} ...")
+                _log(f"[{idx + 1}/{len(effective_inputs)}] 预拆分 {orig_inputs[idx].name} ...")
                 staged_sources.append(_stage_one((idx, ip)))
 
         # Stage 2: whole-mod post-conversion conflict detection across staged outputs
@@ -729,6 +794,47 @@ def fuse_mods(
                             shard_handler_merged += 1
                             handler_merged_total += 1
 
+                    if pending_skin_weapon_patches and pi == 1 and bkt in ("all", "weapons"):
+                        existing_idx_by_name = {
+                            str(sp.get("name", "")).lower(): i
+                            for i, sp in enumerate(shard_regular)
+                            if sp.get("kind") == "ebx" and sp.get("handler", 0) == 0
+                        }
+                        for w_ebx_low in list(pending_skin_weapon_patches.keys()):
+                            skin_entries = pending_skin_weapon_patches.pop(w_ebx_low)
+                            if w_ebx_low in existing_idx_by_name:
+                                sp_e = shard_regular[existing_idx_by_name[w_ebx_low]]
+                                if sp_e.get("payload_bytes") is not None:
+                                    cur_raw = decode_cas(sp_e["payload_bytes"])
+                                elif sp_e.get("payload_slice") is not None:
+                                    p_path, p_off, p_sz, _ = sp_e["payload_slice"]
+                                    with open(p_path, "rb") as _pf:
+                                        _pf.seek(p_off)
+                                        cur_raw = decode_cas(_pf.read(p_sz))
+                                else:
+                                    wp = find_base_ebx(base_dir, w_ebx_low)
+                                    cur_raw = wp.read_bytes() if wp else b""
+                                if cur_raw:
+                                    patched = patch_weapon_ebx_add_skins(cur_raw, skin_entries)
+                                    sp_e["payload_bytes"] = encode_cas(patched)
+                                    sp_e["size"] = len(patched)
+                                    sp_e.pop("payload_slice", None)
+                            else:
+                                wp = find_base_ebx(base_dir, w_ebx_low)
+                                if wp is not None:
+                                    patched = patch_weapon_ebx_add_skins(wp.read_bytes(), skin_entries)
+                                    shard_regular.append({
+                                        "kind": "ebx",
+                                        "name": w_ebx_low,
+                                        "size": len(patched),
+                                        "flags": 0,
+                                        "handler": 0,
+                                        "user_data": "",
+                                        "bundles": (),
+                                        "extra_bytes": b"",
+                                        "payload_bytes": encode_cas(patched),
+                                    })
+
                     all_non_embed = shard_handlers + shard_regular
                     part_specs = list(embed_specs)
                     if bundle_specs and any(bool(s.get("bundles")) for s in all_non_embed):
@@ -1173,6 +1279,7 @@ def fuse_mods(
     post_reminder = (
         f"{mode_label}完成（{policy_label}）！共融合 {len(fused_sources)} 个来源的不冲突内容"
         + (f"（含 {ebx_merged_total} 处同名 EBX 自动三方合并）" if ebx_merged_total else "")
+        + (f"（含 {len(auto_converted_skins)} 个纯贴图 Mod 自动转为独立新增皮肤）" if auto_converted_skins else "")
         + conflict_tail
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
@@ -1213,6 +1320,7 @@ def fuse_mods(
         "decisions_applied_records": len(decision_resolver.applied_records) if decision_resolver else 0,
         "decision_warnings": list(decision_resolver.warnings) if decision_resolver else [],
         "tuning_suggestions": tuning_suggestions,
+        "auto_converted_skins": auto_converted_skins,
         "post_split_reminder": post_reminder,
         "readme_output": None,
         "internal_overlap_summary": {

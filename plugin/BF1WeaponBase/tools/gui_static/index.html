@@ -286,12 +286,17 @@
               <option value="whole_mod">整包隔离（最稳妥，有未决硬冲突的 Mod 整包不进总包）</option>
             </select>
           </div>
-          <div class="field-col" style="justify-content:center;">
+          <div class="field-col" style="justify-content:center; gap:4px;">
             <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
               <input type="checkbox" id="fuse_split_categories" />
               <span>按 7 类分包输出（<code>1_Weapons</code> ~ <code>7_Features</code>）</span>
             </label>
             <span class="muted" style="font-size:11.5px;">默认关闭直合总包；勾选后自动展开下方 0~7 分类勾选。</span>
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin:4px 0 0 0;">
+              <input type="checkbox" id="fuse_auto_convert_skins" checked />
+              <span>纯武器贴图 Mod 自动转为新增皮肤（实验性，免贴图冲突）</span>
+            </label>
+            <span class="muted" style="font-size:11.5px;">仅对纯改武器贴图、不含自定义模型的 Mod 生效，多套皮肤自动在「外观」下拉菜单共存。</span>
           </div>
         </div>
         <div id="fuse_conflict_policy_hint" class="muted" style="font-size:12px;">
@@ -353,6 +358,7 @@
         <button type="button" id="tool_tab_tuner" class="tool-tab" onclick="switchTool('tuner')">🎛 参数调校工坊</button>
         <button type="button" id="tool_tab_weapon" class="tool-tab" onclick="switchTool('weapon')">🔫 转为新增武器 Mod</button>
         <button type="button" id="tool_tab_vehicle" class="tool-tab active" onclick="switchTool('vehicle')">✈ 转为新增载具 Mod</button>
+        <button type="button" id="tool_tab_skin" class="tool-tab" onclick="switchTool('skin')">🎨 转为新增皮肤 Mod</button>
         <button type="button" id="tool_tab_decisions" class="tool-tab" onclick="switchTool('decisions')">⚖ 冲突决策表管理</button>
         <button type="button" id="tool_tab_env" class="tool-tab" onclick="switchTool('env')">⚙ 资产缓存与目录</button>
       </div>
@@ -645,6 +651,52 @@
         </div>
 
         <div id="vehicle_output_container" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Tool 3: Weapon Texture to Additive Skin -->
+      <section id="tool_pane_skin" class="card hidden">
+        <div class="card-head">
+          <h3>武器贴图“覆盖转新增” · 转为新增皮肤 Mod</h3>
+          <span class="tag-on">实验性 · 原版武器外观菜单可选</span>
+        </div>
+        <div class="hint-line">
+          将直接覆盖原版武器贴图的 <code>.fbmod</code> 转为原版武器「外观（Skins）」菜单下可自由切换的<strong>独立新增皮肤 Mod</strong>，避免与原版皮肤或其他皮肤包冲突。若源包还改了武器 3D 模型（Mesh），自动仅提取贴图并跳过模型——若新贴图依赖自定义模型 UV，请改用「转为新增武器 Mod」。
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <div class="field-col">
+            <label><span>从已扫描 Mod 中搜索或快选</span><span class="badge-opt">推荐</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="skin_quick_search" placeholder="🔍 搜索皮肤/贴图 Mod 名称…" style="flex:0 0 220px;min-width:150px;" oninput="refreshSkinQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstSkinQuickMatch();}" />
+              <select id="skin_quick_pick" style="flex:1;min-width:200px;" onchange="onSkinQuickPick()">
+                <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
+              </select>
+              <button type="button" onclick="refreshSkinQuickPick()">刷新</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或直接选择武器贴图 .fbmod 文件路径</span></label>
+            <div class="input-group">
+              <input type="text" id="skin_mod_path" placeholder="选择需要转为新增皮肤 Mod 的 .fbmod 文件" />
+              <button type="button" onclick="browse('file','skin_mod_path')">浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="btn_skin_scan" class="btn-primary" onclick="scanSkinMod()">1. 扫描可转皮肤武器</button>
+          <button type="button" onclick="selectAllSkins(true)">全选</button>
+          <button type="button" onclick="selectAllSkins(false)">全不选</button>
+          <span id="skin_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+
+        <div id="skin_list_container" style="margin-top:10px;">
+          <div class="empty-state">
+            选择包含武器贴图覆盖的 <code>.fbmod</code> 后点击 <strong>「1. 扫描可转皮肤武器」</strong>（需先在「环境依赖设置」中配置原版资产对照缓存 <code>BF1Resource</code>）。
+          </div>
+        </div>
+
+        <div id="skin_output_container" style="margin-top:10px;"></div>
       </section>
 
       <!-- Tool 2: Standalone Conflict Decisions Manager -->

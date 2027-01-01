@@ -1241,6 +1241,7 @@ def make_handler(job: JobState):
                     conflict_policy = str(body.get("conflict_policy") or "asset").strip().casefold()
                     if conflict_policy not in ("asset", "whole_mod"):
                         conflict_policy = "asset"
+                    auto_convert_texture_skins = bool(body.get("auto_convert_texture_skins", False))
                     raw_decisions_path = str(body.get("decisions_path") or "").strip()
                     decisions_path_obj = Path(raw_decisions_path) if raw_decisions_path and Path(raw_decisions_path).is_file() else None
                     try:
@@ -1328,6 +1329,7 @@ def make_handler(job: JobState):
                                         split_categories=split_categories,
                                         conflict_policy=conflict_policy,
                                         decisions_path=decisions_path_obj,
+                                        auto_convert_texture_skins=auto_convert_texture_skins,
                                     )
                                 _check_cancel()
                                 for m in rep.get("modules_output", []):
@@ -2152,6 +2154,92 @@ def make_handler(job: JobState):
 
                     threading.Thread(target=_run_vehicle_relocate, daemon=True).start()
                     self._send_json(202, {"status": "started"})
+                    return
+
+                if path == "/api/skin/analyze":
+                    raw_p = str(body.get("path") or "").strip()
+                    raw_base_dir = str(body.get("base_dir") or "").strip()
+                    if not raw_p or not Path(raw_p).is_file():
+                        self._send_json(404, {"error": f"未找到 Mod 文件：{raw_p}"})
+                        return
+                    if not raw_base_dir or not Path(raw_base_dir).is_dir():
+                        self._send_json(400, {"error": "请先在「环境依赖设置」配置原版资产对照缓存目录（BF1Resource）"})
+                        return
+                    mod_p = Path(raw_p)
+                    if mod_p.suffix.casefold() != ".fbmod":
+                        self._send_json(400, {"error": "皮肤转新增目前仅支持 .fbmod 文件"})
+                        return
+                    from split_mod_core.skin_relocator import SkinRelocator, make_skin_slug
+                    reader = split_mod.FbmodReader(mod_p)
+                    an = SkinRelocator.analyze(reader, Path(raw_base_dir))
+                    out = an.to_dict()
+                    for c in out.get("candidates", []):
+                        c["suggested_slug"] = make_skin_slug(mod_p.stem, c["weapon_key"])
+                        c["suggested_display_name"] = (an.mod_title or mod_p.stem).strip()
+                    out["ok"] = True
+                    out["filename"] = mod_p.name
+                    self._send_json(200, out)
+                    return
+
+                if path == "/api/skin/relocate":
+                    raw_p = str(body.get("path") or "").strip()
+                    raw_base_dir = str(body.get("base_dir") or "").strip()
+                    raw_out_dir = str(body.get("out_dir") or "").strip()
+                    targets = body.get("targets") or []
+                    if not raw_p or not Path(raw_p).is_file():
+                        self._send_json(404, {"error": f"未找到 Mod 文件：{raw_p}"})
+                        return
+                    if not raw_base_dir or not Path(raw_base_dir).is_dir():
+                        self._send_json(400, {"error": "请先在「环境依赖设置」配置原版资产对照缓存目录（BF1Resource）"})
+                        return
+                    if not raw_out_dir:
+                        self._send_json(400, {"error": "请先在「环境依赖设置」配置输出保存目录"})
+                        return
+                    if not isinstance(targets, list) or not targets:
+                        self._send_json(400, {"error": "请至少勾选 1 把要转为新增皮肤的武器"})
+                        return
+                    from split_mod_core.skin_relocator import SkinRelocator, make_skin_slug, write_standalone_skin_fbmod
+                    mod_p = Path(raw_p)
+                    base_d = Path(raw_base_dir)
+                    out_d = Path(raw_out_dir) / "Standalone_Skins"
+                    reader = split_mod.FbmodReader(mod_p)
+                    an = SkinRelocator.analyze(reader, base_d)
+                    cand_by_wk = {c.weapon_key: c for c in an.candidates}
+                    results = []
+                    warnings_all = []
+                    for t in targets:
+                        wk = str(t.get("weapon_key") or "").strip().lower()
+                        cand = cand_by_wk.get(wk)
+                        if cand is None or not cand.can_convert:
+                            continue
+                        slug = str(t.get("skin_slug") or "").strip() or make_skin_slug(mod_p.stem, wk)
+                        dname = str(t.get("display_name") or "").strip() or (an.mod_title or mod_p.stem)
+                        rarity = int(t.get("rarity", 3) or 3)
+                        sres = SkinRelocator.relocate(
+                            reader,
+                            base_d,
+                            candidate=cand,
+                            skin_slug=slug,
+                            display_name=dname,
+                            rarity=rarity,
+                        )
+                        results.append(sres)
+                        warnings_all.extend(sres.warnings)
+                    if not results:
+                        self._send_json(400, {"error": "所选武器均无法转为新增皮肤（请检查原版基准是否齐全）"})
+                        return
+                    fname = f"Skin_{results[0].skin_slug}.fbmod" if len(results) == 1 else f"Skins_{mod_p.stem}.fbmod"
+                    safe_fname = re.sub(r'[\\/:*?"<>|]+', "_", fname)
+                    dest = out_d / safe_fname
+                    info = write_standalone_skin_fbmod(
+                        results,
+                        base_d,
+                        dest,
+                        title=str(body.get("title") or "").strip() or f"Skin - {results[0].skin_slug}",
+                    )
+                    info["ok"] = True
+                    info["warnings"] = list(dict.fromkeys(warnings_all))
+                    self._send_json(200, info)
                     return
 
                 if path == "/api/weapon/analyze":
