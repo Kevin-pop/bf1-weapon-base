@@ -138,6 +138,7 @@ from split_mod_core.fuser import (
     ConflictPolicyStrategy,
     WholeModConflictPolicy,
     fuse_mods,
+    scan_fuse_decisions,
 )
 from split_mod_core.packaging import (
     _describe_bucket_output,

@@ -1358,9 +1358,9 @@ function renderConflictDetailHtml(r) {
     `<tr><td>${esc(m.display)}</td><td>${m.convertible_count > 0 ? `<span class="tag-auto">${m.convertible_count}</span>` : "0"}</td><td>${m.direct_count > 0 ? `<span class="tag-err">${m.direct_count}</span>` : "0"}</td></tr>`
   ).join("");
   const modTableHtml = cMods.length ? `
-    <div class="conflict-subhead">涉及的已启用 Mod（共 ${cMods.length} 个）</div>
+    <div class="conflict-subhead">涉及的冲突 Mod（共 ${cMods.length} 个，含已启用与待处理互检）</div>
     <table>
-      <thead><tr><th>已启用 Mod（文件名 + 标题）</th><th>可自动合并共享表</th><th>直接覆盖冲突</th></tr></thead>
+      <thead><tr><th>冲突对象 Mod（文件名 + 标题）</th><th>可自动合并共享表</th><th>直接覆盖冲突</th></tr></thead>
       <tbody>${modRows}</tbody>
     </table>
     ${cMods.length > 20 ? `<div class="muted">仅显示前 20 个涉及的 Mod。</div>` : ""}
@@ -1506,13 +1506,13 @@ async function checkConflicts() {
   const compare_dir = document.getElementById("compare_dir").value.trim();
   const compare_files = Array.from(selectedComparePaths);
   if (!inputs.length) { alert("请先在「待处理 Mod」中选择文件夹并勾选，或选择单个文件。"); return; }
-  if ((compare_mode === "all" || compare_mode === "default" || compare_mode === "selected") && !mods_dir && !manager_dir) {
+  if ((compare_mode === "all" || compare_mode === "default" || compare_mode === "selected") && !mods_dir && !manager_dir && inputs.length < 2) {
     openEnvModal();
-    alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」");
+    alert("请先填写「Mod Manager 安装目录」或「Mod Manager .fbmod 目录」，或至少勾选 2 个待处理 Mod 进行互检。");
     return;
   }
   const el = document.getElementById("conflict_result");
-  el.innerHTML = `<div class="banner banner-info">正在检查 ${inputs.length} 个待处理 Mod 是否与已启用 Mod 冲突...</div>`;
+  el.innerHTML = `<div class="banner banner-info">正在检查 ${inputs.length} 个待处理 Mod 之间以及与已启用 Mod 的冲突...</div>`;
   setFooterDockState("running", "正在检测冲突...");
   updateLogLatest(`正在检查 ${inputs.length} 个待处理 Mod 是否与已启用 Mod 冲突...`);
   try {

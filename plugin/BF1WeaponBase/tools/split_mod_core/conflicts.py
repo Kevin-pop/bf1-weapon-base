@@ -549,11 +549,24 @@ def detect_mod_version_duplicates(pending_items: list[dict], existing_items: lis
     return out
 
 
-def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path], base_dir: Path | None = None) -> dict:
+def check_mod_conflicts(
+    input_path: Path,
+    target_mod_paths: list[Path],
+    base_dir: Path | None = None,
+    *,
+    pending_target_paths: set[str] | None = None,
+    reader_cache: dict[str, object] | None = None,
+) -> dict:
     """Conflict check of input_path (.fbmod or .fbproject) against target_mod_paths."""
     in_path = Path(input_path)
     in_resolved = in_path.resolve()
-    in_reader = _open_input_reader(in_path)
+    in_key = str(in_resolved).casefold()
+    if reader_cache is not None and in_key in reader_cache:
+        in_reader = reader_cache[in_key]
+    else:
+        in_reader = _open_input_reader(in_path)
+        if reader_cache is not None:
+            reader_cache[in_key] = in_reader
     in_title = (in_reader.details[0] or "").strip()
     is_project = in_path.suffix.casefold() == ".fbproject"
     resolved_base = Path(base_dir) if base_dir else None
@@ -581,23 +594,41 @@ def check_mod_conflicts(input_path: Path, target_mod_paths: list[Path], base_dir
     for tp in target_mod_paths:
         tp = Path(tp)
         try:
-            if tp.resolve() == in_resolved:
+            tp_resolved = tp.resolve()
+            if tp_resolved == in_resolved:
                 continue
+            tp_key = str(tp_resolved).casefold()
         except Exception:
-            pass
+            tp_key = str(tp).casefold()
         if not tp.exists():
             continue
-        try:
-            tr = FbmodReader(tp)
-        except Exception:
-            continue
+        if reader_cache is not None and tp_key in reader_cache:
+            tr = reader_cache[tp_key]
+        else:
+            try:
+                tr = _open_input_reader(tp)
+            except Exception:
+                continue
+            if reader_cache is not None:
+                reader_cache[tp_key] = tr
+        is_pending_peer = bool(pending_target_paths and tp_key in pending_target_paths)
+        t_source = "pending" if is_pending_peer else "existing"
         t_title = (tr.details[0] or "").strip()
-        t_display = f"{tp.name} ({t_title})" if t_title else tp.name
-        checked_mods.append({"filename": tp.name, "title": t_title, "display": t_display, "path": str(tp)})
-        stat = per_mod_stats.setdefault(tp.name, {
+        base_display = f"{tp.name} ({t_title})" if t_title else tp.name
+        t_display = f"[待处理] {base_display}" if is_pending_peer else base_display
+        checked_mods.append({
             "filename": tp.name,
             "title": t_title,
             "display": t_display,
+            "path": str(tp),
+            "source": t_source,
+        })
+        stat_key = f"{t_source}:{tp_key}"
+        stat = per_mod_stats.setdefault(stat_key, {
+            "filename": tp.name,
+            "title": t_title,
+            "display": t_display,
+            "source": t_source,
             "handler_count": 0,
             "identical_count": 0,
             "convertible_count": 0,

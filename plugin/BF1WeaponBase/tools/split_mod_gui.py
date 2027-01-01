@@ -953,16 +953,47 @@ def make_handler(job: JobState):
                     manager_dir = Path(body["manager_dir"]) if body.get("manager_dir") else None
                     compare_dir = Path(body["compare_dir"]) if body.get("compare_dir") else None
                     base_dir = Path(body["base_dir"]) if body.get("base_dir") else None
-                    targets = split_mod.resolve_compare_targets(
-                        compare_mode=body.get("compare_mode", "all"),
-                        mods_dir=mods_dir,
-                        manager_dir=manager_dir,
-                        compare_dir=compare_dir,
-                        compare_files=body.get("compare_files"),
-                        moddata_dir=moddata_dir,
-                        pack=body.get("pack", "Default"),
-                    )
-                    results = [split_mod.check_mod_conflicts(ip, targets, base_dir=base_dir) for ip in inputs]
+                    try:
+                        targets = split_mod.resolve_compare_targets(
+                            compare_mode=body.get("compare_mode", "all"),
+                            mods_dir=mods_dir,
+                            manager_dir=manager_dir,
+                            compare_dir=compare_dir,
+                            compare_files=body.get("compare_files"),
+                            moddata_dir=moddata_dir,
+                            pack=body.get("pack", "Default"),
+                        )
+                    except ValueError:
+                        if len(inputs) >= 2:
+                            targets = []
+                        else:
+                            raise
+                    all_targets = _merge_unique_paths(targets, inputs)
+                    existing_norm: set[str] = set()
+                    for tp in targets:
+                        try:
+                            existing_norm.add(str(Path(tp).resolve()).casefold())
+                        except Exception:
+                            existing_norm.add(str(tp).casefold())
+                    pending_only_norm: set[str] = set()
+                    for ip in inputs:
+                        try:
+                            pk = str(Path(ip).resolve()).casefold()
+                        except Exception:
+                            pk = str(ip).casefold()
+                        if pk not in existing_norm:
+                            pending_only_norm.add(pk)
+                    reader_cache: dict[str, object] = {}
+                    results = [
+                        split_mod.check_mod_conflicts(
+                            ip,
+                            all_targets,
+                            base_dir=base_dir,
+                            pending_target_paths=pending_only_norm,
+                            reader_cache=reader_cache,
+                        )
+                        for ip in inputs
+                    ]
                     clean_files = [r["input"] for r in results if r["is_clean"]]
                     pending_meta = [
                         {"path": r["input"], "filename": r["input_filename"], "title": r.get("input_title", ""), "source": "pending"}
@@ -971,6 +1002,7 @@ def make_handler(job: JobState):
                     existing_meta = [
                         {"path": m["path"], "filename": m["filename"], "title": m.get("title", ""), "source": "existing"}
                         for m in (results[0].get("checked_mods", []) if results else [])
+                        if m.get("source") != "pending"
                     ]
                     if not existing_meta and targets:
                         existing_meta = [{"path": str(tp), "filename": tp.name, "title": "", "source": "existing"} for tp in targets]
@@ -1416,20 +1448,12 @@ def make_handler(job: JobState):
                     if len(fbmods) < 2:
                         self._send_json(400, {"error": "扫描冲突至少需要 2 个 .fbmod 文件"})
                         return
-                    with tempfile.TemporaryDirectory(prefix="bf1_dec_scan_") as td:
-                        tmp_out = Path(td) / "decisions.json"
-                        split_mod.fuse_mods(
-                            input_paths=fbmods,
-                            base_dir=Path(raw_base_dir),
-                            out_dir=Path(td) / "out",
-                            modules=parsed_mods,
-                            fuse_name=fuse_name,
-                            shared_policy=shared_policy,
-                            dry_run=True,
-                            decisions_path=prev_path,
-                            export_decisions_path=tmp_out,
-                        )
-                        manifest = split_mod.DecisionManifest.load(tmp_out)
+                    manifest = split_mod.scan_fuse_decisions(
+                        input_paths=fbmods,
+                        base_dir=Path(raw_base_dir),
+                        modules=parsed_mods,
+                        decisions_path=prev_path,
+                    )
                     self._send_json(200, {
                         "ok": True,
                         "auto_path": str(auto_path),

@@ -1232,3 +1232,151 @@ def fuse_mods(
         report["readme_output"] = str(write_output_readme(out_dir, [report]))
     return report
 
+
+def scan_fuse_decisions(
+    input_paths: list[Path],
+    base_dir: Path,
+    modules: list[str] | None = None,
+    decisions_path: Path | None = None,
+) -> DecisionManifest:
+    """Fast read-only conflict decision scan across multiple .fbmod inputs.
+
+    Avoids Stage-1 full splits, temp disk writes, dependency graph walks, and CAS
+    re-encoding: opens each .fbmod TOC directly, skips non-overlapping assets and
+    auto-convertible shared tables, and only unpacks & 3-way diffs truly overlapping
+    regular EBX records.
+    """
+    from .classifier import _tag_to_parent, classify_record_tag
+    from .conflicts import _is_convertible_record
+    from .constants import MODULE_ORDER
+
+    selected = list(modules) if modules else list(MODULE_ORDER)
+    filter_modules = set(selected) != set(MODULE_ORDER)
+    selected_set = set(selected)
+
+    readers: list[tuple[int, Path, FbmodReader]] = []
+    for idx, raw_ip in enumerate(input_paths):
+        ip = Path(raw_ip)
+        try:
+            readers.append((idx, ip, FbmodReader(ip)))
+        except Exception:
+            continue
+
+    by_key: dict[tuple[str, str], dict[int, tuple[FbmodReader, dict]]] = collections.defaultdict(dict)
+    for idx, _ip, rdr in readers:
+        for rec in rdr.records:
+            if rec["kind"] in ("embed", "bundle") or rec["index"] < 0:
+                continue
+            if filter_modules:
+                parent = _tag_to_parent(classify_record_tag(rec))
+                if parent not in selected_set and not _is_convertible_record(rec):
+                    continue
+            key = (rec["kind"], rec["name"].casefold())
+            if idx not in by_key[key]:
+                by_key[key][idx] = (rdr, rec)
+
+    name_by_idx = {idx: ip.name for idx, ip, _ in readers}
+    collector = DecisionCollector(mods=[ip.name for _, ip, _ in readers])
+    prev_manifest = DecisionManifest.load(decisions_path) if decisions_path and Path(decisions_path).is_file() else None
+    stock_cache: dict[str, bytes | None] = {}
+
+    for (kind, _name_cf), per_src in by_key.items():
+        if len(per_src) < 2:
+            continue
+        src_ids = sorted(per_src.keys())
+        all_recs = [per_src[sid][1] for sid in src_ids]
+        handlers = {r["handler"] for r in all_recs}
+        shas = {r["sha1"] for r in all_recs}
+        if len(handlers) == 1 and len(shas) == 1:
+            continue
+
+        # Shared tables that _split_mod_multi converts to additive custom handlers auto-merge cleanly
+        if all(_is_convertible_record(r) for r in all_recs):
+            continue
+
+        cand_names = [name_by_idx[sid] for sid in src_ids]
+        asset_name = all_recs[0]["name"]
+
+        if len(handlers) > 1:
+            collector.add_record_conflict(
+                asset=asset_name,
+                kind=kind,
+                reason="handler_mismatch",
+                candidates=cand_names,
+            )
+            continue
+
+        if 0 in handlers:
+            if kind == "ebx" and not any(r["flags"] & 0x08 for r in all_recs):
+                nc = asset_name.casefold()
+                # materialgrid_win32 is auto-merged structurally (never emits scalar field decisions)
+                if nc.endswith("/materialgrid_win32") and find_base_ebx(base_dir, asset_name) is not None:
+                    continue
+                if nc not in stock_cache:
+                    sp = find_base_ebx(base_dir, asset_name)
+                    if sp is not None:
+                        try:
+                            stock_cache[nc] = sp.read_bytes()
+                        except OSError:
+                            stock_cache[nc] = None
+                    else:
+                        stock_cache[nc] = None
+                stock_raw = stock_cache[nc]
+                if stock_raw is None:
+                    collector.add_record_conflict(
+                        asset=asset_name,
+                        kind=kind,
+                        reason="ebx_base_missing",
+                        candidates=cand_names,
+                    )
+                    continue
+                try:
+                    uniq_raws: list[bytes] = []
+                    uniq_names: list[str] = []
+                    seen_s: set[bytes] = set()
+                    for sid in src_ids:
+                        rdr, rec = per_src[sid]
+                        if rec["sha1"] not in seen_s:
+                            seen_s.add(rec["sha1"])
+                            uniq_raws.append(rdr.read_unpacked(rec))
+                            uniq_names.append(name_by_idx[sid])
+                    merged_raw, mstats = try_three_way_merge_ebx(
+                        stock_raw,
+                        uniq_raws,
+                        asset_name=asset_name,
+                        mod_names=uniq_names,
+                        decision_resolver=None,
+                        decision_collector=collector,
+                    )
+                except Exception:
+                    merged_raw, mstats = None, {"status": "ebx_merge_error"}
+                if merged_raw is None:
+                    reason = mstats.get("status", "direct_override")
+                    if reason != "ebx_field_conflict":
+                        collector.add_record_conflict(
+                            asset=asset_name,
+                            kind=kind,
+                            reason=reason,
+                            candidates=cand_names,
+                        )
+            else:
+                collector.add_record_conflict(
+                    asset=asset_name,
+                    kind=kind,
+                    reason="direct_override",
+                    candidates=cand_names,
+                )
+        else:
+            handler_id = next(iter(handlers))
+            payloads = [per_src[sid][0].read_stored(per_src[sid][1]) for sid in src_ids]
+            merged, mstats = _try_merge_handler_group(handler_id, payloads, "scan_check")
+            if merged is None:
+                collector.add_record_conflict(
+                    asset=asset_name,
+                    kind=kind,
+                    reason=mstats.get("status", "handler_incompatible"),
+                    candidates=cand_names,
+                )
+
+    return collector.build_manifest(previous=prev_manifest)
+
