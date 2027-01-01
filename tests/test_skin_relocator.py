@@ -28,8 +28,14 @@ from split_mod_core.skin_relocator import (
 BASE_DIR = Path(r"D:\FrostyTool\BF1Resource")
 
 
-def _make_pure_tex_mod(dest: Path, *, title: str, chunk_seed: bytes) -> Path:
-    """Create a synthetic pure weapon texture-override .fbmod for berettam1918."""
+def _make_pure_tex_mod(
+    dest: Path,
+    *,
+    title: str,
+    chunk_seed: bytes,
+    tex_res_name: str = "gameplay/weapons/smg/berettam1918/t_berettam1918_cs",
+) -> Path:
+    """Create a synthetic pure weapon texture-override .fbmod."""
     cguid = uuid.UUID("df86de0f-c853-69b4-0710-f54ffff44491")
     res_payload = bytearray(128)
     res_payload[28:44] = cguid.bytes_le
@@ -39,7 +45,7 @@ def _make_pure_tex_mod(dest: Path, *, title: str, chunk_seed: bytes) -> Path:
     specs = [
         {
             "kind": "res",
-            "name": "gameplay/weapons/smg/berettam1918/t_berettam1918_cs",
+            "name": tex_res_name,
             "size": len(res_payload),
             "flags": 1,
             "handler": 0,
@@ -165,6 +171,22 @@ class TestSkinRelocator(unittest.TestCase):
                 sum(1 for it in w_insts if it[2] == "WeaponObjectVariationModifier"),
                 sum(1 for it in stock_insts if it[2] == "WeaponObjectVariationModifier") + 2,
             )
+
+    def test_rejects_weapons_without_selectable_skin_menu(self) -> None:
+        """Weapons without a selectable skin dropdown in BF1 UI (e.g. vehiclekits/c93carbine) must NOT convert."""
+        with tempfile.TemporaryDirectory() as td:
+            c93_mod = Path(td) / "c93_tex.fbmod"
+            _make_pure_tex_mod(
+                c93_mod,
+                title="C93 Texture",
+                chunk_seed=b"\x01\x02",
+                tex_res_name="gameplay/weapons/vehiclekits/c93carbine/t_c93carbine_cs",
+            )
+            an = SkinRelocator.analyze(FbmodReader(c93_mod), BASE_DIR)
+            self.assertFalse(an.is_pure_texture)
+            self.assertEqual(len(an.candidates), 1)
+            self.assertFalse(an.candidates[0].can_convert)
+            self.assertIn("不支持选择皮肤", an.candidates[0].reason)
 
 
 if __name__ == "__main__":

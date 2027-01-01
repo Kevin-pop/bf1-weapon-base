@@ -59,6 +59,24 @@ _THREE_P_BUNDLES: tuple[str, ...] = (
     "win32/levels/frontend/soldierpresentationsublevel",
 )
 
+# Weapon classes / keys that do NOT have a selectable skin (外观) menu in BF1 UI.
+_SKIN_UNSUPPORTED_CLASSES: frozenset[str] = frozenset({
+    "fieldkits",
+    "vehiclekits",
+    "melee",
+    "gadgets",
+    "stationary",
+    "grenades",
+    "explosives",
+})
+_SKIN_UNSUPPORTED_WEAPONS: frozenset[str] = frozenset({
+    "c93carbine",
+    "piepercarbine",
+    "fn1903stock",
+    "lugerartillery",
+    "mauserc96autopistol",
+})
+
 
 _EBX_DIR_INDEX_CACHE: dict[str, list[str]] = {}
 
@@ -827,14 +845,34 @@ class SkinRelocator:
                     )
                 )
 
+            # Check if this weapon class/key actually supports skin selection in BF1 UI
+            if wc in _SKIN_UNSUPPORTED_CLASSES or wk in _SKIN_UNSUPPORTED_WEAPONS:
+                cand.can_convert = False
+                cand.reason = "该武器在游戏内不支持选择皮肤（无外观选项）"
+                candidates.append(cand)
+                continue
+
             # Check stock weapon prerequisites
             w_ebx = find_base_ebx(base_dir, f"{prefix}/{wk}")
             if w_ebx:
                 cand.stock_weapon_ebx = f"{prefix}/{wk}"
 
-            # Find all customization EBXs for this weapon (using cached dir listing)
+            # Find customization EBXs that ACTUALLY have a selectable ID_P_CAT_SKIN slot (>= 2 entries:
+            # default + at least 1 selectable skin; weapons with <= 1 entry have no skin menu in BF1 UI).
             pfx_flat = prefix.replace("/", "__")
-            cand.stock_customizations = _glob_ebx_cached(ebx_dir, f"{pfx_flat}__{wk}_customization*.ebx")
+            raw_custs = _glob_ebx_cached(ebx_dir, f"{pfx_flat}__{wk}_customization*.ebx")
+            selectable_custs: list[str] = []
+            for cname in raw_custs:
+                cp = find_base_ebx(base_dir, cname)
+                if cp is None:
+                    continue
+                try:
+                    slot_info = _find_skin_slot_array_in_customization(cp.read_bytes())
+                except Exception:
+                    slot_info = None
+                if slot_info is not None and slot_info[1] >= 2:
+                    selectable_custs.append(cname)
+            cand.stock_customizations = selectable_custs
 
             # Find donor battlepack UnlockAsset & ObjectVariation 1P/3P
             u_matches = _glob_ebx_cached(ebx_dir, f"{pfx_flat}__u_{wk}_battlepacks_*.ebx")
@@ -854,7 +892,7 @@ class SkinRelocator:
             if not cand.stock_weapon_ebx:
                 missing.append("原版武器蓝图 EBX")
             if not cand.stock_customizations:
-                missing.append("武器定制表 *_customization")
+                missing.append("游戏内可选皮肤槽位（该武器无外观选项）")
             if not cand.donor_unlock_ebx:
                 missing.append("原版皮肤 UnlockAsset 模板")
             if not cand.donor_ov_1p_ebx:
