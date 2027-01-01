@@ -829,7 +829,23 @@ function renderTunerEditorPane(resetScroll = false) {
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length + swayModDirtyTotal;
       const isCgOpen = pq ? true : (Object.prototype.hasOwnProperty.call(openMap, `comp_${ci}`) ? openMap[`comp_${ci}`] : false);
       const isGunsway = cg.kind === "gunsway";
-      const cgTitle = isGunsway ? "🎯 后座与扩散" : "🧩 附属子项参数";
+      const _gsLeaf = (cg.asset || "").split("/").pop().toLowerCase();
+      let _gsTag = "";
+      if (isGunsway) {
+        if (/_slug(?:$|_)/.test(_gsLeaf)) _gsTag = " · 独头弹";
+        else if (/_bipod(?:$|_)/.test(_gsLeaf)) _gsTag = " · 脚架";
+        else if (/_trench(?:$|_)/.test(_gsLeaf)) _gsTag = " · 壕沟";
+        else if (/_storm(?:$|_)/.test(_gsLeaf)) _gsTag = " · 冲锋";
+        else if (/_optical(?:$|_)/.test(_gsLeaf)) _gsTag = " · 光学";
+        else if (/_factory(?:$|_)/.test(_gsLeaf)) _gsTag = " · 原厂";
+        else if (/_sniper(?:$|_)/.test(_gsLeaf)) _gsTag = " · 狙击手";
+        else if (/_carbine(?:$|_)/.test(_gsLeaf)) _gsTag = " · 卡宾";
+        else if (/_sweeper(?:$|_)/.test(_gsLeaf)) _gsTag = " · 扫荡";
+        else if (/_hunter(?:$|_)/.test(_gsLeaf)) _gsTag = " · 猎人";
+        else if (/_backbored(?:$|_)/.test(_gsLeaf)) _gsTag = " · 扩膛";
+        else if (/_experimental(?:$|_)/.test(_gsLeaf)) _gsTag = " · 实验";
+      }
+      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : "🧩 附属子项参数";
       const leafName = (cg.asset || "").split("/").pop();
       const cgRows = cflds.map(f => {
         const curVal = _getTunerPendingVal(cg.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;

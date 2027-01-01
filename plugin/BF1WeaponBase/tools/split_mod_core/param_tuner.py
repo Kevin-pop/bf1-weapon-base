@@ -772,8 +772,10 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("gewehr_98", "Gewehr 98"),
     ("gewehrm95", "Gewehr M.95"),
     ("gewehr_m95", "Gewehr M.95"),
+    ("steyrmanm1895", "Gewehr M.95"),
     ("russian1895", "Russian 1895"),
     ("winchester1895", "Russian 1895"),
+    ("winchesterm1895", "Russian 1895"),
     ("m1903", "M1903"),
     ("springfield", "M1903"),
     ("martinihenry", "馬提尼·亨利步槍"),
@@ -797,6 +799,7 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("m1911", "M1911"),
     ("colt1911", "M1911"),
     ("webley", "自動左輪手槍"),
+    ("webfosautorev", "自動左輪手槍"),
     ("autorevolver", "自動左輪手槍"),
     ("no3revolver", "3 號左輪手槍"),
     ("gasser", "加塞 M1870 左輪手槍"),
@@ -864,6 +867,10 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("motorcycle", "摩托車"),
     ("fighter", "戰鬥機"),
     ("attackplane", "攻擊機"),
+    ("rumpler", "魯普勒 C.I 攻擊機"),
+    ("salmson", "薩姆森 2 攻擊機"),
+    ("bristol", "布里斯托 F2.B 攻擊機"),
+    ("halberstadt", "哈爾伯施塔特 CL.II 攻擊機"),
     ("bomber", "轟炸機"),
     ("heavybomber", "重型轟炸機"),
     ("airship", "飛船（巨獸）"),
@@ -1864,10 +1871,23 @@ def inspect_weapon_optic_slots(
                                 wmd_slots.append((u_guid, gmap.get(u_guid), found_zlms))
 
     # Build named/mod optic slots FIRST (put BFV Reflex / named custom optics at top!)
+    # When SoldierWeaponData.WeaponModifierData has duplicate entries for the same UnlockAssetGuid,
+    # Frostbite applies them in order so the LAST entry wins; keep the last entry per unlock GUID.
+    dedup_wmd_slots: list[tuple[str, str | None, list[tuple[int, int]]]] = []
+    last_idx_by_guid: dict[str, int] = {}
+    for u_guid, unlock_name, zlm_pairs in wmd_slots:
+        if u_guid and u_guid in last_idx_by_guid:
+            dedup_wmd_slots[last_idx_by_guid[u_guid]] = (u_guid, unlock_name, zlm_pairs)
+        else:
+            if u_guid:
+                last_idx_by_guid[u_guid] = len(dedup_wmd_slots)
+            dedup_wmd_slots.append((u_guid, unlock_name, zlm_pairs))
+
     named_slots: list[dict[str, Any]] = []
     other_wmd_slots: list[dict[str, Any]] = []
+    seen_slot_keys: set[tuple[str, int | None, int | None]] = set()
     slot_counter = 0
-    for u_guid, unlock_name, zlm_pairs in wmd_slots:
+    for u_guid, unlock_name, zlm_pairs in dedup_wmd_slots:
         slot_hip = None
         slot_ads = None
         for zl_index, z_idx in zlm_pairs:
@@ -1882,6 +1902,14 @@ def inspect_weapon_optic_slots(
                 slot_ads = blk
         if slot_ads is None and slot_hip is None:
             continue
+        dedup_key = (
+            u_guid,
+            slot_ads["inst_idx"] if slot_ads else None,
+            slot_hip["inst_idx"] if slot_hip else None,
+        )
+        if dedup_key in seen_slot_keys:
+            continue
+        seen_slot_keys.add(dedup_key)
         slot_counter += 1
         rfov_hint = slot_ads.get("render_fov") if slot_ads else (slot_hip.get("render_fov") if slot_hip else None)
         label = _friendly_optic_slot_name(unlock_name, rfov_hint, slot_counter)
@@ -2016,6 +2044,7 @@ _SKIP_PATH_FRAGMENTS = (
     "/bundling/", "/silencer/", "/bipod/", "/bayonet/", "/optics/",
     "/sights/", "/scopes/", "/camos/", "/networkregistry/", "/shared/",
     "/common/textures/", "/common/meshes/", "/common/materials/",
+    "/artassets/", "/characters/", "/gameplay/input/", "/blueprintbundles/",
 )
 
 _SKIP_STEM_PREFIXES = (
@@ -2140,6 +2169,10 @@ _SKIP_AI_AND_NOISE_TOKENS = (
     "_reticle", "_hud", "_icon", "_part_", "_attachment",
     "_silencer", "_buckhorn", "_radium", "_lattey", "_reflex",
     "_float_lense", "_iron_", "_aa_sight",
+    # Non-tunable unlock/pickup/variation/widget/mesh-pivot/VFX noise across all categories
+    "_multiunlock", "_pickup", "_proxypickup", "_objectvariations", "_areawidget",
+    "npxasset", "weathering", "_pivot", "longhguard", "_hguard", "_deployed_",
+    "_arc_", "_graph", "_exhaust", "_departure", "_impact", "speedmodifier",
 )
 
 _VEHICLE_KEYWORDS = (
@@ -2169,10 +2202,13 @@ def _is_experience_tunable_asset(asset_name: str, category: str, *, is_from_mod:
         return False
     if "networkregistry" in stem or "meshvariation" in stem or "bundling" in padded:
         return False
-    # For maps/vehicles, only keep real gameplay vehicle configs or multiplayer gamemode configs
-    if category == "maps_vehicles" and "/levels/" in padded:
-        if not any(k in low for k in ("gamemode", "spawner", "conquest", "operations", "rush", "domination", "tdm", "behemoth")):
+    # For maps/vehicles, skip standalone visual environment DoF files and keep only real vehicle/gamemode configs
+    if category == "maps_vehicles":
+        if stem.startswith("ve_"):
             return False
+        if "/levels/" in padded:
+            if not any(k in low for k in ("gamemode", "spawner", "conquest", "operations", "rush", "domination", "tdm", "behemoth")):
+                return False
     # For vanilla game base files, require a recognized BF1 Traditional Chinese player item
     # so the list stays clean (~hundreds of real items instead of 8,000+ obscure internal files)
     if not is_from_mod and not _match_bf1_zh_item(asset_name):
@@ -2183,6 +2219,9 @@ def _is_experience_tunable_asset(asset_name: str, category: str, *, is_from_mod:
 def _classify_ebx_category(asset_name: str) -> str:
     low = asset_name.lower().replace("\\", "/")
     padded = "/" + low.strip("/") + "/"
+    # 0. Tanker/pilot personal weapons under gameplay/weapons/vehiclekits/ belong to weapons (not vehicles!)
+    if "/weapons/vehiclekits/" in padded:
+        return "weapons"
     # 1. Vehicles & Maps FIRST (so tank/plane/fieldgun weapons don't get misfiled as infantry weapons!)
     if "/levels/" in padded or any(k in padded for k in _VEHICLE_KEYWORDS):
         # Exception: anti-tank infantry weapons/gadgets belong to gadgets or weapons
