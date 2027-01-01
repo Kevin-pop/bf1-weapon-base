@@ -1123,6 +1123,24 @@ def fuse_mods(
                     "bytes": size,
                 })
 
+        # Always detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod)
+        # MUST run inside `with tempfile.TemporaryDirectory() as td:` while staged .fbmod files still exist!
+        tuning_suggestions: list[dict] = []
+        try:
+            all_stage_readers = [
+                rdr for st in staged_sources for rdr in st["readers_by_bucket"].values()
+            ]
+            tuning_suggestions = _collect_rof_tuning_suggestions(
+                all_stage_readers,
+                by_key,
+                base_dir,
+                merged_regular_ebx=merged_regular_ebx,
+            )
+            if tuning_suggestions:
+                _log(f"检测到 {len(tuning_suggestions)} 把武器射速相对原版有变动，已开放按镜子槽位调优。")
+        except Exception as _te:
+            _log(f"  [提示] 射速变动扫描跳过: {_te}")
+
     mode_label = "7 类分包融合" if split_categories else "直合总包融合"
     policy_label = "整包隔离" if policy == "whole_mod" else "尝试强行融合"
     if conflict_sources:
@@ -1138,23 +1156,6 @@ def fuse_mods(
         + conflict_tail
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
-
-    # Always detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod)
-    tuning_suggestions: list[dict] = []
-    try:
-        all_stage_readers = [
-            rdr for st in staged_sources for rdr in st["readers_by_bucket"].values()
-        ]
-        tuning_suggestions = _collect_rof_tuning_suggestions(
-            all_stage_readers,
-            by_key,
-            base_dir,
-            merged_regular_ebx=merged_regular_ebx,
-        )
-        if tuning_suggestions:
-            _log(f"检测到 {len(tuning_suggestions)} 把武器射速相对原版有变动，已开放按镜子槽位调优。")
-    except Exception as _te:
-        _log(f"  [提示] 射速变动扫描跳过: {_te}")
 
     decisions_exported_str: str | None = None
     if decision_collector is not None and export_decisions_path is not None:
