@@ -134,6 +134,9 @@ class TestSkinRelocator(unittest.TestCase):
                 loc_names,
                 {"localization/fs_zh_loc", "localization/fs_wc_loc", "localization/fs_us_loc"},
             )
+            table_names = {r["name"].lower() for r in out_rd.records if r["handler"] == H_TABLE}
+            self.assertIn("gameplay/weapons/bundling/weaponsbundlecommon_networkregistry_win32", table_names)
+            self.assertIn("levels/frontend/soldierpresentationsublevel_networkregistry_win32", table_names)
 
     def test_patch_weapon_ebx_add_skins_idempotent_and_multi(self) -> None:
         wp = BASE_DIR / "ebx" / "gameplay__weapons__smg__berettam1918__berettam1918.ebx"

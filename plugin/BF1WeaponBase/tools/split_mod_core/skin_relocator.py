@@ -1289,6 +1289,26 @@ class SkinRelocator:
                     )
                 )
 
+        # 5b. Register UnlockAsset in both Weapon & Frontend NetworkRegistries
+        # Without NetworkRegistry entries, BF1 CustomizationUI / game runtime skips the new UnlockAsset.
+        for nr_name in (
+            "gameplay/weapons/bundling/weaponsbundlecommon_networkregistry_win32",
+            "levels/frontend/soldierpresentationsublevel_networkregistry_win32",
+        ):
+            nr_path = find_base_ebx(base_dir, nr_name)
+            if nr_path is None:
+                continue
+            nr_e = parse_ebx(nr_path.read_bytes())
+            if len(nr_e["arrays"]) > 1:
+                nr_cnt = nr_e["arrays"][1][1]
+                handler_specs.append(
+                    make_table_handler_spec(
+                        nr_name,
+                        owner,
+                        [f"refs=1,{nr_cnt},{unlock_ref_hex}"],
+                    )
+                )
+
         # 6. Register UI metadata & localization
         name_sid = f"ID_P_SKIN_NAME_{debug_id}"
         desc_sid = f"ID_P_SKIN_DESC_{debug_id}"
