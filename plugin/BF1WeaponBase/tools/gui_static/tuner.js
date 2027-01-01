@@ -677,14 +677,17 @@ function _renderWeaponQuickWorkbenchHtml(d) {
     const infItems = catalog.filter(x => x.where === "w");
     const vehItems = catalog.filter(x => x.where === "v");
     const origPellets = Number(f["Shot.NumberOfBulletsPerShell"] || 1);
+    const projModBadge = proj.mod_changed
+      ? `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:4px;" title="原版弹体：${esc(proj.base_name || proj.base_hex || "")}">${globalItemLang === "en" ? "Mod swapped" : (globalItemLang === "zh_tw" ? "Mod 已換彈體" : "Mod 已换弹体")}</span>`
+      : "";
     cards.push(`
-      <div class="tuner-quick-card ${isProjDirty ? "is-dirty" : ""}">
+      <div class="tuner-quick-card ${isProjDirty ? "is-dirty" : ""}" style="${proj.mod_changed && !isProjDirty ? "border-color:#f59e0b;background:#fffdf5;" : ""}">
         <div class="tuner-quick-head">
-          <span>🚀 弹体替换（无需改地址）</span>
+          <span>🚀 弹体替换（无需改地址）${projModBadge}</span>
           ${isProjDirty ? `<button type="button" style="padding:1px 7px;font-size:10.5px;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" onclick="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, '')">↺ 恢复原装</button>` : `<span class="muted" style="font-size:11px;font-weight:500;">导入槽 #${proj.import_idx}</span>`}
         </div>
         <select style="width:100%;font-size:12px;padding:4px 7px;${isProjDirty ? "border-color:#2563eb;background:#eff6ff;font-weight:600;" : ""}" onchange="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, this.value)">
-          <option value="" ${!isProjDirty ? "selected" : ""}>原装弹体：${esc(proj.current_name)}</option>
+          <option value="" ${!isProjDirty ? "selected" : ""}>${proj.mod_changed ? "当前 Mod 弹体" : "原装弹体"}：${esc(proj.current_name)}</option>
           <optgroup label="步兵支援（全地图可用，无需载具包）">
             ${infItems.map(it => `<option value="${esc(it.id)}" ${curHex === it.id ? "selected" : ""}>${esc(it.name)}</option>`).join("")}
           </optgroup>
@@ -692,6 +695,7 @@ function _renderWeaponQuickWorkbenchHtml(d) {
             ${vehItems.map(it => `<option value="${esc(it.id)}" ${curHex === it.id ? "selected" : ""}>${esc(it.name)}</option>`).join("")}
           </optgroup>
         </select>
+        ${proj.mod_changed ? `<div style="font-size:11px;color:#92400e;">原版弹体：<code>${esc(proj.base_name || proj.base_hex || "")}</code></div>` : ""}
         <div class="muted" style="font-size:11px;line-height:1.35;">${origPellets > 1 ? `检测到霰弹枪（原 ${origPellets} 颗弹丸），换装特殊弹体时将自动设为 1 发防闪退。` : "直接替换 Shot.ProjectileData 导入 GUID，导出 .fbmod 后全图生效。"}</div>
       </div>`);
   }
@@ -1024,9 +1028,11 @@ function renderTunerEditorPane(resetScroll = false) {
   if (mm && mm.title) {
     const verStr = mm.version ? ` v${esc(mm.version)}` : "";
     const authStr = mm.author ? ` · ${globalItemLang === "en" ? "by " : "作者："}${esc(mm.author)}` : "";
-    const originPrefix = d.has_base
-      ? (globalItemLang === "en" ? "Mod Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋原版：" : "Mod 覆盖原版："))
-      : (globalItemLang === "en" ? "Mod Added:" : (globalItemLang === "zh_tw" ? "Mod 新增資產：" : "Mod 新增资产："));
+    const originPrefix = d.mod_via_companion
+      ? (globalItemLang === "en" ? "Mod Companion Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋附屬文件：" : "Mod 覆盖附属文件："))
+      : (d.has_base
+        ? (globalItemLang === "en" ? "Mod Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋原版：" : "Mod 覆盖原版："))
+        : (globalItemLang === "en" ? "Mod Added:" : (globalItemLang === "zh_tw" ? "Mod 新增資產：" : "Mod 新增资产：")));
     const descFold = mm.description
       ? `<details style="margin-top:3px;"><summary style="cursor:pointer;font-size:11px;color:#4338ca;">${globalItemLang === "en" ? "Show Mod Description" : (globalItemLang === "zh_tw" ? "展開 Mod 簡介" : "展开 Mod 简介")}</summary><div style="font-size:11px;color:#475569;margin-top:3px;white-space:pre-wrap;line-height:1.4;">${esc(mm.description)}</div></details>`
       : "";
@@ -1346,7 +1352,10 @@ function renderTunerEditorPane(resetScroll = false) {
       if (pq && !cflds.length && !swayModMatched) return;
       basicMatchCards += cflds.length + swayModMatched;
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length + swayModDirtyTotal;
-      const isCgOpen = pq ? true : (Object.prototype.hasOwnProperty.call(openMap, `comp_${ci}`) ? openMap[`comp_${ci}`] : false);
+      const cgModDiffCount = Number(cg.mod_diff_count || 0) || (cg.recommended_fields || []).filter(f => f.mod_changed).length;
+      const isCgOpen = (pq || onlyModDiff)
+        ? true
+        : (Object.prototype.hasOwnProperty.call(openMap, `comp_${ci}`) ? openMap[`comp_${ci}`] : (cgModDiffCount > 0));
       const isGunsway = cg.kind === "gunsway";
       const isBullet = cg.kind === "bullet";
       const _gsLeaf = (cg.asset || "").split("/").pop().toLowerCase();
@@ -1399,12 +1408,16 @@ function renderTunerEditorPane(resetScroll = false) {
             </div>
           </div>`;
       }).join("") + `</div>`;
+      const cgDiffPill = cgModDiffCount > 0
+        ? `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${globalItemLang === "en" ? `Mod diff (${cgModDiffCount})` : `Mod 改 ${cgModDiffCount} 项`}</span>`
+        : "";
       html += `
-        <details class="tuner-fold" data-tuner-detail="comp_${ci}" ${isCgOpen ? "open" : ""} style="background:#fff;border:1px solid ${cgModCount ? "#93c5fd" : (isSharedComp ? "#fcd34d" : "#e2e8f0")};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+        <details class="tuner-fold" data-tuner-detail="comp_${ci}" ${isCgOpen ? "open" : ""} style="background:#fff;border:1px solid ${cgModCount ? "#93c5fd" : (cgModDiffCount > 0 ? "#f59e0b" : (isSharedComp ? "#fcd34d" : "#e2e8f0"))};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
           <summary style="cursor:pointer;font-size:13px;font-weight:700;color:${isGunsway ? "#0f766e" : "#334155"};display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               <span class="tuner-caret">▸</span>
               <span>${cgTitle}</span>
+              ${cgDiffPill}
               ${sharedPill}
               <span class="muted" style="font-weight:400;font-size:11.5px;">(${esc(leafName)} · 共 ${cflds.length} 项${swayMods.length ? ` + ${swayMods.length} 组变种倍率` : ""}，点击展开)</span>
             </span>

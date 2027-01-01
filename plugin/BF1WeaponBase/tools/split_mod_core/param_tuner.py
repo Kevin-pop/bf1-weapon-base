@@ -4131,6 +4131,16 @@ def _fold_weapon_companions(
         comps = item.get("companion_assets")
         if not comps:
             continue
+        # If any folded companion (e.g. bullet/projectile/gunsway) was modified by a Mod,
+        # promote a vanilla parent weapon/gadget so Mod-only bullet tweaks are never buried under vanilla.
+        if item.get("source") == "vanilla":
+            for c in comps:
+                if c.get("source") in ("mod_override", "mod_added"):
+                    item["source"] = "mod_override"
+                    if c.get("source_mod") and c.get("source_mod") != "游戏本体":
+                        item["source_mod"] = c["source_mod"]
+                    item["mod_via_companion"] = True
+                    break
         for c in comps:
             c_low = str(c.get("asset") or "").lower()
             c["shared_by"] = list(comp_users.get(c_low, []))
@@ -4897,6 +4907,7 @@ def inspect_combined_ebx_params(
         c_eff_raw: bytes | None = None
         c_eff_name = c_asset
         c_src_mod = "游戏本体"
+        c_src_mod_meta: dict[str, str] | None = None
         for p, rdr in opened_mods:
             for rec in rdr.records:
                 if rec.get("kind") == "ebx" and str(rec.get("name", "")).lower() == c_low:
@@ -4907,6 +4918,15 @@ def inspect_combined_ebx_params(
                         c_eff_raw = cand
                         c_eff_name = str(rec["name"])
                         c_src_mod = p.name
+                        det = list(getattr(rdr, "details", []) or [])
+                        c_src_mod_meta = {
+                            "file": p.name,
+                            "title": (det[0] if len(det) > 0 else "").strip() or p.stem,
+                            "author": (det[1] if len(det) > 1 else "").strip(),
+                            "category": (det[2] if len(det) > 2 else "").strip(),
+                            "version": (det[3] if len(det) > 3 else "").strip(),
+                            "description": (det[4] if len(det) > 4 else "").strip(),
+                        }
                     break
         if c_eff_raw is None:
             c_eff_raw = c_base_raw
@@ -4928,6 +4948,7 @@ def inspect_combined_ebx_params(
                     guid_to_name=gmap,
                     opened_mods=opened_mods,
                 )
+            c_diff_count = int(c_info.get("mod_diff_count") or 0)
             comp_groups.append({
                 "asset": c_eff_name,
                 "kind": c_kind,
@@ -4935,6 +4956,8 @@ def inspect_combined_ebx_params(
                 "label_tw": c_info.get("label_tw") or _friendly_weapon_name(c_eff_name, simplified=False),
                 "label_en": c_info.get("label_en") or _friendly_weapon_name_en(c_eff_name),
                 "source_mod": c_src_mod,
+                "source_mod_meta": c_src_mod_meta,
+                "mod_diff_count": c_diff_count,
                 "shared_by": c_shared_by,
                 "recommended_fields": c_info.get("recommended_fields") or [],
                 "sway_variant_mods": sway_variant_mods,
@@ -4944,21 +4967,45 @@ def inspect_combined_ebx_params(
             continue
 
     info["companion_groups"] = comp_groups
+    # Promote parent weapon's Mod origin info when only a folded companion (e.g. bullet/gunsway) was modified by a Mod
+    if info.get("source_mod") == "游戏本体" or not info.get("source_mod_meta"):
+        for cg in comp_groups:
+            if cg.get("source_mod") and cg.get("source_mod") != "游戏本体":
+                info["source_mod"] = cg["source_mod"]
+                if cg.get("source_mod_meta"):
+                    info["source_mod_meta"] = cg["source_mod_meta"]
+                info["mod_via_companion"] = True
+                break
     # Recompute capability tags with folded companions included (e.g. bullet/explosion stats)
     caps_all = _build_asset_capability_summary(info, comp_groups)
     info["capability_tags_zh"] = caps_all["zh"]
     info["capability_tags_tw"] = caps_all["zh_tw"]
     info["capability_tags_en"] = caps_all["en"]
     info["mod_diff_count"] = int(info.get("mod_diff_count") or 0) + sum(
-        sum(int(inst.get("mod_diff_count") or 0) for inst in (cg.get("all_instances") or []))
-        for cg in comp_groups
+        int(cg.get("mod_diff_count") or 0) for cg in comp_groups
     )
+    r_guids_qc = reach.get("reachable_guids") if reach.get("has_customization") else None
     qc = inspect_weapon_quick_controls(
         effective_raw,
-        reachable_guids=reach.get("reachable_guids") if reach.get("has_customization") else None,
+        reachable_guids=r_guids_qc,
         guid_to_name=gmap,
     )
     if qc is not None:
+        # Include Shot.ProjectileData import swap in Mod Diff tracking
+        if qc.get("projectile") and base_raw is not None and base_raw != effective_raw:
+            base_qc = inspect_weapon_quick_controls(
+                base_raw,
+                reachable_guids=r_guids_qc,
+                guid_to_name=gmap,
+            )
+            if base_qc and base_qc.get("projectile"):
+                cur_hex = str(qc["projectile"].get("current_hex") or "").lower()
+                base_hex = str(base_qc["projectile"].get("current_hex") or "").lower()
+                if cur_hex and base_hex and cur_hex != base_hex:
+                    qc["projectile"]["mod_changed"] = True
+                    qc["projectile"]["base_hex"] = base_hex
+                    qc["projectile"]["base_name"] = base_qc["projectile"].get("current_name") or (base_hex[:10] + "…")
+                    info["mod_diff_count"] = int(info.get("mod_diff_count") or 0) + 1
         info["quick_controls"] = qc
         info["projectile_catalog"] = _PROJECTILE_SWAP_CATALOG
     return info

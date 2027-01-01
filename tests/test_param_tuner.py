@@ -640,6 +640,128 @@ class ParamTunerPipelineTests(unittest.TestCase):
         self.assertTrue(any("60 發" in t for t in info["capability_tags_tw"]))
         self.assertTrue(any("60 rds" in t for t in info["capability_tags_en"]))
 
+    def test_companion_mod_promotes_parent_weapon_and_projectile_swap_counts_in_mod_diff(self) -> None:
+        from split_mod_core.binary_io import encode_cas, write_fbmod_streaming
+
+        # 1. _fold_weapon_companions promotes vanilla parent when bullet companion is Mod-modified
+        bullet_guid = uuid.uuid4().bytes_le
+        bullet_raw = _build_minimal_root_ebx("BulletEntityData", file_guid=bullet_guid)
+        imp = bullet_guid + uuid.uuid4().bytes_le
+        w_raw = _build_minimal_root_ebx("SoldierWeaponData", imports=[imp])
+        b_path = "gameplay/weapons/sidearms/kolibri/kolibri_bullet"
+        w_path = "gameplay/weapons/sidearms/kolibri/kolibri"
+        by_asset = {
+            b_path: {
+                "asset": b_path,
+                "category": "weapons",
+                "label": "弹药 · 蜂鸟",
+                "source": "mod_override",
+                "source_mod": "KolibriMegaBullet.fbmod",
+            },
+            w_path: {
+                "asset": w_path,
+                "category": "weapons",
+                "label": "蜂鸟手枪 (Kolibri)",
+                "source": "vanilla",
+                "source_mod": "游戏本体",
+            },
+        }
+        pt._fold_weapon_companions(by_asset, mod_ebx_raw={b_path: bullet_raw, w_path: w_raw})
+        self.assertNotIn(b_path, by_asset)
+        self.assertEqual(by_asset[w_path]["source"], "mod_override")
+        self.assertEqual(by_asset[w_path]["source_mod"], "KolibriMegaBullet.fbmod")
+        self.assertTrue(by_asset[w_path].get("mod_via_companion"))
+
+        # 2. inspect_combined_ebx_params promotes companion Mod metadata & counts Shot.ProjectileData swap in mod_diff_count
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base_dir = root / "base"
+            base_dir.mkdir()
+
+            # Create vanilla weapon & companion bullet in base_dir
+            base_w = _build_synthetic_weapon_ebx(base_rof=450.0, base_fire_logic_type=0, base_mag_cap=8)
+            # Also build a bullet-like EBX using FiringFunctionData scalar diff (rate 450 -> 900)
+            base_b = _build_synthetic_weapon_ebx(base_rof=100.0, base_fire_logic_type=0, base_mag_cap=8)
+            mod_b = _build_synthetic_weapon_ebx(base_rof=999.0, base_fire_logic_type=0, base_mag_cap=8)
+
+            w_file = base_dir / "gameplay" / "weapons" / "sidearms" / "kolibri" / "kolibri.ebx"
+            b_file = base_dir / "gameplay" / "weapons" / "sidearms" / "kolibri" / "kolibri_bullet.ebx"
+            w_file.parent.mkdir(parents=True, exist_ok=True)
+            w_file.write_bytes(base_w)
+            b_file.write_bytes(base_b)
+
+            # Build a .fbmod that ONLY overrides the companion bullet
+            mod_path = root / "KolibriMegaBullet.fbmod"
+            cas_b = encode_cas(mod_b)
+            write_fbmod_streaming(
+                mod_path,
+                profile="bf1",
+                head=1,
+                details=["Kolibri Mega Bullet", "Tester", "Weapons", "1.0", "Buffs Kolibri bullet.", ""],
+                specs=[{
+                    "kind": "ebx",
+                    "name": b_path,
+                    "size": len(mod_b),
+                    "flags": 0,
+                    "handler": 0,
+                    "sha1": b"\x01" * 20,
+                    "payload_bytes": cas_b,
+                }],
+            )
+
+            info = pt.inspect_combined_ebx_params(
+                w_path,
+                base_dir=base_dir,
+                mod_paths=[mod_path],
+                companion_assets=[{"asset": b_path, "kind": "bullet"}],
+            )
+            self.assertEqual(info["source_mod"], "KolibriMegaBullet.fbmod")
+            self.assertTrue(info.get("mod_via_companion"))
+            self.assertIsNotNone(info.get("source_mod_meta"))
+            self.assertEqual(info["source_mod_meta"]["title"], "Kolibri Mega Bullet")
+            self.assertGreaterEqual(info["mod_diff_count"], 1)
+            self.assertGreaterEqual(info["companion_groups"][0]["mod_diff_count"], 1)
+
+            # 3. Verify Shot.ProjectileData import swap counts in mod_diff_count (if real Martini EBX present)
+            martini = Path(r"D:\FrostyTool\BF1Resource\gameplay\weapons\singleaction\martinihenry\martinihenry.ebx")
+            if martini.is_file():
+                m_base = martini.read_bytes()
+                mqc = pt.inspect_weapon_quick_controls(m_base)
+                self.assertIsNotNone(mqc)
+                assert mqc is not None and mqc.get("projectile") is not None
+                imp_idx = int(mqc["projectile"]["import_idx"])
+                new_hex = pt._PROJECTILE_SWAP_CATALOG[0]["id"]
+                if new_hex.lower() == str(mqc["projectile"]["current_hex"]).lower():
+                    new_hex = pt._PROJECTILE_SWAP_CATALOG[1]["id"]
+                m_mod, cnt, _ = pt.apply_scalar_patches_to_ebx(
+                    m_base, [{"op": "replace_import", "import_idx": imp_idx, "value": new_hex}]
+                )
+                self.assertEqual(cnt, 1)
+                swap_mod_path = root / "MartiniSwap.fbmod"
+                m_asset = "gameplay/weapons/singleaction/martinihenry/martinihenry"
+                write_fbmod_streaming(
+                    swap_mod_path,
+                    profile="bf1",
+                    head=1,
+                    details=["Martini Swap", "Tester", "Weapons", "1.0", "Swaps projectile.", ""],
+                    specs=[{
+                        "kind": "ebx",
+                        "name": m_asset,
+                        "size": len(m_mod),
+                        "flags": 0,
+                        "handler": 0,
+                        "sha1": b"\x02" * 20,
+                        "payload_bytes": encode_cas(m_mod),
+                    }],
+                )
+                m_info = pt.inspect_combined_ebx_params(
+                    m_asset,
+                    base_dir=Path(r"D:\FrostyTool\BF1Resource"),
+                    mod_paths=[swap_mod_path],
+                )
+                self.assertTrue(m_info["quick_controls"]["projectile"].get("mod_changed"))
+                self.assertGreaterEqual(m_info["mod_diff_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
