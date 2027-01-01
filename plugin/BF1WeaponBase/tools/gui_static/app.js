@@ -2820,7 +2820,7 @@ function renderDecTuningSection() {
         </details>`;
     }).join("");
     return `
-      <details ${wi === 0 || w.needs_shake_attention ? "open" : ""} style="border:1px solid #bae6fd;border-radius:8px;padding:8px 10px;margin-top:8px;background:#f8fafc;">
+      <details style="border:1px solid #bae6fd;border-radius:8px;padding:8px 10px;margin-top:8px;background:#f8fafc;">
         <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong>${esc(w.weapon_label)}</strong>
           <code style="font-size:11.5px;color:#0369a1;">射速 ${esc(String(w.base_rof))} → ${esc(String(w.merged_rof))} RPM</code>
