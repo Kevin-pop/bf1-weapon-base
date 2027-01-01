@@ -2248,14 +2248,15 @@ def detect_rof_changed_weapon(
     if not base_rofs or not merged_rofs:
         return None
 
-    # Compare primary / max ROF and element-wise ROFs
+    # Compare primary / max ROF and sorted multiset of ROFs (Frosty Editor reorders EBX
+    # FiringFunctionData instances on save, so unsorted zip() causes false positives).
     changed = False
     base_main = max(base_rofs)
     merged_main = max(merged_rofs)
     if abs(merged_main - base_main) > 0.05:
         changed = True
     else:
-        for b, m in zip(base_rofs, merged_rofs):
+        for b, m in zip(sorted(base_rofs, reverse=True), sorted(merged_rofs, reverse=True)):
             if abs(m - b) > 0.05:
                 changed = True
                 base_main, merged_main = b, m
