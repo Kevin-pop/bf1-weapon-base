@@ -185,6 +185,24 @@ from split_mod_core.handlers import (
     parse_ant_schema,
 )
 from split_mod_core.splitter import _split_mod_multi, split_mod
+from split_mod_core.field_decisions import (
+    BatchRule,
+    DecisionCollector,
+    DecisionManifest,
+    EbxScalarCodec,
+    FieldConflictItem,
+    FieldDecisionResolver,
+    RecordConflictItem,
+)
+from split_mod_core.vehicle_relocator import (
+    AdditiveAuditReport,
+    EbxRelocationRewriter,
+    RelocationPlan,
+    RelocationResult,
+    VehicleRegistryMounter,
+    VehicleRelocator,
+    VehicleSubgraph,
+)
 
 
 def main() -> int:
@@ -206,6 +224,8 @@ def main() -> int:
     parser.add_argument("--fuse-name", default="Fused", help="Output filename prefix for --fuse mode")
     parser.add_argument("--split-categories", action="store_true", help="In --fuse mode, split outputs into 7 category packs instead of direct single master pack")
     parser.add_argument("--conflict-policy", choices=("asset", "whole_mod"), default="asset", help="Hard-conflict isolation mode in --fuse: 'asset' (force-fuse non-conflicting parts, isolate only conflicting assets) or 'whole_mod' (safest, isolate entire conflicting mod)")
+    parser.add_argument("--decisions", type=Path, help="Path to user-edited decisions.json to resolve field/record conflicts during --fuse")
+    parser.add_argument("--export-decisions", type=Path, help="Export unresolved field/record conflicts to a user-editable decisions.json during --fuse")
     parser.add_argument("--max-part-mb", type=int, default=0, help="Optional shard size cap in MB for --fuse mode (0 = unlimited)")
     parser.add_argument("--base-dir", dest="base_dir", type=Path, help="Directory with base game reference EBX/loc/ant/tex assets")
     parser.add_argument("--out-dir", type=Path, help="Output directory")
@@ -305,6 +325,8 @@ def main() -> int:
             log_cb=print,
             split_categories=args.split_categories,
             conflict_policy=args.conflict_policy,
+            decisions_path=args.decisions,
+            export_decisions_path=args.export_decisions,
         )
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)

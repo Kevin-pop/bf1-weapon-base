@@ -40,6 +40,8 @@
 !/tests/test_split_classify.py
 !/tests/split_mod_helpers.py
 !/tests/test_ant_diff.py
+!/tests/test_vehicle_relocator.py
+!/tests/test_field_decisions.py
 /plugin/BF1WeaponBase/bin/
 
 !/plugin/BF1WeaponBase/Compiler/*.cs

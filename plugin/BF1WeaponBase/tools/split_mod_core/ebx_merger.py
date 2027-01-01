@@ -6,10 +6,11 @@ only requires subclassing `EbxMergeStrategy` and registering it on `EBX_MERGER_R
 from __future__ import annotations
 
 import collections
-
 import struct
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
 from .constants import _EBX_ELEM_WIDTH, _EBX_SAFE_VALUE_WIDTHS
 from .ebx_codec import (
@@ -30,6 +31,15 @@ class EbxMergeContext:
     s_insts: list[tuple[int, int, str, int, int, bool]]
     s_guids: list[bytes | None]
     uniq_raws: list[bytes]
+    asset_name: str = ""
+    mod_names: tuple[str, ...] = ()
+    decision_resolver: Any = None
+    decision_collector: Any = None
+
+    def mod_label(self, idx: int) -> str:
+        if 0 <= idx < len(self.mod_names) and self.mod_names[idx]:
+            return self.mod_names[idx]
+        return f"mod_{idx}"
 
     @property
     def root_class(self) -> str:
@@ -80,15 +90,27 @@ class EbxMergerRegistry:
     def strategies(self) -> tuple[EbxMergeStrategy, ...]:
         return tuple(self._strategies)
 
-    def merge(self, stock_raw: bytes, mod_raws: list[bytes]) -> tuple[bytes | None, dict]:
+    def merge(
+        self,
+        stock_raw: bytes,
+        mod_raws: list[bytes],
+        *,
+        asset_name: str = "",
+        mod_names: list[str] | None = None,
+        decision_resolver: Any = None,
+        decision_collector: Any = None,
+    ) -> tuple[bytes | None, dict]:
         if not mod_raws:
             return None, {"status": "ebx_merge_error"}
         uniq_raws: list[bytes] = []
+        uniq_names: list[str] = []
         seen_raw: set[bytes] = set()
-        for r in mod_raws:
+        for idx, r in enumerate(mod_raws):
             if r not in seen_raw:
                 seen_raw.add(r)
                 uniq_raws.append(r)
+                nm = mod_names[idx] if (mod_names and idx < len(mod_names)) else f"mod_{idx}"
+                uniq_names.append(nm)
         if len(uniq_raws) == 1:
             return uniq_raws[0], {"status": "identical", "edits": 0}
 
@@ -105,6 +127,10 @@ class EbxMergerRegistry:
             s_insts=s_insts,
             s_guids=s_guids,
             uniq_raws=uniq_raws,
+            asset_name=asset_name,
+            mod_names=tuple(uniq_names),
+            decision_resolver=decision_resolver,
+            decision_collector=decision_collector,
         )
         last_stats: dict = {"status": "ebx_structural_conflict"}
         for strategy in self._strategies:
@@ -400,6 +426,8 @@ def _ebx_try_semantic_three_way_merge(
     s_insts: list[tuple[int, int, str, int, int, bool]],
     s_guids: list[bytes | None],
     uniq_raws: list[bytes],
+    *,
+    ctx: EbxMergeContext | None = None,
 ) -> tuple[bytes | None, dict]:
     """Semantic (name-based) 3-way EBX merge for Frosty-resaved assets.
 
@@ -440,13 +468,19 @@ def _ebx_try_semantic_three_way_merge(
     base_import_idx: dict[bytes, int] = {imp: i for i, imp in enumerate(base["imports"])}
     extra_imports: list[bytes] = []
     byte_edits: dict[tuple[str, int], int] = {}
+    scalar_edits: dict[tuple[str, int, int], dict[str, Any]] = {}
     field_edit_count = 0
+    decisions_applied = 0
+    base_label = ctx.mod_label(base_idx) if ctx is not None else f"mod_{base_idx}"
 
     for o_idx in other_indices:
         m, m_classes, m_insts, m_guids = parsed_mods[o_idx]
+        m_label = ctx.mod_label(o_idx) if ctx is not None else f"mod_{o_idx}"
         s_to_m = _ebx_map_by_name(stock, s_classes, s_insts, s_guids, m, m_classes, m_insts, m_guids)
         abort_reason: str | None = None
         mod_edits: list[tuple[str, int, bytes]] = []
+        cur_inst_idx = 0
+        cur_inst_guid = ""
 
         def _walk(
             sec: str,
@@ -468,6 +502,7 @@ def _ebx_try_semantic_three_way_merge(
             b_buf = base["objs"] if sec == "objs" else base["body"]
             mf_map = {f[0]: f for f in m_classes[mc_idx]["fields"]}
             bf_map = {f[0]: f for f in b_classes[bc_idx]["fields"]}
+            cname = s_classes[sc_idx]["name"]
 
             for fname, sft, sfcls, sfdo in s_classes[sc_idx]["fields"]:
                 if abort_reason is not None:
@@ -494,10 +529,22 @@ def _ebx_try_semantic_three_way_merge(
                         mv = m_buf[mo:mo + w]
                         bv = b_buf[bo:bo + w]
                         if mv != sv:
-                            if bv != sv and bv != mv:
-                                abort_reason = "ebx_field_conflict"
-                                return
-                            mod_edits.append((sec, bo, mv))
+                            skey = (sec, bo, w)
+                            entry = scalar_edits.get(skey)
+                            if entry is None:
+                                entry = {
+                                    "class_name": cname,
+                                    "instance_index": cur_inst_idx,
+                                    "instance_guid": cur_inst_guid,
+                                    "field_name": fname,
+                                    "field_type": st,
+                                    "sv": sv,
+                                    "candidates": {},
+                                }
+                                if bv != sv:
+                                    entry["candidates"][base_label] = bv
+                                scalar_edits[skey] = entry
+                            entry["candidates"][m_label] = mv
                 elif st == 3:
                     if 0 <= so <= len(s_buf) - 4 and 0 <= mo <= len(m_buf) - 4 and 0 <= bo <= len(b_buf) - 4:
                         sp = struct.unpack_from("<I", s_buf, so)[0]
@@ -577,6 +624,9 @@ def _ebx_try_semantic_three_way_merge(
             mx = s_to_m.get(sx)
             bx = s_to_b.get(sx)
             if mx is not None and bx is not None:
+                cur_inst_idx = sx
+                g_b = s_guids[sx]
+                cur_inst_guid = str(uuid.UUID(bytes_le=g_b)) if g_b else ""
                 _walk("objs", ins[1], m_insts[mx][1], b_insts[bx][1], ins[3], m_insts[mx][3], b_insts[bx][3], 0)
                 if abort_reason is not None:
                     return None, {"status": abort_reason}
@@ -589,6 +639,48 @@ def _ebx_try_semantic_three_way_merge(
                 if prev is not None and prev != bv:
                     return None, {"status": "ebx_field_conflict"}
                 byte_edits[key] = bv
+
+    unresolved_conflicts = 0
+    for (sec, bo, _w), entry in scalar_edits.items():
+        cands: dict[str, bytes] = entry["candidates"]
+        uniq_vals = list(dict.fromkeys(cands.values()))
+        if len(uniq_vals) == 1:
+            chosen = uniq_vals[0]
+        else:
+            if ctx is not None and ctx.decision_collector is not None:
+                ctx.decision_collector.add_field_conflict(
+                    asset=ctx.asset_name,
+                    class_name=entry["class_name"],
+                    field_name=entry["field_name"],
+                    field_type=entry["field_type"],
+                    base_raw=entry["sv"],
+                    mod_raws=cands,
+                    instance_index=entry["instance_index"],
+                    instance_guid=entry["instance_guid"],
+                )
+            chosen = None
+            if ctx is not None and ctx.decision_resolver is not None:
+                chosen, _src = ctx.decision_resolver.resolve_field(
+                    asset=ctx.asset_name,
+                    class_name=entry["class_name"],
+                    field_name=entry["field_name"],
+                    field_type=entry["field_type"],
+                    base_raw=entry["sv"],
+                    mod_raws=cands,
+                    instance_index=entry["instance_index"],
+                    instance_guid=entry["instance_guid"],
+                )
+                if chosen is not None:
+                    decisions_applied += 1
+            if chosen is None:
+                unresolved_conflicts += 1
+                continue
+        field_edit_count += 1
+        for i, bv in enumerate(chosen):
+            byte_edits[(sec, bo + i)] = bv
+
+    if unresolved_conflicts > 0:
+        return None, {"status": "ebx_field_conflict", "field_conflicts": unresolved_conflicts}
 
     merged_objs = bytearray(base["objs"])
     merged_body = bytearray(base["body"])
@@ -626,6 +718,8 @@ def _ebx_try_semantic_three_way_merge(
         "edits": field_edit_count,
         "bytes_patched": len(byte_edits),
     }
+    if decisions_applied:
+        stats["decisions_applied"] = decisions_applied
     if extra_imports:
         stats["imports_added"] = len(extra_imports)
     return merged_raw, stats
@@ -1219,9 +1313,11 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
         return None, {"status": "ebx_structural_conflict"}
 
     if len(structural_indices) == 1:
-        base, _, b_insts = parsed_mods[structural_indices[0]]
+        base_mod_idx: int | None = structural_indices[0]
+        base, _, b_insts = parsed_mods[base_mod_idx]
         merge_mode = "additive+inplace"
     else:
+        base_mod_idx = None
         base, b_insts = stock, s_insts
         merge_mode = "inplace+inplace"
 
@@ -1231,10 +1327,14 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
 
     # Collected merged byte edits on base["objs"] and base["body"]
     byte_edits: dict[tuple[str, int], int] = {}
+    scalar_edits: dict[tuple[str, int, int], dict[str, Any]] = {}
     field_edit_count = 0
+    decisions_applied = 0
+    base_mod_label = ctx.mod_label(base_mod_idx) if base_mod_idx is not None else ""
 
     for m_idx in inplace_indices:
         m = parsed_mods[m_idx][0]
+        m_label = ctx.mod_label(m_idx)
         if m["raw"] == stock["raw"]:
             continue
 
@@ -1249,6 +1349,9 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
         explained_body: set[int] = set()
         mod_edits: list[tuple[str, int, bytes]] = []
         abort_reason: str | None = None
+        cur_inst_idx = 0
+        cur_inst_guid = ""
+        cur_class_name = ""
 
         def _record_edit(sec: str, s_off: int, b_off: int, new_bytes: bytes) -> None:
             w = len(new_bytes)
@@ -1293,11 +1396,27 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
                 if b_off is None or b_off < 0 or b_off + w > len(b_buf):
                     abort_reason = "ebx_structural_conflict"
                     return
+                if sec == "objs":
+                    explained_objs.update(range(s_off, s_off + w))
+                else:
+                    explained_body.update(range(s_off, s_off + w))
                 bv = b_buf[b_off:b_off + w]
-                if bv != sv and bv != mv:
-                    abort_reason = "ebx_field_conflict"
-                    return
-                _record_edit(sec, s_off, b_off, mv)
+                skey = (sec, b_off, w)
+                entry = scalar_edits.get(skey)
+                if entry is None:
+                    entry = {
+                        "class_name": cur_class_name,
+                        "instance_index": cur_inst_idx,
+                        "instance_guid": cur_inst_guid,
+                        "field_name": fname,
+                        "field_type": ftype,
+                        "sv": sv,
+                        "candidates": {},
+                    }
+                    if base_mod_idx is not None and bv != sv:
+                        entry["candidates"][base_mod_label] = bv
+                    scalar_edits[skey] = entry
+                entry["candidates"][m_label] = mv
                 return
 
             if ftype == 3:  # Pointer (4B)
@@ -1407,20 +1526,28 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
                         return
 
         def _walk_struct(sec: str, cidx: int, s_base: int, b_base: int | None, depth: int) -> None:
+            nonlocal cur_class_name
             if abort_reason is not None or depth > 32 or cidx < 0 or cidx >= len(s_classes):
                 return
+            prev_cname = cur_class_name
+            cur_class_name = s_classes[cidx]["name"]
             for fname, ft, fcls, fdo in s_classes[cidx]["fields"]:
                 if fname == "$":
                     _walk_struct(sec, fcls, s_base, b_base, depth + 1)
                 else:
                     _walk_field(sec, fname, ft, fcls, s_base + fdo, (b_base + fdo) if b_base is not None else None, depth)
                 if abort_reason is not None:
+                    cur_class_name = prev_cname
                     return
+            cur_class_name = prev_cname
 
         for s_idx, inst in enumerate(s_insts):
             _, cidx, _, s_fbase, _, _ = inst
             b_idx = s_to_b.get(s_idx)
             b_fbase = b_insts[b_idx][3] if b_idx is not None else None
+            cur_inst_idx = s_idx
+            g_b = s_guids[s_idx]
+            cur_inst_guid = str(uuid.UUID(bytes_le=g_b)) if g_b else ""
             _walk_struct("objs", cidx, s_fbase, b_fbase, 0)
             if abort_reason is not None:
                 return None, {"status": abort_reason}
@@ -1438,6 +1565,48 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
                     return None, {"status": "ebx_field_conflict"}
                 byte_edits[key] = bv
 
+    unresolved_conflicts = 0
+    for (sec, bo, _w), entry in scalar_edits.items():
+        cands: dict[str, bytes] = entry["candidates"]
+        uniq_vals = list(dict.fromkeys(cands.values()))
+        if len(uniq_vals) == 1:
+            chosen = uniq_vals[0]
+        else:
+            if ctx.decision_collector is not None:
+                ctx.decision_collector.add_field_conflict(
+                    asset=ctx.asset_name,
+                    class_name=entry["class_name"],
+                    field_name=entry["field_name"],
+                    field_type=entry["field_type"],
+                    base_raw=entry["sv"],
+                    mod_raws=cands,
+                    instance_index=entry["instance_index"],
+                    instance_guid=entry["instance_guid"],
+                )
+            chosen = None
+            if ctx.decision_resolver is not None:
+                chosen, _src = ctx.decision_resolver.resolve_field(
+                    asset=ctx.asset_name,
+                    class_name=entry["class_name"],
+                    field_name=entry["field_name"],
+                    field_type=entry["field_type"],
+                    base_raw=entry["sv"],
+                    mod_raws=cands,
+                    instance_index=entry["instance_index"],
+                    instance_guid=entry["instance_guid"],
+                )
+                if chosen is not None:
+                    decisions_applied += 1
+            if chosen is None:
+                unresolved_conflicts += 1
+                continue
+        field_edit_count += 1
+        for i, bv in enumerate(chosen):
+            byte_edits[(sec, bo + i)] = bv
+
+    if unresolved_conflicts > 0:
+        return None, {"status": "ebx_field_conflict", "field_conflicts": unresolved_conflicts}
+
     merged_objs = bytearray(base["objs"])
     merged_body = bytearray(base["body"])
     for (sec, pos), bv in byte_edits.items():
@@ -1454,12 +1623,15 @@ def _try_inplace_additive_merge(ctx: EbxMergeContext) -> tuple[bytes | None, dic
     except Exception:
         return None, {"status": "ebx_merge_error"}
 
-    return merged_raw, {
+    out_stats: dict[str, Any] = {
         "status": "merged",
         "mode": merge_mode,
         "edits": field_edit_count,
         "bytes_patched": len(byte_edits),
     }
+    if decisions_applied:
+        out_stats["decisions_applied"] = decisions_applied
+    return merged_raw, out_stats
 
 
 
@@ -1504,7 +1676,7 @@ class SemanticFallbackMergeStrategy(EbxMergeStrategy):
 
     def merge(self, ctx: EbxMergeContext) -> EbxMergeResult:
         merged, stats = _ebx_try_semantic_three_way_merge(
-            ctx.stock, ctx.s_classes, ctx.s_insts, ctx.s_guids, ctx.uniq_raws
+            ctx.stock, ctx.s_classes, ctx.s_insts, ctx.s_guids, ctx.uniq_raws, ctx=ctx
         )
         return EbxMergeResult(merged, stats, is_terminal=True)
 
@@ -1515,6 +1687,21 @@ EBX_MERGER_REGISTRY.register(InplaceAdditiveMergeStrategy())
 EBX_MERGER_REGISTRY.register(SemanticFallbackMergeStrategy())
 
 
-def try_three_way_merge_ebx(stock_raw: bytes, mod_raws: list[bytes]) -> tuple[bytes | None, dict]:
+def try_three_way_merge_ebx(
+    stock_raw: bytes,
+    mod_raws: list[bytes],
+    *,
+    asset_name: str = "",
+    mod_names: list[str] | None = None,
+    decision_resolver: Any = None,
+    decision_collector: Any = None,
+) -> tuple[bytes | None, dict]:
     """3-way merge 2+ modified EBX payloads against a stock EBX reference via `EBX_MERGER_REGISTRY`."""
-    return EBX_MERGER_REGISTRY.merge(stock_raw, mod_raws)
+    return EBX_MERGER_REGISTRY.merge(
+        stock_raw,
+        mod_raws,
+        asset_name=asset_name,
+        mod_names=mod_names,
+        decision_resolver=decision_resolver,
+        decision_collector=decision_collector,
+    )

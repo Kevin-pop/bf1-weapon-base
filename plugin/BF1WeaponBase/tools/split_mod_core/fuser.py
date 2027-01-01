@@ -55,6 +55,7 @@ from .constants import (
 from .conflicts import detect_mod_version_duplicates
 from .ebx_codec import find_base_ant, find_base_chunk, find_base_ebx, find_base_tex_chunk
 from .ebx_merger import try_three_way_merge_ebx
+from .field_decisions import DecisionCollector, DecisionManifest, FieldDecisionResolver
 from .handlers import (
     _try_merge_handler_group,
     build_loc_reg,
@@ -140,6 +141,8 @@ def fuse_mods(
     log_cb=None,
     split_categories: bool = False,
     conflict_policy: str = "asset",
+    decisions_path: Path | None = None,
+    export_decisions_path: Path | None = None,
 ) -> dict:
     """Fuse non-conflicting mods into a single master pack (default) or 7 category packs, isolating only hard-conflicting mods."""
     policy = "whole_mod" if str(conflict_policy or "").strip().casefold() == "whole_mod" else "asset"
@@ -212,6 +215,16 @@ def fuse_mods(
         conflicts_by_src: dict[int, list[dict]] = collections.defaultdict(list)
         fuse_conflicts: list[dict] = []
         merged_regular_ebx: dict[tuple[str, str], dict] = {}
+        decision_resolver: FieldDecisionResolver | None = (
+            FieldDecisionResolver(DecisionManifest.load(decisions_path))
+            if decisions_path is not None
+            else None
+        )
+        decision_collector: DecisionCollector | None = (
+            DecisionCollector(mods=[s["input"].name for s in staged_sources])
+            if export_decisions_path is not None
+            else None
+        )
 
         for (kind, name_cf), per_src in by_key.items():
             if len(per_src) < 2:
@@ -235,13 +248,22 @@ def fuse_mods(
                         try:
                             stock_raw = stock_path.read_bytes()
                             uniq_raws: list[bytes] = []
+                            uniq_names: list[str] = []
                             seen_s: set[bytes] = set()
                             for sid in src_ids:
                                 rdr, rec = per_src[sid][0]
                                 if rec["sha1"] not in seen_s:
                                     seen_s.add(rec["sha1"])
                                     uniq_raws.append(rdr.read_unpacked(rec))
-                            merged_raw, mstats = try_three_way_merge_ebx(stock_raw, uniq_raws)
+                                    uniq_names.append(staged_sources[sid]["input"].name)
+                            merged_raw, mstats = try_three_way_merge_ebx(
+                                stock_raw,
+                                uniq_raws,
+                                asset_name=all_recs[0]["name"],
+                                mod_names=uniq_names,
+                                decision_resolver=decision_resolver,
+                                decision_collector=decision_collector,
+                            )
                         except Exception:
                             merged_raw, mstats = None, {"status": "ebx_merge_error"}
                         if merged_raw is not None:
@@ -252,9 +274,11 @@ def fuse_mods(
                                 "size": len(merged_raw),
                                 "stats": mstats,
                             }
+                            dec_n = mstats.get("decisions_applied", 0)
+                            dec_tail = f"，含 {dec_n} 处用户决策" if dec_n else ""
                             _log(
                                 f"  [EBX三方合并] {all_recs[0]['name']}"
-                                f"（合并 {len(src_ids)} 个来源，{mstats.get('edits', 0)} 处字段修改）"
+                                f"（合并 {len(src_ids)} 个来源，{mstats.get('edits', 0)} 处字段修改{dec_tail}）"
                             )
                         else:
                             is_conflict = True
@@ -275,6 +299,38 @@ def fuse_mods(
                 if merged is None:
                     is_conflict = True
                     reason = mstats.get("status", "handler_incompatible")
+
+            if is_conflict:
+                cand_names = [staged_sources[sid]["input"].name for sid in src_ids]
+                if decision_resolver is not None and 0 in handlers:
+                    chosen_mod = decision_resolver.resolve_record(
+                        asset=all_recs[0]["name"],
+                        kind=kind,
+                        available_mods=cand_names,
+                    )
+                    if chosen_mod is not None and chosen_mod != "base":
+                        chosen_sid = next(
+                            (sid for sid in src_ids if staged_sources[sid]["input"].name == chosen_mod),
+                            None,
+                        )
+                        if chosen_sid is not None:
+                            c_rdr, c_rec = per_src[chosen_sid][0]
+                            merged_regular_ebx[(kind, name_cf)] = {
+                                "src_ids": list(src_ids),
+                                "stock_path": None,
+                                "payload_bytes": c_rdr.read_stored(c_rec),
+                                "size": c_rec["size"],
+                                "stats": {"status": "user_record_decision", "choice": chosen_mod},
+                            }
+                            _log(f"  [用户决策] {kind}:{all_recs[0]['name']} 采用 {chosen_mod}")
+                            is_conflict = False
+                if is_conflict and decision_collector is not None and reason != "ebx_field_conflict":
+                    decision_collector.add_record_conflict(
+                        asset=all_recs[0]["name"],
+                        kind=kind,
+                        reason=reason,
+                        candidates=cand_names,
+                    )
 
             if is_conflict:
                 display_list = [staged_sources[sid]["display"] for sid in src_ids]
@@ -501,13 +557,21 @@ def fuse_mods(
                                 else:
                                     stock_raw = m_info["stock_path"].read_bytes()
                                     sub_raws: list[bytes] = []
+                                    sub_names: list[str] = []
                                     seen_sub: set[bytes] = set()
                                     for sid in surv_sids:
                                         rdr_s, rc_s = by_key[(kind, nc)][sid][0]
                                         if rc_s["sha1"] not in seen_sub:
                                             seen_sub.add(rc_s["sha1"])
                                             sub_raws.append(rdr_s.read_unpacked(rc_s))
-                                    m_raw_sub, _ = try_three_way_merge_ebx(stock_raw, sub_raws)
+                                            sub_names.append(staged_sources[sid]["input"].name)
+                                    m_raw_sub, _ = try_three_way_merge_ebx(
+                                        stock_raw,
+                                        sub_raws,
+                                        asset_name=first_rec["name"],
+                                        mod_names=sub_names,
+                                        decision_resolver=decision_resolver,
+                                    )
                                     assert m_raw_sub is not None
                                     pb = encode_cas(m_raw_sub)
                                     sz_out = len(m_raw_sub)
@@ -1042,6 +1106,18 @@ def fuse_mods(
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
 
+    decisions_exported_str: str | None = None
+    if decision_collector is not None and export_decisions_path is not None:
+        prev_manifest = decision_resolver.manifest if decision_resolver is not None else None
+        saved_dec = decision_collector.build_manifest(previous=prev_manifest).save(export_decisions_path)
+        decisions_exported_str = str(saved_dec)
+        _log(f"已导出冲突决策表：{saved_dec}")
+    elif decision_resolver is not None and not dry_run:
+        # Always keep a reusable snapshot of the applied decisions next to the fused pack
+        snap_path = out_dir / f"{safe_fuse}_decisions.json"
+        decision_resolver.manifest.save(snap_path)
+        decisions_exported_str = str(snap_path)
+
     report = {
         "input": str(input_paths[0]),
         "source_mods": [s["display"] for s in staged_sources],
@@ -1060,6 +1136,10 @@ def fuse_mods(
         "fuse_conflicts": fuse_conflicts,
         "handler_merged_count": handler_merged_total,
         "ebx_merged_count": ebx_merged_total,
+        "decisions_exported": decisions_exported_str,
+        "decisions_applied_fields": len(decision_resolver.applied_fields) if decision_resolver else 0,
+        "decisions_applied_records": len(decision_resolver.applied_records) if decision_resolver else 0,
+        "decision_warnings": list(decision_resolver.warnings) if decision_resolver else [],
         "post_split_reminder": post_reminder,
         "readme_output": None,
         "internal_overlap_summary": {
