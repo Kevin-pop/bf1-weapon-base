@@ -1324,6 +1324,40 @@ class SkinRelocator:
             if find_base_ebx(base_dir, prof_name) is not None:
                 handler_specs.append(make_table_handler_spec(prof_name, owner, [unlock_info_op]))
 
+        # 5d. Register UnlockIdentifier in frontend & MP LevelData.UnlockIdTable (u32set)
+        # BF1's customization UI and level runtime filter unlocks against LevelData.UnlockIdTable.
+        uid_op = f"u32set=LevelData.UnlockIdTable,{unlock_identifier & 0xFFFFFFFF:08x}"
+        level_targets: list[str] = ["levels/frontend/frontend"]
+        ebx_root = base_dir / "ebx"
+        if ebx_root.is_dir():
+            for p_name in sorted(
+                _glob_ebx_cached(ebx_root, "levels__mp__mp_*__mp_*.ebx")
+                + _glob_ebx_cached(ebx_root, "xpack*__levels__mp*__mp_*.ebx")
+            ):
+                parts = p_name.split("/")
+                if len(parts) >= 2 and parts[-1] == parts[-2]:
+                    level_targets.append(p_name)
+        seen_levels: set[str] = set()
+        for lvl_name in level_targets:
+            lvl_key = lvl_name.lower()
+            if lvl_key in seen_levels:
+                continue
+            seen_levels.add(lvl_key)
+            lvl_path = find_base_ebx(base_dir, lvl_name)
+            if lvl_path is None:
+                continue
+            try:
+                le = parse_ebx(lvl_path.read_bytes())
+                l_cls, _l_insts = walk_ebx_instances(le)
+                has_table = any(
+                    c["name"] == "LevelData" and any(f[0] == "UnlockIdTable" for f in (c.get("fields") or []))
+                    for c in l_cls
+                )
+            except Exception:
+                has_table = False
+            if has_table:
+                handler_specs.append(make_table_handler_spec(lvl_name, owner, [uid_op]))
+
         # 6. Register UI metadata & localization
         name_sid = f"ID_P_SKIN_NAME_{debug_id}"
         desc_sid = f"ID_P_SKIN_DESC_{debug_id}"
