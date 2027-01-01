@@ -782,6 +782,52 @@ class ParamTunerPipelineTests(unittest.TestCase):
                 self.assertTrue(m_info["quick_controls"]["projectile"].get("mod_changed"))
                 self.assertGreaterEqual(m_info["mod_diff_count"], 1)
 
+    def test_fold_vehicle_companions_and_sub_groups(self) -> None:
+        ft17_bp = "gameplay/vehicles/fra_renault-ft17/fra_renault-ft17"
+        ft17_gun = "gameplay/vehicles/common/weapondata/fra_ft-17_37mm_ca_firing"
+        ft17_lmg = "gameplay/vehicles/common/weapondata/lmg_firing_ft-17"
+        clii_bp = "gameplay/vehicles/ger_halberstadt_clii/ger_halberstadt_clii"
+        clii_bomb = "gameplay/vehicles/ger_halberstadt_clii/a10_bomb"
+        clii_dmg = "gameplay/vehicles/ger_halberstadt_clii/a10_damage"
+        map_sw = "levels/mp/mp_amiens/mp_amiens"
+
+        by_asset = {
+            ft17_bp: {"asset": ft17_bp, "category": "maps_vehicles", "label": "FT-17 轻型坦克", "source": "vanilla", "source_mod": "游戏本体"},
+            ft17_gun: {"asset": ft17_gun, "category": "maps_vehicles", "label": "FT-17 37mm", "source": "mod_override", "source_mod": "TankMod.fbmod"},
+            ft17_lmg: {"asset": ft17_lmg, "category": "maps_vehicles", "label": "FT-17 机枪", "source": "vanilla", "source_mod": "游戏本体"},
+            clii_bp: {"asset": clii_bp, "category": "maps_vehicles", "label": "哈尔伯施塔特 CL.II 攻击机", "source": "vanilla", "source_mod": "游戏本体"},
+            clii_bomb: {"asset": clii_bomb, "category": "maps_vehicles", "label": "A10 炸弹", "source": "mod_added", "source_mod": "A10Mod.fbmod"},
+            clii_dmg: {"asset": clii_dmg, "category": "maps_vehicles", "label": "A10 伤害", "source": "mod_added", "source_mod": "A10Mod.fbmod"},
+            map_sw: {"asset": map_sw, "category": "maps_vehicles", "label": "亚眠", "source": "vanilla", "source_mod": "游戏本体"},
+        }
+        raw_map = {
+            ft17_bp: _build_minimal_root_ebx("VehicleBlueprint"),
+            ft17_gun: _build_minimal_root_ebx("WeaponFiringDataAsset"),
+            ft17_lmg: _build_minimal_root_ebx("WeaponFiringDataAsset"),
+            clii_bp: _build_minimal_root_ebx("VehicleBlueprint"),
+            clii_bomb: _build_minimal_root_ebx("ProjectileBlueprint"),
+            clii_dmg: _build_minimal_root_ebx("ObjectBlueprint"),
+            map_sw: _build_minimal_root_ebx("SubWorldData"),
+        }
+        pt._fold_weapon_companions(by_asset, mod_ebx_raw=raw_map)
+
+        # Only canonical vehicle parents + map remain at top level
+        self.assertEqual(set(by_asset.keys()), {ft17_bp, clii_bp, map_sw})
+        # FT-17 folded both common/weapondata firing files and was promoted to mod_override
+        ft17_comps = {c["asset"]: c["kind"] for c in by_asset[ft17_bp]["companion_assets"]}
+        self.assertEqual(ft17_comps, {ft17_gun: "veh_weapon", ft17_lmg: "veh_weapon"})
+        self.assertEqual(by_asset[ft17_bp]["source"], "mod_override")
+        self.assertEqual(by_asset[ft17_bp]["source_mod"], "TankMod.fbmod")
+        self.assertEqual(by_asset[ft17_bp]["sub_group"], "land")
+        # CL.II folded same-folder mod-added a10_bomb + a10_damage and was promoted
+        clii_comps = {c["asset"]: c["kind"] for c in by_asset[clii_bp]["companion_assets"]}
+        self.assertEqual(clii_comps, {clii_bomb: "bullet", clii_dmg: "bullet"})
+        self.assertEqual(by_asset[clii_bp]["source"], "mod_override")
+        self.assertEqual(by_asset[clii_bp]["source_mod"], "A10Mod.fbmod")
+        self.assertEqual(by_asset[clii_bp]["sub_group"], "air")
+        # Map stays untouched as sub_group="map"
+        self.assertEqual(by_asset[map_sw]["sub_group"], "map")
+
 
 if __name__ == "__main__":
     unittest.main()

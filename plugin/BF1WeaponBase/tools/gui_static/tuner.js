@@ -271,12 +271,30 @@ async function scanTunerMod(preferredCategory = "") {
   }
 }
 
+let tunerSubGroup = "all";
+
 function setTunerCategory(cat) {
   _tunerBatchActive = false;
   tunerCategory = cat;
+  if (cat !== "maps_vehicles") tunerSubGroup = "all";
   ["weapons", "gadgets", "maps_vehicles", "all"].forEach(c => {
     const el = document.getElementById("tuner_cat_" + c);
     if (el) el.classList.toggle("active", c === cat);
+  });
+  const subBar = document.getElementById("tuner_mv_subbar");
+  if (subBar) subBar.classList.toggle("hidden", cat !== "maps_vehicles");
+  ["all", "land", "air", "behemoth_static", "map"].forEach(sg => {
+    const el = document.getElementById("tuner_sub_" + sg);
+    if (el) el.classList.toggle("active", sg === tunerSubGroup);
+  });
+  renderTunerAssetList();
+}
+
+function setTunerSubGroup(sg) {
+  tunerSubGroup = sg || "all";
+  ["all", "land", "air", "behemoth_static", "map"].forEach(k => {
+    const el = document.getElementById("tuner_sub_" + k);
+    if (el) el.classList.toggle("active", k === tunerSubGroup);
   });
   renderTunerAssetList();
 }
@@ -298,6 +316,7 @@ async function renderTunerAssetList() {
   try {
     const res = await api("/api/tuner/query", "POST", {
       category: tunerCategory,
+      sub_group: tunerCategory === "maps_vehicles" ? tunerSubGroup : "all",
       source: srcFilter,
       sort: sortBy,
       lang,
@@ -309,6 +328,12 @@ async function renderTunerAssetList() {
       box.innerHTML = `<div class="empty-state" style="margin:12px;">服务刚刚热重载，正在自动重新加载资产索引…</div>`;
       scanTunerMod(tunerCategory);
       return;
+    }
+    if (tunerCategory === "maps_vehicles" && res.sub_counts) {
+      ["all", "land", "air", "behemoth_static", "map"].forEach(k => {
+        const el = document.getElementById("tuner_sub_cnt_" + k);
+        if (el) el.textContent = String(res.sub_counts[k] || 0);
+      });
     }
     items = res.items || [];
     totalMatched = Number(res.total_matched || items.length);
@@ -1465,6 +1490,8 @@ function renderTunerEditorPane(resetScroll = false) {
         : (Object.prototype.hasOwnProperty.call(openMap, `comp_${ci}`) ? openMap[`comp_${ci}`] : (cgModDiffCount > 0));
       const isGunsway = cg.kind === "gunsway";
       const isBullet = cg.kind === "bullet";
+      const isVehWeapon = cg.kind === "veh_weapon";
+      const isVehConfig = cg.kind === "veh_config";
       const _gsLeaf = (cg.asset || "").split("/").pop().toLowerCase();
       let _gsTag = "";
       if (isGunsway) {
@@ -1481,16 +1508,20 @@ function renderTunerEditorPane(resetScroll = false) {
         else if (/_backbored(?:$|_)/.test(_gsLeaf)) _gsTag = " · 扩膛";
         else if (/_experimental(?:$|_)/.test(_gsLeaf)) _gsTag = " · 实验";
       }
-      const bulletTitle = isGadget ? "📦 投掷物 / 实体参数" : (d.category === "maps_vehicles" ? "💥 炮弹 / 爆炸参数" : "🔫 弹药与弹道");
-      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : (isBullet ? bulletTitle : "🧩 附属子项参数");
+      const bulletTitle = isGadget ? "📦 投掷物 / 实体参数" : (d.category === "maps_vehicles" ? "💣 弹药 / 炸弹与爆炸" : "🔫 弹药与弹道");
+      const cgTitle = isGunsway
+        ? `🎯 后座与扩散${_gsTag}`
+        : (isVehWeapon ? "🔫 车载武器与开火" : (isBullet ? bulletTitle : (isVehConfig ? "⚙️ 气动 / 挂载与变体" : "🧩 附属子项参数")));
       const leafName = (cg.asset || "").split("/").pop();
       const sharedBy = Array.isArray(cg.shared_by) ? cg.shared_by : [];
       const isSharedComp = sharedBy.length > 1;
+      const sharedUnit = d.category === "maps_vehicles" ? "载具" : "枪";
+      const sharedNoun = d.category === "maps_vehicles" ? "辆载具" : "把武器";
       const sharedPill = isSharedComp
-        ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;" title="被 ${sharedBy.length} 把武器共用：${esc(sharedBy.join("、"))}">⚠ 共用 (${sharedBy.length}枪)</span>`
+        ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;" title="被 ${sharedBy.length} ${sharedNoun}共用：${esc(sharedBy.join("、"))}">⚠ 共用 (${sharedBy.length}${sharedUnit})</span>`
         : "";
       const sharedBannerHtml = isSharedComp
-        ? `<div class="tuner-shared-banner">⚠️ <strong>共用资源提醒</strong>：此附属文件同时被 <strong>${sharedBy.length}</strong> 把武器引用（${esc(sharedBy.slice(0, 8).join("、"))}${sharedBy.length > 8 ? ` 等共 ${sharedBy.length} 把` : ""}），调整此处参数会同步影响上述武器。</div>`
+        ? `<div class="tuner-shared-banner">⚠️ <strong>共用资源提醒</strong>：此附属文件同时被 <strong>${sharedBy.length}</strong> ${sharedNoun}引用（${esc(sharedBy.slice(0, 8).join("、"))}${sharedBy.length > 8 ? ` 等共 ${sharedBy.length} 项` : ""}），调整此处参数会同步影响上述资产。</div>`
         : "";
       const cgRows = `<div class="tuner-param-grid">` + cflds.map(f => {
         const curVal = _getTunerPendingVal(cg.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
@@ -1626,8 +1657,10 @@ function renderTunerEditorPane(resetScroll = false) {
     // Also include folded companion sub-assets (gunsway, ve_dof/ve_isdof, aux) in Advanced Tab
     compGroups.forEach((cg, ci) => {
       const compLeaf = (cg.asset || "").split("/").pop();
-      const compBulletTag = isGadget ? "投掷物/实体" : (d.category === "maps_vehicles" ? "炮弹/爆炸" : "弹药与弹道");
-      const compTag = cg.kind === "gunsway" ? "后座与扩散" : (cg.kind === "bullet" ? compBulletTag : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件"));
+      const compBulletTag = isGadget ? "投掷物/实体" : (d.category === "maps_vehicles" ? "弹药/炸弹与爆炸" : "弹药与弹道");
+      const compTag = cg.kind === "gunsway"
+        ? "后座与扩散"
+        : (cg.kind === "veh_weapon" ? "车载武器与开火" : (cg.kind === "bullet" ? compBulletTag : (cg.kind === "veh_config" ? "气动/挂载与变体" : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件"))));
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length;
       const cgInstHtml = (cg.all_instances || []).map(inst => _renderAdvInst(cg.asset, inst, `adv_comp_${ci}_${inst.inst_idx}`, `${compLeaf} ${compTag}`)).filter(Boolean).join("");
       if (!cgInstHtml) return;

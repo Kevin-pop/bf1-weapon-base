@@ -1283,6 +1283,7 @@ def make_handler(job: JobState):
 
                 if path == "/api/tuner/query":
                     cat = str(body.get("category") or "all").strip().lower()
+                    sub_group = str(body.get("sub_group") or "all").strip().lower()
                     src_filter = str(body.get("source") or "all").strip().lower()
                     sort_by = str(body.get("sort") or "mod_first").strip().lower()
                     lang = str(body.get("lang") or "zh_cn").strip().lower()
@@ -1299,6 +1300,7 @@ def make_handler(job: JobState):
                     if is_cache_empty:
                         self._send_json(200, {"cache_empty": True, "total_matched": 0, "items": []})
                         return
+                    sub_counts = {"all": 0, "land": 0, "air": 0, "behemoth_static": 0, "map": 0}
                     filtered = []
                     for it in cached_items:
                         if cat != "all" and it.get("category") != cat:
@@ -1311,8 +1313,14 @@ def make_handler(job: JobState):
                             lbl_cn = it.get("label", "").lower()
                             lbl_tw = (it.get("label_tw") or "").lower()
                             lbl_en = (it.get("label_en") or "").lower()
+                            comp_hit = any(
+                                q_raw in str(c.get("asset") or "").lower()
+                                or q_raw in str(c.get("label") or "").lower()
+                                for c in (it.get("companion_assets") or [])
+                            )
                             if (
-                                q_raw not in it.get("asset", "").lower()
+                                not comp_hit
+                                and q_raw not in it.get("asset", "").lower()
                                 and q_raw not in lbl_cn
                                 and q_cn not in lbl_cn
                                 and q_raw not in lbl_tw
@@ -1322,6 +1330,13 @@ def make_handler(job: JobState):
                                 and q_raw not in (it.get("role_desc_en") or "").lower()
                                 and q_raw not in (it.get("source_mod") or "").lower()
                             ):
+                                continue
+                        if cat == "maps_vehicles":
+                            sg = str(it.get("sub_group") or "vehicle_other")
+                            sub_counts["all"] += 1
+                            if sg in sub_counts:
+                                sub_counts[sg] += 1
+                            if sub_group != "all" and sg != sub_group:
                                 continue
                         filtered.append(it)
                     lbl_key = "label_en" if lang == "en" else ("label_tw" if lang == "zh_tw" else "label")
@@ -1352,7 +1367,7 @@ def make_handler(job: JobState):
                         elif lang == "zh_tw" and row.get("label_tw"):
                             row["label"] = row["label_tw"]
                         out_items.append(row)
-                    self._send_json(200, {"total_matched": len(filtered), "items": out_items})
+                    self._send_json(200, {"total_matched": len(filtered), "items": out_items, "sub_counts": sub_counts})
                     return
 
                 if path == "/api/tuner/assets":

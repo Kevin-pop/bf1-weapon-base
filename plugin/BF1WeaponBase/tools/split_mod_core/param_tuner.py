@@ -4057,6 +4057,283 @@ def _fold_weapon_bullets_by_imports(
         by_asset.pop(b_low, None)
 
 
+_VEH_DIR_RE = re.compile(
+    r"^(?P<prefix>(?:xpack[^/]*/)?gameplay/vehicles/(?P<vdir>[^/]+)/)",
+    re.IGNORECASE,
+)
+
+_VEH_TOKEN_ALIASES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("ft-17", "ft17", "renault-ft17", "renault_ft17"), ("fra_renault-ft17", "ft17", "ft-17")),
+    (("a7v",), ("ger_a7v", "a7v")),
+    (("putilov", "garford"), ("ru_putilovgarford", "putilov")),
+    (("bristol", "spbristol"), ("gbr_bristol_f2b", "bristol")),
+    (("markv", "mk5", "mark5"), ("gbr_markv", "markv")),
+    (("rumpler",), ("ahu_rumpler_ci", "rumpler")),
+    (("salmson",), ("fra_salmson_2", "salmson")),
+    (("halberstadt",), ("ger_halberstadt_clii", "halberstadt")),
+    (("zeppelin",), ("ger_zeppelin_l30", "zeppelin")),
+    (("char-2c", "char_2c", "char2c"), ("fra_char_2c", "fra_char-2c", "char_2c")),
+    (("armoredtrain", "armouredtrain"), ("rus_armoredtrain", "armoredtrain")),
+    (("rollsroyce",), ("gbr_rollsroyce_armoredcar", "rollsroyce")),
+    (("dodgescoutcar", "scoutcar"), ("usa_dodgescoutcar", "dodgescoutcar")),
+    (("astratorres",), ("astratorresairship", "astratorres")),
+    (("horse",), ("horse",)),
+)
+
+
+def _classify_vehicle_sub_group(asset_path: str, root_cls: str = "") -> str:
+    """Classify a top-level maps_vehicles item into land / air / behemoth_static / map / vehicle_other."""
+    low = asset_path.replace("\\", "/").lower()
+    padded = "/" + low.strip("/") + "/"
+    if "/levels/" in padded or "/gamemodes/" in padded or root_cls in ("SubWorldData", "WorldPartData"):
+        return "map"
+    if any(k in low for k in (
+        "zeppelin", "armoredtrain", "armouredtrain", "dreadnought", "behemoth",
+        "char_2c", "char-2c", "astratorres", "stationary", "fieldgun", "fk96",
+        "howitzer", "qf1", "coastal", "aa_gun", "aagun",
+    )):
+        return "behemoth_static"
+    if any(k in low for k in (
+        "rumpler", "salmson", "bristol", "halberstadt", "bomber", "fighter",
+        "attackplane", "airplane", "aircraft", "plane", "dr1", "fokker",
+        "spad", "sopwith", "albatros", "gotha", "caproni", "ilya", "wings",
+    )):
+        return "air"
+    if any(k in low for k in (
+        "ft17", "ft-17", "renault", "a7v", "markv", "mk5", "putilov",
+        "rollsroyce", "dodgescoutcar", "stchamond", "artillerytruck",
+        "landship", "tank", "armoredcar", "scoutcar", "horse", "cavalry",
+        "motorcycle", "boat", "torpedoboat", "destroyer", "landingcraft",
+    )):
+        return "land"
+    return "vehicle_other"
+
+
+def _classify_vehicle_companion_kind(asset_path: str, root_cls: str = "") -> str:
+    """Classify a folded vehicle companion asset into veh_weapon / bullet / veh_config."""
+    low = asset_path.replace("\\", "/").lower()
+    padded = "/" + low.strip("/") + "/"
+    leaf = low.rsplit("/", 1)[-1]
+    if (
+        root_cls == "WeaponFiringDataAsset"
+        or "/weapondata/" in padded
+        or "_firing" in leaf
+        or leaf.endswith("_gun")
+        or "cannon" in leaf
+        or "lmg_" in leaf
+        or "hmg_" in leaf
+    ):
+        return "veh_weapon"
+    if (
+        root_cls in ("ProjectileBlueprint", "BulletEntityData")
+        or any(tok in leaf for tok in ("_bomb", "_damage", "_shell", "_projectile", "_explosion", "_grenade", "_rocket", "_torpedo"))
+    ):
+        return "bullet"
+    return "veh_config"
+
+
+def _fold_vehicle_companions(
+    by_asset: dict[str, dict[str, Any]],
+    *,
+    base_dir: Path | None = None,
+    mod_ebx_raw: dict[str, bytes] | None = None,
+) -> None:
+    """Fold vehicle weapons, bombs/projectiles, wing configs, and sub-variants into their canonical VehicleBlueprint parent."""
+    def _read_raw(asset: str, low: str) -> bytes | None:
+        raw = (mod_ebx_raw or {}).get(low)
+        if raw is None and base_dir is not None:
+            sp = find_base_ebx(base_dir, asset)
+            if sp is not None and sp.is_file():
+                try:
+                    raw = sp.read_bytes()
+                except OSError:
+                    raw = None
+        return raw
+
+    mv_items: dict[str, dict[str, Any]] = {
+        low: it for low, it in by_asset.items() if it.get("category") == "maps_vehicles"
+    }
+    if not mv_items:
+        return
+
+    root_cls_cache: dict[str, str] = {}
+    file_guid_to_low: dict[bytes, str] = {}
+    imports_cache: dict[str, list[bytes]] = {}
+    for low, it in mv_items.items():
+        raw = _read_raw(it["asset"], low)
+        if raw and len(raw) >= 64:
+            file_guid_to_low[raw[40:56]] = low
+            try:
+                p = parse_ebx(raw)
+                imports_cache[low] = [imp[:16] for imp in (p.get("imports") or ())]
+                _, insts = walk_ebx_instances(p)
+                if insts:
+                    root_cls_cache[low] = str(insts[0][2] or "")
+            except Exception:
+                pass
+
+    # Step 1: Identify canonical parent VehicleBlueprint per gameplay/vehicles/<vdir>/ folder
+    vdir_buckets: dict[str, list[str]] = {}
+    standalone_parents: set[str] = set()
+    for low in mv_items:
+        m = _VEH_DIR_RE.match(low)
+        if m:
+            vdir = m.group("vdir").lower()
+            if vdir != "common":
+                vdir_buckets.setdefault(m.group("prefix").lower(), []).append(low)
+                continue
+        if root_cls_cache.get(low) == "VehicleBlueprint":
+            standalone_parents.add(low)
+
+    def _is_subvariant_leaf(leaf: str) -> bool:
+        return (
+            leaf.endswith(("_sp", "_prologue", "_short", "_snow", "_gasmask", "_aa", "_alt", "_broken"))
+            or "_short_" in leaf
+        )
+
+    parent_by_vprefix: dict[str, str] = {}
+    all_parents: set[str] = set(standalone_parents)
+    for vprefix, lows in vdir_buckets.items():
+        vdir = vprefix.rstrip("/").rsplit("/", 1)[-1]
+        vdir_norm = vdir.replace("-", "_")
+
+        def _parent_rank(cand_low: str) -> tuple[int, int, int, int, str]:
+            leaf = cand_low.rsplit("/", 1)[-1]
+            leaf_norm = leaf.replace("-", "_")
+            is_vbp = 0 if root_cls_cache.get(cand_low) == "VehicleBlueprint" else 1
+            is_sub = 1 if _is_subvariant_leaf(leaf) else 0
+            exact = 0 if (leaf_norm == vdir_norm or leaf_norm.endswith("_" + vdir_norm)) else 1
+            depth = cand_low.count("/")
+            return (is_vbp, is_sub, exact, depth, len(leaf), cand_low)
+
+        best_low = min(lows, key=_parent_rank)
+        parent_by_vprefix[vprefix] = best_low
+        all_parents.add(best_low)
+
+    folded_lows: set[str] = set()
+
+    def _attach(parent_low: str, child_low: str) -> None:
+        if parent_low == child_low or child_low in all_parents:
+            return
+        parent = by_asset.get(parent_low)
+        child = mv_items.get(child_low)
+        if not parent or not child:
+            return
+        existing = {c["asset"].lower() for c in (parent.get("companion_assets") or [])}
+        if child_low in existing:
+            return
+        ckind = _classify_vehicle_companion_kind(child["asset"], root_cls_cache.get(child_low, ""))
+        parent.setdefault("companion_assets", []).append({
+            "asset": child["asset"],
+            "kind": ckind,
+            "label": child["label"],
+            "label_tw": child.get("label_tw", child["label"]),
+            "label_en": child.get("label_en", child["label"]),
+            "source": child.get("source", "vanilla"),
+            "source_mod": child.get("source_mod", "游戏本体"),
+        })
+        folded_lows.add(child_low)
+
+    # Step 2: Fold all assets inside each vehicle's own folder into its canonical parent
+    for vprefix, lows in vdir_buckets.items():
+        p_low = parent_by_vprefix[vprefix]
+        for cand_low in lows:
+            if cand_low != p_low:
+                _attach(p_low, cand_low)
+
+    # Step 3a: 2-hop import closure from each vehicle parent (+ its same-folder companions)
+    # pulls in shared common/weapondata, common/configs/wings, common/equipmentdata, and *_projectile_vehicle
+    for p_low in list(all_parents):
+        p_item = by_asset.get(p_low)
+        if not p_item:
+            continue
+        frontier = [p_low] + [c["asset"].lower() for c in (p_item.get("companion_assets") or [])]
+        visited: set[str] = set(frontier)
+        for _hop in range(2):
+            next_frontier: list[str] = []
+            for cur_low in frontier:
+                for imp_fg in imports_cache.get(cur_low, ()):
+                    dep_low = file_guid_to_low.get(imp_fg)
+                    if not dep_low or dep_low in visited or dep_low in all_parents:
+                        continue
+                    # Never fold map SubWorldData/levels into a vehicle
+                    if "/levels/" in ("/" + dep_low + "/") or root_cls_cache.get(dep_low) in ("SubWorldData", "WorldPartData"):
+                        continue
+                    visited.add(dep_low)
+                    _attach(p_low, dep_low)
+                    next_frontier.append(dep_low)
+            frontier = next_frontier
+            if not frontier:
+                break
+
+    # Step 3b: Token fallback for common/weapondata, common/configs, and *_putilov/*_ft-17 assets
+    # linked indirectly through filtered-out UnlockAssets
+    for cand_low in list(mv_items.keys()):
+        if cand_low in all_parents or cand_low in folded_lows:
+            continue
+        if "/levels/" in ("/" + cand_low + "/") or "/gamemodes/" in ("/" + cand_low + "/"):
+            continue
+        if root_cls_cache.get(cand_low) in ("SubWorldData", "WorldPartData"):
+            continue
+        for child_tokens, parent_tokens in _VEH_TOKEN_ALIASES:
+            if any(tok in cand_low for tok in child_tokens):
+                matched_parents = [
+                    p_low for p_low in all_parents
+                    if any(ptok in p_low for ptok in parent_tokens)
+                ]
+                for p_low in matched_parents:
+                    _attach(p_low, cand_low)
+                if matched_parents:
+                    break
+
+    # Step 3c: Group remaining orphan common/ sibling families that lack a VehicleBlueprint in base_dir
+    # (e.g., bomber_body + bomber_elevator/aileron/rudder + bomber_*_firing; heavybomber_*; dreadnought_shell_*;
+    #  and same-folder common/weapondata/<veh_sub>/* such as fra_saint-chamond or gbr_bl9)
+    orphan_families: dict[str, list[str]] = {}
+    for cand_low in list(mv_items.keys()):
+        if cand_low in all_parents or cand_low in folded_lows:
+            continue
+        padded = "/" + cand_low + "/"
+        if "/levels/" in padded or "/gamemodes/" in padded:
+            continue
+        leaf = cand_low.rsplit("/", 1)[-1]
+        fam_key: str | None = None
+        if leaf.startswith("heavybomber_"):
+            fam_key = "fam:heavybomber"
+        elif leaf.startswith("bomber_") or "_firing_bomber" in leaf:
+            fam_key = "fam:bomber"
+        elif leaf.startswith("dreadnought_"):
+            fam_key = "fam:dreadnought"
+        elif "/common/weapondata/" in padded:
+            tail = cand_low.split("/common/weapondata/", 1)[1]
+            if "/" in tail:
+                fam_key = "fam:wd:" + tail.rsplit("/", 1)[0]
+        if fam_key:
+            orphan_families.setdefault(fam_key, []).append(cand_low)
+
+    for fam_key, lows in orphan_families.items():
+        if len(lows) < 2:
+            continue
+        def _orphan_rank(cl: str) -> tuple[int, int, str]:
+            lf = cl.rsplit("/", 1)[-1]
+            is_body = 0 if lf.endswith(("_body", "_shell_firing")) else 1
+            is_broken = 1 if lf.endswith(("_broken", "_uidata")) else 0
+            return (is_broken, is_body, len(lf), cl)
+        rep_low = min(lows, key=_orphan_rank)
+        all_parents.add(rep_low)
+        for cl in lows:
+            if cl != rep_low:
+                _attach(rep_low, cl)
+
+    for fl in folded_lows:
+        by_asset.pop(fl, None)
+
+    # Step 4: Tag sub_group on all remaining maps_vehicles items
+    for low, it in by_asset.items():
+        if it.get("category") == "maps_vehicles":
+            it["sub_group"] = _classify_vehicle_sub_group(it["asset"], root_cls_cache.get(low, ""))
+
+
 def _fold_weapon_companions(
     by_asset: dict[str, dict[str, Any]],
     *,
@@ -4145,6 +4422,7 @@ def _fold_weapon_companions(
             by_asset.pop(low, None)
 
     _fold_weapon_bullets_by_imports(by_asset, base_dir=base_dir, mod_ebx_raw=mod_ebx_raw)
+    _fold_vehicle_companions(by_asset, base_dir=base_dir, mod_ebx_raw=mod_ebx_raw)
 
     # Track shared companion assets (e.g. shared bullet/projectile EBX referenced by multiple weapons)
     comp_users: dict[str, list[str]] = {}
@@ -4157,13 +4435,13 @@ def _fold_weapon_companions(
                 if parent_lbl and parent_lbl not in users:
                     users.append(parent_lbl)
 
-    kind_rank_all = {"gunsway": 0, "bullet": 1, "aux": 2, "visual": 3}
+    kind_rank_all = {"gunsway": 0, "veh_weapon": 0, "bullet": 1, "veh_config": 2, "aux": 3, "visual": 4}
     for item in by_asset.values():
         comps = item.get("companion_assets")
         if not comps:
             continue
-        # If any folded companion (e.g. bullet/projectile/gunsway) was modified by a Mod,
-        # promote a vanilla parent weapon/gadget so Mod-only bullet tweaks are never buried under vanilla.
+        # If any folded companion (e.g. bullet/projectile/gunsway/veh_weapon) was modified by a Mod,
+        # promote a vanilla parent weapon/gadget/vehicle so Mod-only tweaks are never buried under vanilla.
         if item.get("source") == "vanilla":
             for c in comps:
                 if c.get("source") in ("mod_override", "mod_added"):
@@ -4178,12 +4456,31 @@ def _fold_weapon_companions(
         comps.sort(key=lambda c: (kind_rank_all.get(c["kind"], 9), c["asset"].lower()))
         has_gunsway = any(c["kind"] == "gunsway" for c in comps)
         has_visual = any(c["kind"] == "visual" for c in comps)
-        if has_gunsway and "后座" not in (item.get("role_desc") or ""):
-            item["role_desc"] = (item.get("role_desc") or "可调：开镜/腰射晃动、射速与弹药") + "、后座与扩散"
-            if item.get("role_desc_en") and "recoil" not in item["role_desc_en"].lower():
-                item["role_desc_en"] = item["role_desc_en"] + ", recoil & dispersion"
-        if has_visual and "景深" not in (item.get("role_desc") or ""):
-            item["role_desc"] = (item.get("role_desc") or "") + "（含景深附属）"
+        if item.get("category") == "maps_vehicles":
+            n_wep = sum(1 for c in comps if c["kind"] == "veh_weapon")
+            n_bul = sum(1 for c in comps if c["kind"] == "bullet")
+            n_cfg = sum(1 for c in comps if c["kind"] in ("veh_config", "aux"))
+            parts_cn = []
+            parts_en = []
+            if n_wep:
+                parts_cn.append(f"{n_wep} 武器")
+                parts_en.append(f"{n_wep} weapon")
+            if n_bul:
+                parts_cn.append(f"{n_bul} 弹药/炸弹")
+                parts_en.append(f"{n_bul} ordnance")
+            if n_cfg:
+                parts_cn.append(f"{n_cfg} 配置/变体")
+                parts_en.append(f"{n_cfg} config")
+            if parts_cn:
+                item["role_desc"] = f"可调：车体与机动 · 已归并 {' / '.join(parts_cn)}"
+                item["role_desc_en"] = f"Tunable: chassis & mobility · folded {' / '.join(parts_en)}"
+        else:
+            if has_gunsway and "后座" not in (item.get("role_desc") or ""):
+                item["role_desc"] = (item.get("role_desc") or "可调：开镜/腰射晃动、射速与弹药") + "、后座与扩散"
+                if item.get("role_desc_en") and "recoil" not in item["role_desc_en"].lower():
+                    item["role_desc_en"] = item["role_desc_en"] + ", recoil & dispersion"
+            if has_visual and "景深" not in (item.get("role_desc") or ""):
+                item["role_desc"] = (item.get("role_desc") or "") + "（含景深附属）"
 
 
 def list_tunable_assets_combined(

@@ -476,6 +476,14 @@
             </select>
             <input type="text" id="tuner_asset_search" placeholder="🔍 搜索道具名或英文（简繁通用，如 扫荡 / 1907 / 反坦克手榴弹 / 轻型坦克）…" style="flex:1;min-width:180px;font-size:12px;padding:4px 8px;" oninput="onTunerSearchInput()" />
           </div>
+          <div id="tuner_mv_subbar" class="hidden" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:#f1f5f9;font-size:12px;">
+            <span class="muted">载具/地图细分：</span>
+            <button type="button" class="dec-pill active" id="tuner_sub_all" onclick="setTunerSubGroup('all')">全部 (<span id="tuner_sub_cnt_all">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_land" onclick="setTunerSubGroup('land')">🚜 坦克与陆战 (<span id="tuner_sub_cnt_land">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_air" onclick="setTunerSubGroup('air')">✈️ 飞机 (<span id="tuner_sub_cnt_air">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_behemoth_static" onclick="setTunerSubGroup('behemoth_static')">🚂 巨兽与定点 (<span id="tuner_sub_cnt_behemoth_static">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_map" onclick="setTunerSubGroup('map')">🗺️ 地图与模式 (<span id="tuner_sub_cnt_map">0</span>)</button>
+          </div>
           <div style="display:grid;grid-template-columns:minmax(250px, 320px) 1fr;gap:12px;align-items:start;">
             <div id="tuner_asset_list" style="height:clamp(540px, 72vh, 840px);overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:#fafcff;"></div>
             <div id="tuner_editor_pane" style="min-width:0;height:clamp(540px, 72vh, 840px);border:1px solid var(--border);border-radius:8px;padding:12px;background:#f8fafc;overflow-y:auto;overflow-anchor:none;">
