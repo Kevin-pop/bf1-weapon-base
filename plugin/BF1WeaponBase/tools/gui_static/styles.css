@@ -1381,10 +1381,46 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 10px;
-    padding: 7px 0;
+    padding: 7px 6px;
     border-top: 1px solid #f1f5f9;
     flex-wrap: wrap;
     min-width: 0;
+    border-radius: 6px;
+  }
+  .tuner-param-row.is-mod-changed,
+  .tuner-adv-row.is-mod-changed {
+    background: linear-gradient(90deg, #fffbeb 0%, #fffdf5 100%);
+    border-left: 3px solid #f59e0b;
+    border-top-color: #fde68a;
+    padding-left: 9px;
+    padding-right: 8px;
+    margin: 2px 0;
+  }
+  .tuner-param-row.is-mod-added,
+  .tuner-adv-row.is-mod-added {
+    background: linear-gradient(90deg, #f5f3ff 0%, #faf8ff 100%);
+    border-left: 3px solid #8b5cf6;
+    border-top-color: #ddd6fe;
+    padding-left: 9px;
+    padding-right: 8px;
+    margin: 2px 0;
+  }
+  .tuner-mod-summary-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #fffbeb;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+    cursor: pointer;
+  }
+  .tuner-mod-summary-chip.is-added {
+    background: #f5f3ff;
+    color: #5b21b6;
+    border-color: #c4b5fd;
   }
   .tuner-quick-strip {
     display: grid;

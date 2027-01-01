@@ -100,13 +100,47 @@ function _pickClassDesc(inst) {
   return inst.class_desc || "";
 }
 
+function _modRowClass(f) {
+  if (!f || !f.mod_changed) return "";
+  return f.mod_added_field ? " is-mod-added" : " is-mod-changed";
+}
+
+function _modInputStyle(f, isMod) {
+  if (isMod) return "border-color:#2563eb;background:#eff6ff;";
+  if (!f || !f.mod_changed) return "";
+  return f.mod_added_field
+    ? "border-color:#a78bfa;background:#f5f3ff;font-weight:600;color:#4c1d95;"
+    : "border-color:#f59e0b;background:#fffbeb;font-weight:600;color:#92400e;";
+}
+
+function _fmtShortVal(v) {
+  if (v === undefined || v === null) return "?";
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return String(v);
+    return Math.abs(v - Math.round(v)) < 1e-4 ? String(Math.round(v)) : String(Number(v.toFixed(3)));
+  }
+  const s = String(v);
+  return s.length > 18 ? s.slice(0, 16) + "…" : s;
+}
+
 function _renderModDiffBadge(f) {
   if (!f || !f.mod_changed) return "";
-  const bv = f.base_value !== undefined && f.base_value !== null ? String(f.base_value) : "?";
+  if (f.mod_added_field) {
+    const lbl = globalItemLang === "en" ? "✨ Mod Added" : "✨ Mod 新增";
+    return `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;margin-left:6px;" title="原版资产无此组件/字段，由 Mod 新增">${esc(lbl)}</span>`;
+  }
+  const bv = _fmtShortVal(f.base_value);
+  const cv = _fmtShortVal(f.value);
   const lbl = globalItemLang === "en"
-    ? `Mod diff: vanilla ${bv}`
-    : (globalItemLang === "zh_tw" ? `Mod 已改：原版 ${bv}` : `Mod 已改：原版 ${bv}`);
-  return `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:6px;" title="相对游戏本体已被 Mod 修改">${esc(lbl)}</span>`;
+    ? `Vanilla ${bv} → ${cv}`
+    : (globalItemLang === "zh_tw" ? `原版 ${bv} → ${cv}` : `原版 ${bv} → ${cv}`);
+  return `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;margin-left:6px;" title="相对游戏本体已被 Mod 修改">${esc(lbl)}</span>`;
+}
+
+function jumpToTunerAdvModDiff() {
+  tunerActiveTab = "advanced";
+  _tunerOnlyModDiff = true;
+  renderTunerEditorPane();
 }
 
 function _syncGlobalLangBtn() {
@@ -1022,8 +1056,57 @@ function renderTunerEditorPane(resetScroll = false) {
     );
   };
 
-  // Feature #1: Mod Origin Metadata strip (.fbmod Title/Author/Version/Description)
+  // Feature #1: Mod Origin Metadata strip (.fbmod Title/Author/Version/Description) + Inline Diff Summary
   const mm = d.source_mod_meta;
+  const _diffSummaryChips = [];
+  const _seenDiffLabels = new Set();
+  const _pushDiffChip = (label, text, isAdded, isAdvOnly) => {
+    if (_diffSummaryChips.length >= 6 || !label || _seenDiffLabels.has(label)) return;
+    _seenDiffLabels.add(label);
+    const clickAction = isAdvOnly ? "jumpToTunerAdvModDiff()" : "setTunerOnlyModDiff(!_tunerOnlyModDiff)";
+    _diffSummaryChips.push(
+      `<span class="tuner-mod-summary-chip ${isAdded ? "is-added" : ""}" onclick="${clickAction}" title="${isAdvOnly ? "点击切到高级参数并只看 Mod 改动" : "点击切换只看 Mod 改动"}">${esc(label)}：<strong>${esc(text)}</strong></span>`
+    );
+  };
+  if (d.quick_controls && d.quick_controls.projectile && d.quick_controls.projectile.mod_changed) {
+    const p = d.quick_controls.projectile;
+    _pushDiffChip(globalItemLang === "en" ? "Projectile" : "换弹体", `${p.base_name || "?"} → ${p.current_name || "?"}`, false, false);
+  }
+  const _recDiffSources = [
+    ...(d.recommended_fields || []),
+    ...compGroups.flatMap(cg => cg.recommended_fields || []),
+  ];
+  _recDiffSources.forEach(f => {
+    if (!f || !f.mod_changed) return;
+    const lbl = _pickFieldTitle(f) || f.field_path;
+    const txt = f.mod_added_field
+      ? `${globalItemLang === "en" ? "Added" : "新增"} ${_fmtShortVal(f.value)}`
+      : `${_fmtShortVal(f.base_value)} → ${_fmtShortVal(f.value)}`;
+    _pushDiffChip(lbl, txt, Boolean(f.mod_added_field), false);
+  });
+  if (_diffSummaryChips.length < 4 && (d.mod_diff_count || 0) > 0) {
+    const _allDiffSources = [
+      ...(d.all_instances || []).flatMap(inst => inst.fields || []),
+      ...compGroups.flatMap(cg => (cg.all_instances || []).flatMap(inst => inst.fields || [])),
+    ];
+    _allDiffSources.forEach(f => {
+      if (!f || !f.mod_changed || f.is_boilerplate) return;
+      const lbl = _pickFieldTitle(f) || f.field_path;
+      const txt = f.mod_added_field
+        ? `${globalItemLang === "en" ? "Added" : "新增"} ${_fmtShortVal(f.value)}`
+        : `${_fmtShortVal(f.base_value)} → ${_fmtShortVal(f.value)}`;
+      _pushDiffChip(lbl, txt, Boolean(f.mod_added_field), true);
+    });
+  }
+  const _remainingDiffs = Math.max(0, (d.mod_diff_count || 0) - _diffSummaryChips.length);
+  const diffSummaryLine = _diffSummaryChips.length
+    ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px;">
+        <span style="font-size:11px;font-weight:600;color:#92400e;">⚡ ${globalItemLang === "en" ? "Mod Changes:" : "改动速览："}</span>
+        ${_diffSummaryChips.join("")}
+        ${_remainingDiffs > 0 ? `<span style="font-size:11px;color:#64748b;cursor:pointer;" onclick="jumpToTunerAdvModDiff()">+${_remainingDiffs} 项…</span>` : ""}
+      </div>`
+    : "";
+
   let modMetaHtml = "";
   if (mm && mm.title) {
     const verStr = mm.version ? ` v${esc(mm.version)}` : "";
@@ -1037,9 +1120,15 @@ function renderTunerEditorPane(resetScroll = false) {
       ? `<details style="margin-top:3px;"><summary style="cursor:pointer;font-size:11px;color:#4338ca;">${globalItemLang === "en" ? "Show Mod Description" : (globalItemLang === "zh_tw" ? "展開 Mod 簡介" : "展开 Mod 简介")}</summary><div style="font-size:11px;color:#475569;margin-top:3px;white-space:pre-wrap;line-height:1.4;">${esc(mm.description)}</div></details>`
       : "";
     modMetaHtml = `
-      <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:6px;padding:5px 9px;font-size:11.5px;color:#312e81;">
+      <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:6px;padding:6px 9px;font-size:11.5px;color:#312e81;">
         <div>📦 <strong>${originPrefix}</strong>${esc(mm.title)}${verStr}${authStr}</div>
+        ${diffSummaryLine}
         ${descFold}
+      </div>`;
+  } else if (diffSummaryLine) {
+    modMetaHtml = `
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:5px 9px;font-size:11.5px;color:#92400e;">
+        ${diffSummaryLine}
       </div>`;
   }
 
@@ -1116,7 +1205,7 @@ function renderTunerEditorPane(resetScroll = false) {
       return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
     }).join("");
     return `
-      <div class="tuner-param-row">
+      <div class="tuner-param-row${_modRowClass(f)}">
         <div style="min-width:170px;flex:1;">
           <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
             ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
@@ -1126,7 +1215,7 @@ function renderTunerEditorPane(resetScroll = false) {
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
           ${presetBtns}
-          <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${isMod ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
+          <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${_modInputStyle(f, isMod)}" oninput="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
           <button type="button" class="tuner-row-reset-btn" style="font-size:11px;padding:2px 7px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
         </div>
       </div>`;
@@ -1265,7 +1354,7 @@ function renderTunerEditorPane(resetScroll = false) {
         return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
       }).join("");
       return `
-        <div class="tuner-param-row">
+        <div class="tuner-param-row${_modRowClass(f)}">
           <div style="min-width:170px;flex:1;">
             <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
               ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
@@ -1275,7 +1364,7 @@ function renderTunerEditorPane(resetScroll = false) {
           </div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             ${presetBtns}
-            <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${isMod ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
+            <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${_modInputStyle(f, isMod)}" oninput="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
             <button type="button" class="tuner-row-reset-btn" style="font-size:11px;padding:2px 7px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
           </div>
         </div>`;
@@ -1393,7 +1482,7 @@ function renderTunerEditorPane(resetScroll = false) {
           return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
         }).join("");
         return `
-          <div class="tuner-param-row">
+          <div class="tuner-param-row${_modRowClass(f)}">
             <div style="min-width:170px;flex:1;">
               <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
                 ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
@@ -1403,13 +1492,17 @@ function renderTunerEditorPane(resetScroll = false) {
             </div>
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               ${presetBtns}
-              <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${isMod ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
+              <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${_modInputStyle(f, isMod)}" oninput="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
               <button type="button" class="tuner-row-reset-btn" style="font-size:11px;padding:2px 7px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
             </div>
           </div>`;
       }).join("") + `</div>`;
+      const cgBasicDiffCount = (cg.recommended_fields || []).filter(f => f.mod_changed).length;
+      const cgAdvOnlyDiffCount = Math.max(0, cgModDiffCount - cgBasicDiffCount);
       const cgDiffPill = cgModDiffCount > 0
-        ? `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">${globalItemLang === "en" ? `Mod diff (${cgModDiffCount})` : `Mod 改 ${cgModDiffCount} 项`}</span>`
+        ? (cgAdvOnlyDiffCount > 0
+          ? `<span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;cursor:pointer;" title="点击切到高级参数查看全部 Mod 改动" onclick="event.stopPropagation();event.preventDefault();jumpToTunerAdvModDiff();">${globalItemLang === "en" ? `Mod diff ${cgModDiffCount} (+${cgAdvOnlyDiffCount} adv)` : `Mod 改/增 ${cgModDiffCount} 项（含高级 ${cgAdvOnlyDiffCount} 项 ↗）`}</span>`
+          : `<span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;">${globalItemLang === "en" ? `Mod diff (${cgModDiffCount})` : `Mod 改/增 ${cgModDiffCount} 项`}</span>`)
         : "";
       html += `
         <details class="tuner-fold" data-tuner-detail="comp_${ci}" ${isCgOpen ? "open" : ""} style="background:#fff;border:1px solid ${cgModCount ? "#93c5fd" : (cgModDiffCount > 0 ? "#f59e0b" : (isSharedComp ? "#fcd34d" : "#e2e8f0"))};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
@@ -1477,7 +1570,7 @@ function renderTunerEditorPane(resetScroll = false) {
         const fTitle = _pickFieldTitle(f);
         const fDesc = _pickFieldDesc(f);
         return `
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid #f1f5f9;${bpStyle}">
+          <div class="tuner-adv-row${_modRowClass(f)}" style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:5px 6px;border-top:1px solid #f1f5f9;border-radius:5px;${bpStyle}">
             <div style="font-size:11.5px;min-width:0;flex:1;word-break:break-word;">
               <div>
                 ${fTitle ? `<strong style="color:#0f172a;">${esc(fTitle)}</strong> · ` : ""}<code>${esc(f.field_path)}</code> <span class="muted">(${esc(f.type_label)})</span>${_renderModDiffBadge(f)}
@@ -1485,7 +1578,7 @@ function renderTunerEditorPane(resetScroll = false) {
               ${fDesc ? `<div class="muted" style="font-size:11px;margin-top:2px;line-height:1.35;">${esc(fDesc)}</div>` : ""}
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-              <input type="text" value="${esc(String(curVal ?? ""))}" style="width:88px;font-size:11.5px;padding:2px 6px;${isMod ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(targetAsset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
+              <input type="text" value="${esc(String(curVal ?? ""))}" style="width:88px;font-size:11.5px;padding:2px 6px;${_modInputStyle(f, isMod)}" oninput="setTunerFieldPatch(${esc(JSON.stringify(targetAsset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
               <button type="button" class="tuner-row-reset-btn" style="font-size:10.5px;padding:1px 6px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(targetAsset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
             </div>
           </div>`;
@@ -1521,8 +1614,9 @@ function renderTunerEditorPane(resetScroll = false) {
       const cgInstHtml = (cg.all_instances || []).map(inst => _renderAdvInst(cg.asset, inst, `adv_comp_${ci}_${inst.inst_idx}`, `${compLeaf} ${compTag}`)).filter(Boolean).join("");
       if (!cgInstHtml) return;
       const gKey = `adv_comp_grp_${ci}`;
+      const cgAdvDiff = Number(cg.mod_diff_count || 0);
       html += `
-        <details class="tuner-fold" data-tuner-detail="${gKey}" ${(Object.prototype.hasOwnProperty.call(openMap, gKey) ? openMap[gKey] : Boolean(q)) ? "open" : ""} style="border:1px solid ${cgModCount ? "#93c5fd" : "#cbd5e1"};border-radius:7px;padding:7px 9px;margin-top:8px;background:#f8fafc;">
+        <details class="tuner-fold" data-tuner-detail="${gKey}" ${(Object.prototype.hasOwnProperty.call(openMap, gKey) ? openMap[gKey] : Boolean(q || onlyModDiff || cgAdvDiff > 0)) ? "open" : ""} style="border:1px solid ${cgModCount ? "#93c5fd" : (cgAdvDiff > 0 ? "#f59e0b" : "#cbd5e1")};border-radius:7px;padding:7px 9px;margin-top:8px;background:#f8fafc;">
           <summary style="cursor:pointer;font-size:12px;font-weight:700;color:#334155;display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <span style="display:flex;align-items:center;gap:5px;"><span class="tuner-caret">▸</span><span>📎 ${esc(compTag)} · ${esc(compLeaf)}</span></span>
             <button type="button" style="font-size:10.5px;padding:1px 6px;${cgModCount ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${cgModCount ? "" : "disabled"} onclick="event.stopPropagation();event.preventDefault();resetTunerCompanionGroup(${esc(JSON.stringify(cg.asset))})">${cgModCount ? `↺ 恢复 (${cgModCount})` : "↺ 恢复"}</button>

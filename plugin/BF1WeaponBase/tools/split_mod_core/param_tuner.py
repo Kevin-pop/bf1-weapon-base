@@ -2718,14 +2718,24 @@ def _scalar_values_differ(a: Any, b: Any) -> bool:
     return a != b
 
 
-def _build_base_scalar_lookup(base_raw_ebx: bytes) -> tuple[dict[tuple[str, str], Any], dict[tuple[str, int, str], Any]]:
-    """Index vanilla EBX scalar values by (inst_guid, field_path) and (class_name, inst_idx, field_path)."""
+def _build_base_scalar_lookup(
+    base_raw_ebx: bytes,
+) -> tuple[
+    dict[tuple[str, str], Any],
+    dict[tuple[str, int, str], Any],
+    dict[tuple[str, int, str], Any],
+]:
+    """Index vanilla EBX scalar values by (inst_guid, field_path), (class_name, inst_idx, field_path), and (class_name, class_occ_idx, field_path)."""
     by_guid: dict[tuple[str, str], Any] = {}
     by_idx: dict[tuple[str, int, str], Any] = {}
+    by_class_occ: dict[tuple[str, int, str], Any] = {}
+    occ_counter: dict[str, int] = {}
     try:
         bebx = parse_ebx(base_raw_ebx)
         bclasses, binsts = walk_ebx_instances(bebx)
         for bidx, bcidx, bcname, bfbase, _bsz, _bexp in binsts:
+            occ = occ_counter.get(bcname, 0)
+            occ_counter[bcname] = occ + 1
             big = _ebx_inst_guid(bebx, bclasses, binsts[bidx])
             big_str = str(uuid.UUID(bytes_le=big)) if big else ""
             for bs in _walk_instance_scalars(bebx, bclasses, bcidx, bfbase):
@@ -2734,9 +2744,10 @@ def _build_base_scalar_lookup(base_raw_ebx: bytes) -> tuple[dict[tuple[str, str]
                 if big_str:
                     by_guid[(big_str, fp)] = val
                 by_idx[(bcname, bidx, fp)] = val
+                by_class_occ[(bcname, occ, fp)] = val
     except Exception:
         pass
-    return by_guid, by_idx
+    return by_guid, by_idx, by_class_occ
 
 
 def _enrich_i18n_field_list(fields: list[dict[str, Any]]) -> None:
@@ -2881,8 +2892,9 @@ def inspect_ebx_tunable_params(
     has_diff_base = bool(base_raw_ebx is not None and base_raw_ebx != raw_ebx)
     base_by_guid: dict[tuple[str, str], Any] = {}
     base_by_idx: dict[tuple[str, int, str], Any] = {}
+    base_by_class_occ: dict[tuple[str, int, str], Any] = {}
     if has_diff_base and base_raw_ebx is not None:
-        base_by_guid, base_by_idx = _build_base_scalar_lookup(base_raw_ebx)
+        base_by_guid, base_by_idx, base_by_class_occ = _build_base_scalar_lookup(base_raw_ebx)
 
     # 1. Per-optic-slot WeaponZoomLevelData (for weapons)
     optic_slots = inspect_weapon_optic_slots(
@@ -2910,8 +2922,11 @@ def inspect_ebx_tunable_params(
     recommended: list[dict[str, Any]] = []
     all_instances: list[dict[str, Any]] = []
     total_mod_diff_count = 0
+    class_occ_counter: dict[str, int] = {}
 
     for idx, cidx, cname, fbase, sz, is_exp in insts:
+        occ = class_occ_counter.get(cname, 0)
+        class_occ_counter[cname] = occ + 1
         ig = _ebx_inst_guid(ebx, classes, insts[idx])
         ig_str = str(uuid.UUID(bytes_le=ig)) if ig else ""
         scalars = _walk_instance_scalars(ebx, classes, cidx, fbase)
@@ -2925,6 +2940,7 @@ def inspect_ebx_tunable_params(
             meta = _lookup_param_meta(fp)
             adv_i18n = _explain_advanced_field_i18n(fp)
             mod_changed = False
+            mod_added_field = False
             base_val: Any = None
             if has_diff_base:
                 found_base = False
@@ -2934,8 +2950,18 @@ def inspect_ebx_tunable_params(
                 elif (cname, idx, fp) in base_by_idx:
                     base_val = base_by_idx[(cname, idx, fp)]
                     found_base = True
-                if found_base and _scalar_values_differ(s["value"], base_val):
+                elif (cname, occ, fp) in base_by_class_occ:
+                    base_val = base_by_class_occ[(cname, occ, fp)]
+                    found_base = True
+                if found_base:
+                    if _scalar_values_differ(s["value"], base_val):
+                        mod_changed = True
+                        inst_diff_count += 1
+                        total_mod_diff_count += 1
+                elif (meta is not None) or (not adv_i18n["is_boilerplate"]):
+                    # Mod added a new component/field that does not exist in vanilla (e.g. ExplosionEntityData on a bullet)
                     mod_changed = True
+                    mod_added_field = True
                     inst_diff_count += 1
                     total_mod_diff_count += 1
             entry = {
@@ -2956,8 +2982,9 @@ def inspect_ebx_tunable_params(
                 "presets": list(meta.get("presets", [])) if meta else [],
                 "is_boilerplate": adv_i18n["is_boilerplate"],
                 "mod_changed": mod_changed,
+                "mod_added_field": mod_added_field,
             }
-            if mod_changed:
+            if mod_changed and not mod_added_field:
                 entry["base_value"] = base_val
             if include_all_scalars:
                 inst_fields.append(entry)
@@ -2994,7 +3021,11 @@ def inspect_ebx_tunable_params(
 
     _disambiguate_field_labels(recommended)
 
-    recommended.sort(key=lambda x: ((_lookup_param_meta(x["field_path"]) or {}).get("order", 999), x["inst_idx"]))
+    recommended.sort(key=lambda x: (
+        0 if x.get("mod_changed") else 1,
+        (_lookup_param_meta(x["field_path"]) or {}).get("order", 999),
+        x["inst_idx"],
+    ))
 
     asset_ov = explain_asset_i18n(asset_name)
     out = {

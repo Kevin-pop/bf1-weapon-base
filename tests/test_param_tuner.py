@@ -633,6 +633,26 @@ class ParamTunerPipelineTests(unittest.TestCase):
         self.assertIn("FireLogic.RateOfFire", changed_paths)
         self.assertAlmostEqual(float(changed_paths["FireLogic.RateOfFire"]), 500.0, places=1)
         self.assertEqual(changed_paths.get("Ammo.MagazineCapacity"), 30)
+        # Mod-changed fields float to the top of recommended_fields
+        self.assertTrue(info["recommended_fields"][0]["mod_changed"])
+        self.assertFalse(info["recommended_fields"][0]["mod_added_field"])
+
+        # Mod-added component/fields (present in Mod EBX, absent in vanilla EBX) are marked mod_added_field=True
+        minimal_base = _build_minimal_root_ebx("SoldierWeaponData")
+        added_info = pt.inspect_ebx_tunable_params(
+            mod_raw,
+            "gameplay/weapons/smg/custom_mod_smg/custom_mod_smg",
+            base_raw_ebx=minimal_base,
+        )
+        added_fields = [
+            f for inst in added_info["all_instances"]
+            for f in inst["fields"]
+            if f.get("mod_added_field")
+        ]
+        self.assertGreaterEqual(len(added_fields), 2)
+        self.assertTrue(all(f.get("mod_changed") for f in added_fields))
+        self.assertTrue(all("base_value" not in f for f in added_fields))
+        self.assertGreaterEqual(added_info["mod_diff_count"], len(added_fields))
 
         # Auto-generated trilingual capability tags
         self.assertTrue(any("750 RPM" in t for t in info["capability_tags_zh"]))
