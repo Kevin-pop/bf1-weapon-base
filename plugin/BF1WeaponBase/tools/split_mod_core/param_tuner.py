@@ -700,22 +700,29 @@ def _explain_advanced_field(field_path: str) -> tuple[str, str, bool]:
 
 
 # Comprehensive BF1 Traditional Chinese (繁體中文) item/weapon/gadget/vehicle/map names
+# Synced with BF1 official localization (`localization/fs_zh_loc.ebx` + `loc/*.chunk`).
 _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     # Assault SMGs & Shotguns
     ("hellriegel", "Hellriegel 1915"),
-    ("automatico", "Automatico M1918"),
-    ("beretta_m1918", "Automatico M1918"),
-    ("berettam1918", "Automatico M1918"),
+    ("automatico", "M1918 自動衝鋒槍"),
+    ("beretta_m1918", "M1918 自動衝鋒槍"),
+    ("berettam1918", "M1918 自動衝鋒槍"),
     ("mp18", "MP 18"),
+    ("lmg0818", "輕機槍 08/18"),
+    ("mg0818", "輕機槍 08/18"),
     ("smg0818", "SMG 08/18"),
     ("maxim_smg", "SMG 08/18"),
-    ("ribeyrolles", "Ribeyrolles 1918"),
+    ("maximsmg", "SMG 08/18"),
+    ("ribeyrolles", "利貝羅勒 1918 卡賓步槍"),
     ("maschinenpistole", "M1912/P.16 衝鋒手槍"),
     ("steyrm1912p16", "M1912/P.16 衝鋒手槍"),
-    ("annihilator", "Annihilator"),
-    ("thompson", "Annihilator"),
+    ("m1919thompsonannihilator", "Annihilator 衝鋒槍"),
+    ("m1919thompson", "M1919 衝鋒槍"),
+    ("annihilator", "Annihilator 衝鋒槍"),
+    ("thompson", "M1919 衝鋒槍"),
     ("rsc_smg", "RSC 衝鋒槍"),
     ("rscsmg", "RSC 衝鋒槍"),
+    ("chauchatsmg", "紹沙衝鋒槍"),
     ("model10", "Model 10-A 霰彈槍"),
     ("winchesterm1897", "M97 戰壕槍"),
     ("m97", "M97 戰壕槍"),
@@ -724,40 +731,41 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("12gautomatic", "12g 自動霰彈槍"),
     ("sjogren", "Sjögren Inertial 霰彈槍"),
     # Medic Self-Loading Rifles
-    ("winchesterm1907", "M1907 SL"),
-    ("m1907", "M1907 SL"),
+    ("winchesterm1907", "M1907 半自動步槍"),
+    ("m1907", "M1907 半自動步槍"),
     ("ceirigotti", "Cei-Rigotti"),
-    ("mondragon", "Mondragón"),
+    ("mondragon", "蒙德拉貢步槍"),
     ("selbstlader1916", "Selbstlader M1916"),
     ("selbstlader_1916", "Selbstlader M1916"),
-    ("selbstlader1906", "Selbstlader 1906"),
-    ("selbstlader_1906", "Selbstlader 1906"),
-    ("luger1906", "Selbstlader 1906"),
-    ("autoloading8", "Autoloading 8"),
-    ("remingtonmodel8", "Autoloading 8"),
-    ("fedorov", "Fedorov Avtomat"),
-    ("farquhar", "Farquhar-Hill"),
+    ("selbstlader1906", "Selbstlader 1906 步槍"),
+    ("selbstlader_1906", "Selbstlader 1906 步槍"),
+    ("luger1906", "Selbstlader 1906 步槍"),
+    ("autoloading8", "自動裝填步槍 8"),
+    ("remingtonmodel8", "自動裝填步槍 8"),
+    ("fedorovdegtyarev", "費德洛夫 Degtyarev"),
+    ("fedorov", "費德洛夫自動步槍"),
+    ("farquhar", "Farquhar-Hill 步槍"),
     ("howell", "Howell 自動步槍"),
     ("general_liu", "劉慶恩步槍"),
     ("generalliu", "劉慶恩步槍"),
     ("rsc1917", "RSC 1917"),
     ("rsc_1917", "RSC 1917"),
     # Support LMGs
-    ("barm1918", "BAR M1918"),
-    ("bar_m1918", "BAR M1918"),
-    ("lewis", "Lewis 機槍"),
+    ("barm1918a2", "M1918A2 白朗寧自動步槍"),
+    ("barm1918", "M1918 白朗寧自動步槍"),
+    ("bar_m1918", "M1918 白朗寧自動步槍"),
+    ("lewis", "路易士機槍"),
     ("mg15", "MG15 n.A."),
-    ("madsen", "Madsen 機槍"),
-    ("benetmercie", "M1909 Benét-Mercié"),
-    ("m1909", "M1909 Benét-Mercié"),
+    ("madsen", "麥德森機槍"),
+    ("benetmercie", "M1909 貝內特·梅西耶機槍"),
+    ("m1909", "M1909 貝內特·梅西耶機槍"),
     ("huot", "Huot 自動步槍"),
-    ("chauchat", "Chauchat"),
+    ("chauchat", "紹沙輕機槍"),
     ("parabellum", "Parabellum MG14/17"),
     ("perino", "Perino Model 1908"),
     ("m1917mg", "M1917 機槍"),
     ("browningm1917", "M1917 機槍"),
-    ("lmg0818", "lMG 08/18"),
-    ("burton", "Burton LMR"),
+    ("burton", "波頓 LMR"),
     # Scout Sniper Rifles
     ("smle", "SMLE MKIII"),
     ("gewehr98", "Gewehr 98"),
@@ -768,19 +776,20 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("winchester1895", "Russian 1895"),
     ("m1903", "M1903"),
     ("springfield", "M1903"),
-    ("martinihenry", "Martini-Henry"),
-    ("martini_henry", "Martini-Henry"),
-    ("lebel", "Lebel Model 1886"),
-    ("mosin", "Mosin-Nagant M91"),
+    ("martinihenry", "馬提尼·亨利步槍"),
+    ("martini_henry", "馬提尼·亨利步槍"),
+    ("lebel", "勒貝爾 M1886"),
+    ("mosinnagantm38", "莫辛-納甘 M38 卡賓槍"),
+    ("mosin", "莫辛-納甘 M91"),
     ("vetterli", "Vetterli-Vitali M1870/87"),
     ("arisaka", "三八式步槍"),
     ("type38", "三八式步槍"),
-    ("carcano", "Carcano M91 卡賓槍"),
-    ("ross", "Ross MkIII"),
+    ("carcano", "卡爾卡諾 M91 卡賓槍"),
+    ("ross", "羅斯 MKIII"),
     ("enfield1917", "M1917 Enfield"),
     ("tankgewehr", "T-Gewehr 反坦克步槍"),
     # Tanker/Pilot & Sidearms
-    ("frommerstop", "Frommer Stop"),
+    ("frommerstop", "費羅梅爾停止手槍"),
     ("c96", "C96"),
     ("c93", "C93"),
     ("p08", "P08 手槍"),
@@ -789,21 +798,21 @@ _BF1_ITEM_ZH_TW: list[tuple[str, str]] = [
     ("colt1911", "M1911"),
     ("webley", "自動左輪手槍"),
     ("autorevolver", "自動左輪手槍"),
-    ("no3revolver", "No. 3 左輪手槍"),
-    ("gasser", "Gasser M1870"),
+    ("no3revolver", "3 號左輪手槍"),
+    ("gasser", "加塞 M1870 左輪手槍"),
     ("bodeo", "Bodeo 1889"),
-    ("bulldog", "Bulldog 左輪手槍"),
-    ("nagant", "Nagant 左輪手槍"),
+    ("bulldog", "英國鬥牛犬轉輪手槍"),
+    ("nagant", "納甘左輪手槍"),
     ("obrez", "Obrez 手槍"),
     ("mars", "Mars 自動手槍"),
     ("taschenpistole", "Taschenpistole M1914"),
-    ("modello1915", "Modello 1915"),
-    ("mle1903", "Mle 1903"),
+    ("modello1915", "Modello 1915 手槍"),
+    ("mle1903", "Mle 1903 手槍"),
     ("kolibri", "蜂鳥手槍 (Kolibri)"),
     ("peacekeeper", "和平締造者"),
-    ("pieper", "Pieper M1893"),
-    ("sawedoff", "削短型霰彈槍"),
-    ("villarperosa", "Villar Perosa 雙管衝鋒槍"),
+    ("pieper", "皮珀 M1893"),
+    ("sawedoff", "短管霰彈槍"),
+    ("villarperosa", "維拉·佩羅薩衝鋒槍"),
     ("wex", "Wex 火焰噴射器"),
     # Gadgets & Grenades
     ("atgrenade", "反坦克手榴彈"),
@@ -981,8 +990,8 @@ def _match_bf1_zh_item(asset_name: str) -> str:
 
 
 _T2S_TABLE = str.maketrans(
-    "掃蕩衝鋒廠學狙擊賓輕壓遠鏡禦實驗獵擴獨頭彈邏機槍砲藥醫療針號偵閃氣煙燒線發護誘餌潛戰裝車飛轟獸艦無馬騎魚驅亞聖傷爾蘇歐國邊廳龐闇烏維佔魯裡麗灣澤呂締鳥劉雙噴輪側纏鬥殺對風後與體數設載圖檔條項點選鎖級專屬網絡變換刪確認導寫夾經過熱顯隱還調較範圍離減動視準穩進退間時長寬處內質強弱極終單連斷續補給填攜帶擲毀壞復鐵鋼",
-    "扫荡冲锋厂学狙击宾轻压远镜御实验猎扩独头弹逻机枪炮药医疗针号侦闪气烟烧线发护诱饵潜战装车飞轰兽舰无马骑鱼驱亚圣伤尔苏欧国边厅庞暗乌维占鲁里丽湾泽吕缔鸟刘双喷轮侧缠斗杀对风后与体数设载图档条项点选锁级专属网络变换删确认导写夹经过热显隐还调较范围离减动视准稳进退间时长宽处内质强弱极终单连断续补给填携带掷毁坏复铁钢",
+    "掃蕩衝鋒廠學狙擊賓輕壓遠鏡禦實驗獵擴獨頭彈邏機槍砲藥醫療針號偵閃氣煙燒線發護誘餌潛戰裝車飛轟獸艦無馬騎魚驅亞聖傷爾蘇歐國邊廳龐闇烏維佔魯裡麗灣澤呂締鳥劉雙噴輪側纏鬥殺對風後與體數設載圖檔條項點選鎖級專屬網絡變換刪確認導寫夾經過熱顯隱還調較範圍離減動視準穩進退間時長寬處內質強弱極終單連斷續補給填攜帶擲毀壞復鐵鋼慶霧貝麥貢紹費頓納諾薩羅塊開綁腳參轉縮衛殲滅湯傑溝寧歲總統軍隊營團師",
+    "扫荡冲锋厂学狙击宾轻压远镜御实验猎扩独头弹逻机枪炮药医疗针号侦闪气烟烧线发护诱饵潜战装车飞轰兽舰无马骑鱼驱亚圣伤尔苏欧国边厅庞暗乌维占鲁里丽湾泽吕缔鸟刘双喷轮侧缠斗杀对风后与体数设载图档条项点选锁级专属网络变换删确认导写夹经过热显隐还调较范围离减动视准稳进退间时长宽处内质强弱极终单连断续补给填携带掷毁坏复铁钢庆雾贝麦贡绍费顿纳诺萨罗块开绑脚参转缩卫歼灭汤杰沟宁岁总统军队营团师",
 )
 
 
@@ -992,7 +1001,7 @@ def to_zh_cn(text: str) -> str:
 
 
 def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
-    """Derive a BF1 Traditional Chinese (繁體中文) item display name from an EBX asset path."""
+    """Derive a BF1 Traditional/Simplified Chinese item display name from an EBX asset path."""
     norm = asset_name.replace("\\", "/")
     parts = [p for p in norm.split("/") if p]
     if not parts:
@@ -1002,7 +1011,8 @@ def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
 
     # Special case: shared caliber/bullet files under /bullets/ (e.g. 8mmlebel_semi used by RSC 1917)
     if "/bullets/" in ("/" + norm.lower().strip("/") + "/"):
-        return f"弹药 · {leaf}"
+        out = f"彈藥 · {leaf}"
+        return to_zh_cn(out) if simplified else out
 
     # 1. Match known BF1 Traditional Chinese item name
     base_zh = _match_bf1_zh_item(asset_name)
@@ -1017,26 +1027,26 @@ def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
             var_zh = vzh
             break
 
-    # 3. Subtype tag (accurate role label for every BF1 weapon/gadget/vehicle sub-asset)
+    # 3. Subtype tag (in Traditional Chinese first so simplified=False stays pure 繁體中文)
     sub_tag = ""
     if leaf_low.startswith("ve_isdof") or "isdof" in leaf_low:
-        sub_tag = " · 开镜景深"
+        sub_tag = " · 開鏡景深"
     elif leaf_low.startswith("ve_dof") or leaf_low.startswith("ve_"):
-        sub_tag = " · 倍镜景深"
+        sub_tag = " · 倍鏡景深"
     elif "gunsway" in leaf_low or "sway" in leaf_low:
-        sub_tag = " · 后座与扩散"
+        sub_tag = " · 後座與擴散"
     elif "explosion" in leaf_low:
-        sub_tag = " · 爆炸参数"
+        sub_tag = " · 爆炸參數"
     elif "projectile" in leaf_low or "bullet" in leaf_low or "shell" in leaf_low:
-        sub_tag = " · 弹体参数"
+        sub_tag = " · 彈體參數"
     elif leaf_low.startswith("zl_") or "/zooms/zl_" in norm.lower():
-        sub_tag = " · 缩放档位"
+        sub_tag = " · 縮放檔位"
     elif leaf_low.startswith("aim_") or "/zooms/aim_" in norm.lower():
-        sub_tag = " · 瞄准视角"
+        sub_tag = " · 瞄準視角"
     elif "multiunlock" in leaf_low:
-        sub_tag = " · 配件绑定"
+        sub_tag = " · 配件綁定"
     elif "bipod_mod" in leaf_low:
-        sub_tag = " · 脚架修正"
+        sub_tag = " · 腳架修正"
     elif leaf_low.endswith("_proxy") or "_proxy_" in leaf_low:
         sub_tag = " · 武器代理"
 
