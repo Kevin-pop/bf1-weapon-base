@@ -11,6 +11,7 @@ Architecture & Design Patterns:
   - `fuser.py`            : Multi-mod fusion engine + `ConflictPolicyRegistry` (Strategy pattern).
   - `splitter.py`         : Single-mod splitter and README generator.
   - `vehicle_relocator.py`: Automated standalone relocation engine ("修改转新增") for stock-overriding vehicle mods.
+  - `weapon_relocator.py` : Automated standalone relocation engine ("修改转新增") for stock-overriding weapon mods.
   - `field_decisions.py`  : Interactive field- & record-level conflict decision manifest export/apply engine.
 """
 from .constants import *  # noqa: F401, F403
@@ -24,5 +25,6 @@ from .packaging import *  # noqa: F401, F403
 from .fuser import *  # noqa: F401, F403
 from .splitter import *  # noqa: F401, F403
 from .vehicle_relocator import *  # noqa: F401, F403
+from .weapon_relocator import *  # noqa: F401, F403
 from .field_decisions import *  # noqa: F401, F403
 from .param_tuner import *  # noqa: F401, F403

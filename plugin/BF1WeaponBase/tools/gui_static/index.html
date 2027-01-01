@@ -79,7 +79,7 @@
           </span>
           <span class="nav-meta">
             <span class="nav-title">实用工具箱</span>
-            <span class="nav-sub">载具转独立包 · 决策表</span>
+            <span class="nav-sub">参数工坊 · 武器/载具转独立包</span>
           </span>
         </button>
         <button type="button" id="nav_qa" class="nav-btn" onclick="openQaModal()">
@@ -351,6 +351,7 @@
     <div id="panel_toolbox" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
       <div class="tool-tabs" role="tablist">
         <button type="button" id="tool_tab_tuner" class="tool-tab" onclick="switchTool('tuner')">🎛 参数调校工坊</button>
+        <button type="button" id="tool_tab_weapon" class="tool-tab" onclick="switchTool('weapon')">🔫 武器转独立包</button>
         <button type="button" id="tool_tab_vehicle" class="tool-tab active" onclick="switchTool('vehicle')">✈ 载具转独立包</button>
         <button type="button" id="tool_tab_decisions" class="tool-tab" onclick="switchTool('decisions')">⚖ 冲突决策表管理</button>
         <button type="button" id="tool_tab_env" class="tool-tab" onclick="switchTool('env')">⚙ 资产缓存与目录</button>
@@ -509,7 +510,7 @@
               </div>
             </div>
             <div class="muted" style="font-size:11.5px;line-height:1.45;padding-top:6px;border-top:1px dashed #e2e8f0;">
-              💡 <strong>独立微调包用法</strong>：仅导出本次改动的 EBX（几十 KB，零修改原 Mod）；同时改了本体与多个 Mod 时会按 FMM 顺序取最终底本并合并到同一包内。导入 FMM 后<strong>保持原 Mod 启用</strong>并将此微调包<strong>放到列表最底部</strong>即可生效，想还原只需取消勾选该包。
+              💡 <strong>独立微调包用法</strong>：仅导出本次改动的 EBX（几十 KB，零修改原 Mod）；导入 FMM 后<strong>保持原 Mod 启用</strong>并将此微调包<strong>放到列表最底部</strong>即可生效。<span style="margin-left:8px;">致谢：换弹修复、弹丸目录参考自 <strong>B站 UP主 @BlueVitriol</strong>（BF1-WeaponEditor-Beta2.9）。</span>
             </div>
           </div>
           <div id="tuner_result_box" style="margin-top:8px;"></div>
@@ -536,7 +537,52 @@
         </div>
       </section>
 
-      <!-- Tool 1: Vehicle Standalone Relocation -->
+      <!-- Tool 1: Weapon Standalone Relocation -->
+      <section id="tool_pane_weapon" class="card hidden">
+        <div class="card-head">
+          <h3>武器“修改转新增” · 原版覆盖型武器转独立包</h3>
+          <span class="tag-on">只追加 · 零原版覆盖</span>
+        </div>
+        <div class="hint-line">
+          自动将覆盖原版武器（如 <code>gameplay/weapons/smg/mp18/...</code> 或 DLC 武器）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 与内部引用，产出零覆盖原版的独立武器 <code>.fbmod</code>（全局共享表自动隔离）。
+        </div>
+
+        <div class="field-grid-2" style="margin-top:10px;">
+          <div class="field-col">
+            <label><span>选择原版覆盖型武器 .fbmod</span><span class="badge-req">* 必填</span></label>
+            <div class="input-group">
+              <input type="text" id="weapon_mod_path" placeholder="选择需要转换为独立武器的 .fbmod 文件" />
+              <button type="button" onclick="browse('file','weapon_mod_path')">浏览</button>
+            </div>
+          </div>
+          <div class="field-col is-optional">
+            <label><span>或从已扫描 Mod 中快选</span><span class="badge-opt">快捷填充</span></label>
+            <div class="input-group">
+              <select id="weapon_quick_pick" onchange="onWeaponQuickPick()">
+                <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
+              </select>
+              <button type="button" onclick="refreshWeaponQuickPick()">刷新</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="btn_weapon_scan" class="btn-primary" onclick="scanWeaponMod()">1. 扫描可搬迁武器</button>
+          <button type="button" onclick="selectAllWeapons(true)">全选</button>
+          <button type="button" onclick="selectAllWeapons(false)">全不选</button>
+          <span id="weapon_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+
+        <div id="weapon_list_container" style="margin-top:10px;">
+          <div class="empty-state">
+            选择武器 <code>.fbmod</code> 后点击 <strong>「1. 扫描可搬迁武器」</strong>，工具会自动识别包内所有覆盖原版的武器及其完整依赖（蓝图、1P/3P 模型、手感、弹药、贴图、Chunk）。
+          </div>
+        </div>
+
+        <div id="weapon_output_container" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Tool 2: Vehicle Standalone Relocation -->
       <section id="tool_pane_vehicle" class="card">
         <div class="card-head">
           <h3>载具“修改转新增” · 原版覆盖型载具转独立包</h3>

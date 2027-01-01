@@ -138,7 +138,7 @@ function _renderModDiffBadge(f) {
 }
 
 function jumpToTunerAdvModDiff() {
-  tunerActiveTab = "advanced";
+  tunerFreeMode = true;
   _tunerOnlyModDiff = true;
   renderTunerEditorPane();
 }
@@ -662,9 +662,9 @@ function _renderWeaponQuickWorkbenchHtml(d) {
           <button type="button" class="dec-pill ${curCap === origCap + 10 ? "active" : ""}" style="padding:2px 7px;font-size:11px;" onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, ${origCap + 10})">+10</button>
           <button type="button" style="padding:2px 7px;font-size:11px;${isMagDirty ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMagDirty ? "" : "disabled"} onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, null)">↺ 原装</button>
         </div>
-        <label style="display:flex;align-items:flex-start;gap:5px;font-size:11px;color:#475569;cursor:pointer;line-height:1.35;">
-          <input type="checkbox" ${tunerAutoReloadFix ? "checked" : ""} onchange="setTunerAutoReloadFix(this.checked)" style="margin:2px 0 0 0;" />
-          <span><strong>扩容自动修复换弹判定</strong><span class="muted">（${esc(reloadHint)}）</span></span>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#475569;cursor:pointer;line-height:1.3;" title="${esc(reloadHint)}">
+          <input type="checkbox" ${tunerAutoReloadFix ? "checked" : ""} onchange="setTunerAutoReloadFix(this.checked)" style="margin:0;" />
+          <span>扩容自动修复换弹判定 <span class="muted" style="font-size:10.5px;">ⓘ</span></span>
         </label>
       </div>`);
   }
@@ -686,7 +686,7 @@ function _renderWeaponQuickWorkbenchHtml(d) {
     cards.push(`
       <div class="tuner-quick-card ${isModeDirty ? "is-dirty" : ""}">
         <div class="tuner-quick-head">
-          <span>🔥 开火模式切换</span>
+          <span title="动态改写 FiringFunctionData.FireLogicType，适用原版与所有第三方武器 Mod">🔥 开火模式切换 <span class="muted" style="font-size:10.5px;font-weight:400;">ⓘ</span></span>
           <span class="muted" style="font-size:11px;font-weight:500;">原装：${esc(origLbl)}</span>
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
@@ -696,8 +696,8 @@ function _renderWeaponQuickWorkbenchHtml(d) {
         <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#334155;">
           <span>每次点射发数：</span>
           <input type="number" min="2" max="32" value="${esc(String(Math.max(2, curBurst)))}" style="width:62px;font-size:11.5px;padding:2px 6px;" onchange="applyQuickFireMode(${esc(JSON.stringify(d.asset))}, 3, this.value)" />
-          <span class="muted">(2~32 发，自动同步点射射速)</span>
-        </div>` : `<div class="muted" style="font-size:11px;">动态改写 FiringFunctionData.FireLogicType，适用原版与所有第三方武器 Mod。</div>`}
+          <span class="muted">(2~32 发)</span>
+        </div>` : ""}
       </div>`);
   }
 
@@ -717,7 +717,7 @@ function _renderWeaponQuickWorkbenchHtml(d) {
     cards.push(`
       <div class="tuner-quick-card ${isProjDirty ? "is-dirty" : ""}" style="${proj.mod_changed && !isProjDirty ? "border-color:#f59e0b;background:#fffdf5;" : ""}">
         <div class="tuner-quick-head">
-          <span>🚀 弹体替换（无需改地址）${projModBadge}</span>
+          <span title="直接替换 Shot.ProjectileData 导入 GUID，导出 .fbmod 后全图生效">🚀 弹体替换 <span class="muted" style="font-size:10.5px;font-weight:400;">ⓘ</span>${projModBadge}</span>
           ${isProjDirty ? `<button type="button" style="padding:1px 7px;font-size:10.5px;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" onclick="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, '')">↺ 恢复原装</button>` : `<span class="muted" style="font-size:11px;font-weight:500;">导入槽 #${proj.import_idx}</span>`}
         </div>
         <select style="width:100%;font-size:12px;padding:4px 7px;${isProjDirty ? "border-color:#2563eb;background:#eff6ff;font-weight:600;" : ""}" onchange="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, this.value)">
@@ -730,13 +730,12 @@ function _renderWeaponQuickWorkbenchHtml(d) {
           </optgroup>
         </select>
         ${proj.mod_changed ? `<div style="font-size:11px;color:#92400e;">原版弹体：<code>${esc(proj.base_name || proj.base_hex || "")}</code></div>` : ""}
-        <div class="muted" style="font-size:11px;line-height:1.35;">${origPellets > 1 ? `检测到霰弹枪（原 ${origPellets} 颗弹丸），换装特殊弹体时将自动设为 1 发防闪退。` : "直接替换 Shot.ProjectileData 导入 GUID，导出 .fbmod 后全图生效。"}</div>
+        ${origPellets > 1 ? `<div class="muted" style="font-size:11px;line-height:1.3;">霰弹枪（${origPellets} 颗弹丸）换装特殊弹体将自动设为 1 发防闪退。</div>` : ""}
       </div>`);
   }
 
   if (!cards.length) return "";
-  return `<div class="tuner-quick-strip">${cards.join("")}</div>
-    <div class="muted" style="font-size:11px;margin:-4px 0 8px 2px;">致谢：换弹修复、弹丸目录参考自 <strong>B站 UP主 @BlueVitriol</strong>（BF1-WeaponEditor-Beta2.9）。</div>`;
+  return `<div class="tuner-quick-strip">${cards.join("")}</div>`;
 }
 
 function openTunerReviewModal() {
@@ -1099,72 +1098,87 @@ function renderTunerEditorPane(resetScroll = false) {
     });
   }
   const _remainingDiffs = Math.max(0, (d.mod_diff_count || 0) - _diffSummaryChips.length);
-  const diffSummaryLine = _diffSummaryChips.length
-    ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:5px;">
-        <span style="font-size:11px;font-weight:600;color:#92400e;">⚡ ${globalItemLang === "en" ? "Mod Changes:" : "改动速览："}</span>
+  const diffSummaryInner = _diffSummaryChips.length
+    ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px;">
         ${_diffSummaryChips.join("")}
         ${_remainingDiffs > 0 ? `<span style="font-size:11px;color:#64748b;cursor:pointer;" onclick="jumpToTunerAdvModDiff()">+${_remainingDiffs} 项…</span>` : ""}
       </div>`
     : "";
 
   let modMetaHtml = "";
+  const _hasModDetails = Boolean(diffSummaryInner || (mm && mm.description));
   if (mm && mm.title) {
     const verStr = mm.version ? ` v${esc(mm.version)}` : "";
     const authStr = mm.author ? ` · ${globalItemLang === "en" ? "by " : "作者："}${esc(mm.author)}` : "";
     const originPrefix = d.mod_via_companion
-      ? (globalItemLang === "en" ? "Mod Companion Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋附屬文件：" : "Mod 覆盖附属文件："))
+      ? (globalItemLang === "en" ? "Mod Companion:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋附屬：" : "Mod 覆盖附属："))
       : (d.has_base
         ? (globalItemLang === "en" ? "Mod Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋原版：" : "Mod 覆盖原版："))
         : (globalItemLang === "en" ? "Mod Added:" : (globalItemLang === "zh_tw" ? "Mod 新增資產：" : "Mod 新增资产：")));
-    const descFold = mm.description
-      ? `<details style="margin-top:3px;"><summary style="cursor:pointer;font-size:11px;color:#4338ca;">${globalItemLang === "en" ? "Show Mod Description" : (globalItemLang === "zh_tw" ? "展開 Mod 簡介" : "展开 Mod 简介")}</summary><div style="font-size:11px;color:#475569;margin-top:3px;white-space:pre-wrap;line-height:1.4;">${esc(mm.description)}</div></details>`
+    const diffHint = (d.mod_diff_count || 0) > 0
+      ? `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:6px;">${globalItemLang === "en" ? `${d.mod_diff_count} diffs` : `改/增 ${d.mod_diff_count} 项`}</span>`
       : "";
+    if (_hasModDetails) {
+      modMetaHtml = `
+        <details style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:7px;padding:6px 10px;margin-bottom:8px;font-size:11.5px;color:#312e81;">
+          <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;list-style:none;">
+            <span>📦 <strong>${originPrefix}</strong>${esc(mm.title)}${verStr}${authStr}${diffHint}</span>
+            <span style="font-size:11px;color:#4338ca;">${globalItemLang === "en" ? "Details ▾" : "展开速览/简介 ▾"}</span>
+          </summary>
+          ${diffSummaryInner}
+          ${mm.description ? `<div style="font-size:11px;color:#475569;margin-top:5px;padding-top:5px;border-top:1px dashed #c7d2fe;white-space:pre-wrap;line-height:1.4;">${esc(mm.description)}</div>` : ""}
+        </details>`;
+    } else {
+      modMetaHtml = `
+        <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:7px;padding:5px 10px;margin-bottom:8px;font-size:11.5px;color:#312e81;">
+          📦 <strong>${originPrefix}</strong>${esc(mm.title)}${verStr}${authStr}
+        </div>`;
+    }
+  } else if (diffSummaryInner) {
     modMetaHtml = `
-      <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:6px;padding:6px 9px;font-size:11.5px;color:#312e81;">
-        <div>📦 <strong>${originPrefix}</strong>${esc(mm.title)}${verStr}${authStr}</div>
-        ${diffSummaryLine}
-        ${descFold}
-      </div>`;
-  } else if (diffSummaryLine) {
-    modMetaHtml = `
-      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:5px 9px;font-size:11.5px;color:#92400e;">
-        ${diffSummaryLine}
-      </div>`;
+      <details style="background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:5px 10px;margin-bottom:8px;font-size:11.5px;color:#92400e;">
+        <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+          <span>⚡ <strong>${globalItemLang === "en" ? `Mod Changes (${d.mod_diff_count})` : `本项 Mod 改/增 ${d.mod_diff_count} 项`}</strong></span>
+          <span style="font-size:11px;">展开速览 ▾</span>
+        </summary>
+        ${diffSummaryInner}
+      </details>`;
   }
 
-  // Feature #2 & #4: Custom glossary asset description + auto-derived EBX capability tags
+  // Feature #2 & #4: Compact deduplicated inline spec summary (no separate gray pill row in sticky header)
   const assetCustomDesc = globalItemLang === "en"
     ? (d.asset_desc_en || d.asset_desc_zh || "")
     : (globalItemLang === "zh_tw" ? (d.asset_desc_tw || d.asset_desc_zh || "") : (d.asset_desc_zh || ""));
   const capTags = globalItemLang === "en"
     ? (d.capability_tags_en || [])
     : (globalItemLang === "zh_tw" ? (d.capability_tags_tw || []) : (d.capability_tags_zh || []));
-  let capStripHtml = "";
-  if (assetCustomDesc || capTags.length) {
-    const tagPills = capTags.map(t => `<span style="font-size:11px;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${esc(t)}</span>`).join("");
-    capStripHtml = `
-      <div style="display:flex;flex-direction:column;gap:4px;">
-        ${assetCustomDesc ? `<div style="font-size:11.5px;color:#334155;line-height:1.4;">${esc(assetCustomDesc)}</div>` : ""}
-        ${tagPills ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${tagPills}</div>` : ""}
-      </div>`;
-  }
+  const _inlineSpecs = [];
+  const _specialBadges = [];
+  capTags.forEach(t => {
+    const s = String(t || "").trim();
+    if (!s) return;
+    if (/爆炸|Blast|过热|過熱|Overheat/i.test(s)) {
+      _specialBadges.push(`<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:5px;">${esc(s)}</span>`);
+    } else if (!/单发|單發|半自动|半自動|全自动|全自動|栓动|栓動|Semi|Auto|Bolt/i.test(s)) {
+      _inlineSpecs.push(s.replace(/^最高射速\s*|^Max ROF\s*/i, ""));
+    }
+  });
+  const inlineSpecHtml = _inlineSpecs.length
+    ? `<span class="muted" style="font-size:11.5px;margin-left:8px;font-weight:500;">${esc(_inlineSpecs.join(" · "))}</span>`
+    : rofBadge;
 
   const diffToggleHtml = (d.mod_diff_count || 0) > 0
     ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;user-select:none;padding:3px 9px;border-radius:999px;border:1px solid ${onlyModDiff ? "#f59e0b" : "#cbd5e1"};background:${onlyModDiff ? "#fef3c7" : "#f8fafc"};color:${onlyModDiff ? "#92400e" : "#475569"};white-space:nowrap;" title="仅显示相对游戏本体被 Mod 修改过的字段">
         <input type="checkbox" ${onlyModDiff ? "checked" : ""} onchange="setTunerOnlyModDiff(this.checked)" style="margin:0;cursor:pointer;" />
-        <span>${globalItemLang === "en" ? `Mod Diff Only (${d.mod_diff_count})` : (globalItemLang === "zh_tw" ? `只看 Mod 改動 (${d.mod_diff_count})` : `只看 Mod 改动 (${d.mod_diff_count})`)}</span>
+        <span>${globalItemLang === "en" ? `Mod Diff (${d.mod_diff_count})` : (globalItemLang === "zh_tw" ? `只看 Mod 改動 (${d.mod_diff_count})` : `只看 Mod 改动 (${d.mod_diff_count})`)}</span>
       </label>`
     : "";
 
   let html = `
-    <div style="position:sticky;top:-12px;z-index:4;background:#fff;margin:-12px -12px 10px -12px;padding:10px 12px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:7px;">
+    <div style="position:sticky;top:-12px;z-index:4;background:#fff;margin:-12px -12px 10px -12px;padding:8px 12px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:6px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div>
-        <strong style="font-size:15px;cursor:pointer;" title="点击展开/隐藏底层资产路径" onclick="const c=this.parentElement.querySelector('.tuner-raw-asset');if(c)c.classList.toggle('hidden');">${esc(displayTitle)}</strong>${rofBadge}
-        <label class="tuner-raw-toggle-lbl" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:${tunerShowRawKeys ? "#1d4ed8" : "#475569"};margin-left:8px;cursor:pointer;user-select:none;padding:2px 8px;border-radius:999px;border:1px solid ${tunerShowRawKeys ? "#93c5fd" : "#e2e8f0"};background:${tunerShowRawKeys ? "#eff6ff" : "#f8fafc"};" title="一键显示或隐藏本页所有参数的底层英文键与资产路径">
-          <input type="checkbox" ${tunerShowRawKeys ? "checked" : ""} onchange="setTunerShowRawKeys(this.checked)" style="margin:0;cursor:pointer;" />
-          <span>显示底层英文键</span>
-        </label>
+      <div style="min-width:0;">
+        <strong style="font-size:15px;cursor:pointer;" title="点击展开/隐藏底层资产路径" onclick="const c=this.parentElement.querySelector('.tuner-raw-asset');if(c)c.classList.toggle('hidden');">${esc(displayTitle)}</strong>${inlineSpecHtml}${_specialBadges.join("")}
         <div class="tuner-raw-asset ${tunerShowRawKeys ? "" : "hidden"} muted" style="font-size:11px;margin-top:2px;word-break:break-all;"><code>${esc(d.asset)}</code>${d.source_mod ? ` · 来源：${esc(d.source_mod)}` : ""}</div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1177,15 +1191,19 @@ function renderTunerEditorPane(resetScroll = false) {
         </div>
       </div>
       </div>
-      ${modMetaHtml}
-      ${capStripHtml}
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <input type="text" id="tuner_pane_search" value="${esc(_tunerPaneSearchQuery)}" placeholder="${esc(searchPlaceholder)}" style="flex:1;min-width:180px;font-size:12px;padding:4px 9px;" oninput="onTunerPaneSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onTunerPaneSearchInput(this.value);}" />
+        <input type="text" id="tuner_pane_search" value="${esc(_tunerPaneSearchQuery)}" placeholder="${esc(searchPlaceholder)}" style="flex:1;min-width:160px;font-size:12px;padding:4px 9px;" oninput="onTunerPaneSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onTunerPaneSearchInput(this.value);}" />
         ${diffToggleHtml}
+        <label class="tuner-raw-toggle-lbl" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:${tunerShowRawKeys ? "#1d4ed8" : "#475569"};cursor:pointer;user-select:none;padding:3px 8px;border-radius:999px;border:1px solid ${tunerShowRawKeys ? "#93c5fd" : "#cbd5e1"};background:${tunerShowRawKeys ? "#eff6ff" : "#f8fafc"};white-space:nowrap;" title="一键显示或隐藏本页所有参数的底层英文键与资产路径">
+          <input type="checkbox" ${tunerShowRawKeys ? "checked" : ""} onchange="setTunerShowRawKeys(this.checked)" style="margin:0;cursor:pointer;" />
+          <span>英文键</span>
+        </label>
         <button type="button" style="font-size:11.5px;padding:3px 10px;" onclick="const i=document.getElementById('tuner_pane_search');onTunerPaneSearchInput(i?i.value:'');">🔍 搜索</button>
         ${pq ? `<button type="button" style="font-size:11.5px;padding:3px 8px;" onclick="clearTunerPaneSearch()">✕ 清空</button>` : ""}
       </div>
-    </div>`;
+    </div>
+    ${modMetaHtml}
+    ${assetCustomDesc ? `<div class="muted" style="font-size:11.5px;margin-bottom:8px;line-height:1.4;">${esc(assetCustomDesc)}</div>` : ""}`;
 
   if (!tunerFreeMode) {
   // === BASIC TAB: Curated experience parameters ===

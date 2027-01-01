@@ -203,6 +203,13 @@ from split_mod_core.vehicle_relocator import (
     VehicleRelocator,
     VehicleSubgraph,
 )
+from split_mod_core.weapon_relocator import (
+    WeaponRegistryMounter,
+    WeaponRelocationPlan,
+    WeaponRelocationResult,
+    WeaponRelocator,
+    WeaponSubgraph,
+)
 
 
 def main() -> int:

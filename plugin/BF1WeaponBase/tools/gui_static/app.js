@@ -208,15 +208,16 @@ function switchView(view, skipSave = false) {
 }
 
 function switchTool(tool, skipSave = false) {
-  if (!["tuner", "vehicle", "decisions", "env"].includes(tool)) tool = "tuner";
+  if (!["tuner", "weapon", "vehicle", "decisions", "env"].includes(tool)) tool = "tuner";
   activeTool = tool;
-  ["tuner", "vehicle", "decisions", "env"].forEach(t => {
+  ["tuner", "weapon", "vehicle", "decisions", "env"].forEach(t => {
     const tab = document.getElementById("tool_tab_" + t);
     const pane = document.getElementById("tool_pane_" + t);
     if (tab) tab.classList.toggle("active", t === tool);
     if (pane) pane.classList.toggle("hidden", t !== tool);
   });
   if (tool === "tuner") refreshTunerQuickPick();
+  if (tool === "weapon") refreshWeaponQuickPick();
   if (tool === "vehicle") refreshVehicleQuickPick();
   if (tool === "decisions") updateDecisionsHint();
   if (tool === "env") renderToolEnvCards();
@@ -228,6 +229,7 @@ function runPrimaryAction() {
   if (activeView === "check") checkConflicts();
   else if (activeView === "tools") {
     if (activeTool === "tuner") scanTunerMod();
+    else if (activeTool === "weapon") runWeaponRelocate();
     else if (activeTool === "vehicle") runVehicleRelocate();
     else if (activeTool === "decisions") openDecisionsModal(false);
     else openEnvModal();
@@ -334,10 +336,17 @@ function updateViewUI() {
   } else {
     if (titleEl) titleEl.textContent = "实用工具箱";
     if (descEl) descEl.textContent = "专项辅助小工具集中入口，不影响主线「冲突检查 / 拆分 / 融合」流程。";
-    if (activeTool === "vehicle") {
+    if (activeTool === "weapon") {
+      const checkedWep = document.querySelectorAll(".wep-check:checked").length;
+      if (footerScope) footerScope.textContent = checkedWep ? `已勾选 ${checkedWep} 把待转独立包的武器` : "武器转独立包：请先扫描武器 Mod";
+      if (btn && !btn.disabled) btn.textContent = "生成独立武器包";
+    } else if (activeTool === "vehicle") {
       const checkedVeh = document.querySelectorAll(".veh-check:checked").length;
       if (footerScope) footerScope.textContent = checkedVeh ? `已勾选 ${checkedVeh} 辆待转独立包的载具` : "载具转独立包：请先扫描载具 Mod";
       if (btn && !btn.disabled) btn.textContent = "生成独立载具包";
+    } else if (activeTool === "tuner") {
+      if (footerScope) footerScope.textContent = "BF1 参数调校工坊";
+      if (btn && !btn.disabled) btn.textContent = "加载可调资产";
     } else if (activeTool === "decisions") {
       if (footerScope) footerScope.textContent = "冲突决策表管理";
       if (btn && !btn.disabled) btn.textContent = "打开决策表";
@@ -630,7 +639,7 @@ async function loadPrefs() {
     savedSelectedComparePaths = Array.isArray(p.selected_compare_paths) ? p.selected_compare_paths : null;
     const initMode = p.output_mode === "fuse" ? "fuse" : "split";
     const initView = ["check", "split", "fuse", "tools"].includes(p.active_view) ? p.active_view : initMode;
-    activeTool = ["vehicle", "decisions", "env"].includes(p.active_tool) ? p.active_tool : "vehicle";
+    activeTool = ["tuner", "weapon", "vehicle", "decisions", "env"].includes(p.active_tool) ? p.active_tool : "tuner";
     document.getElementById("output_mode").value = initMode;
     if (p.max_part_mb !== undefined && p.max_part_mb !== null) document.getElementById("max_part_mb").value = String(p.max_part_mb);
     if (p.input_sort) document.getElementById("input_sort").value = p.input_sort;
@@ -1828,11 +1837,13 @@ function setJobRunningUi(running, action) {
       btnExp.disabled = true;
       btnExp.textContent = activeJobAction === "export_base" ? "正在导出..." : "一键导出原版资产";
     }
-    const runLabel = activeJobAction === "vehicle_relocate"
-      ? "正在生成载具包..."
-      : (activeJobAction === "export_base"
-        ? "正在导出原版资产..."
-        : (activeView === "fuse" ? "正在融合 Mod..." : "正在拆分 Mod..."));
+    const runLabel = activeJobAction === "weapon_relocate"
+      ? "正在生成武器包..."
+      : (activeJobAction === "vehicle_relocate"
+        ? "正在生成载具包..."
+        : (activeJobAction === "export_base"
+          ? "正在导出原版资产..."
+          : (activeView === "fuse" ? "正在融合 Mod..." : "正在拆分 Mod...")));
     setFooterDockState("running", runLabel);
     if (stopBtn) {
       stopBtn.classList.remove("hidden");
@@ -2927,6 +2938,10 @@ async function pollStatus() {
           document.getElementById("split_reminder").innerHTML = okHtml;
           if (statusEl) statusEl.innerHTML = okHtml;
           setFooterDockState("done");
+        } else if (st.report.action === "weapon_relocate") {
+          renderWeaponRelocateResult(st.report);
+          setFooterDockState("done");
+          flashAndScrollResult("weapon_output_container");
         } else if (st.report.action === "vehicle_relocate") {
           renderVehicleRelocateResult(st.report);
           setFooterDockState("done");
@@ -3050,6 +3065,204 @@ async function openModsDir() {
   const path = document.getElementById("mods_dir").value.trim();
   if (!path) { openEnvModal(); return; }
   try { await api("/api/open_dir", "POST", { path }); } catch (e) { alert(e.message); }
+}
+
+// ---- Toolbox: Weapon Standalone Relocation ----
+let weaponScanData = null;
+let lastWeaponOutputs = [];
+
+function refreshWeaponQuickPick() {
+  const sel = document.getElementById("weapon_quick_pick");
+  if (!sel) return;
+  const seen = new Set();
+  const opts = [];
+  const addItems = (arr, tag) => {
+    (arr || []).forEach(it => {
+      const p = String(it.path || "").trim();
+      if (!p || !p.toLowerCase().endsWith(".fbmod")) return;
+      const k = p.replace(/\//g, "\\").toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      opts.push({ path: p, label: `[${tag}] ${it.display || pathBasename(p)}` });
+    });
+  };
+  addItems(inputFiles, "待处理");
+  addItems(managerMods, "Mod Manager");
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">（从待处理 / Mod Manager 列表中快选，共 ${opts.length} 个 .fbmod）</option>`
+    + opts.map(o => `<option value="${esc(o.path)}">${esc(o.label)}</option>`).join("");
+  if (prev && opts.some(o => o.path === prev)) sel.value = prev;
+}
+
+function onWeaponQuickPick() {
+  const sel = document.getElementById("weapon_quick_pick");
+  if (!sel || !sel.value) return;
+  document.getElementById("weapon_mod_path").value = sel.value;
+  savePrefs();
+}
+
+async function scanWeaponMod() {
+  const modPath = (document.getElementById("weapon_mod_path").value || "").trim();
+  if (!modPath) {
+    alert("请先选择需要转换的武器 .fbmod 文件。");
+    return;
+  }
+  const btn = document.getElementById("btn_weapon_scan");
+  const box = document.getElementById("weapon_list_container");
+  const sumEl = document.getElementById("weapon_scan_summary");
+  if (btn) { btn.disabled = true; btn.textContent = "扫描中..."; }
+  if (sumEl) sumEl.textContent = "正在解析武器蓝图与完整依赖子图...";
+  document.getElementById("weapon_output_container").innerHTML = "";
+  try {
+    const res = await api("/api/weapon/analyze", "POST", { path: modPath });
+    weaponScanData = res;
+    const weps = res.weapons || [];
+    if (!weps.length) {
+      if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版武器的资产目录。`;
+      box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器路径（<code>gameplay/weapons/&lt;分类&gt;/&lt;武器名&gt;/...</code>）的资产，该 Mod 可能本身已是独立武器包或非武器 Mod。</div>`;
+      updateViewUI();
+      return;
+    }
+    if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${weps.length} 把可搬迁武器`;
+    const clsLabel = {
+      smg: "冲锋枪", sidearms: "手枪", lmgs: "轻机枪", rifles: "步枪",
+      singleaction: "栓动步枪", slr: "半自动步枪", shotguns: "霰弹枪",
+      melee: "近战", gadgets: "配备",
+    };
+    box.innerHTML = `<div class="veh-grid">` + weps.map((w, idx) => {
+      const checked = idx === 0 ? "checked" : "";
+      const warnTag = (w.shared_non_relocated && w.shared_non_relocated.length)
+        ? `<span class="tag-warn" title="共享全局表已自动剥离，不污染原版">隔离共享表 ${w.shared_non_relocated.length} 项</span>` : "";
+      return `
+        <div class="veh-card">
+          <div class="veh-card-head">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:700; color:var(--text-strong);">
+              <input type="checkbox" class="wep-check" data-idx="${idx}" ${checked} onchange="updateViewUI()" />
+              <span>${esc(w.weapon_key)}</span>
+            </label>
+            <span class="tag-auto">${esc(clsLabel[w.weapon_class] || w.weapon_class)}</span>
+          </div>
+          <div class="veh-meta-row">
+            <span>EBX <strong>${w.ebx_count}</strong></span>
+            <span>· RES <strong>${w.res_count}</strong></span>
+            <span>· Chunk <strong>${w.chunk_count}</strong></span>
+            ${warnTag}
+          </div>
+          <div class="field-col">
+            <label style="font-size:11.5px;">新独立代号（仅小写字母/数字/下划线）</label>
+            <input type="text" id="wep_slug_${idx}" value="${esc(w.suggested_slug)}" placeholder="例如 mp18_custom" />
+          </div>
+          <div class="field-col">
+            <label style="font-size:11.5px;">Mod Manager 显示标题</label>
+            <input type="text" id="wep_title_${idx}" value="${esc(w.suggested_title)}" placeholder="例如 MP18 Custom Standalone" />
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+    logMsg(`武器扫描完成：${res.filename}，发现 ${weps.length} 把可搬迁武器。`);
+    updateViewUI();
+  } catch (e) {
+    if (sumEl) sumEl.textContent = "";
+    box.innerHTML = `<div class="banner banner-err">扫描失败：${esc(e.message)}</div>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "1. 扫描可搬迁武器"; }
+  }
+}
+
+function selectAllWeapons(val) {
+  document.querySelectorAll(".wep-check").forEach(el => { el.checked = val; });
+  updateViewUI();
+}
+
+async function runWeaponRelocate() {
+  if (!weaponScanData || !(weaponScanData.weapons || []).length) {
+    alert("请先点击「1. 扫描可搬迁武器」并至少勾选 1 把武器。");
+    return;
+  }
+  const out_dir = document.getElementById("out_dir").value.trim();
+  if (!out_dir) {
+    openEnvModal();
+    alert("请先在「环境依赖设置」中配置输出保存目录。");
+    return;
+  }
+  const targets = [];
+  document.querySelectorAll(".wep-check:checked").forEach(chk => {
+    const idx = parseInt(chk.getAttribute("data-idx"), 10);
+    const w = weaponScanData.weapons[idx];
+    if (!w) return;
+    const slug = (document.getElementById("wep_slug_" + idx).value || "").trim() || w.suggested_slug;
+    const title = (document.getElementById("wep_title_" + idx).value || "").trim() || w.suggested_title;
+    targets.push({ weapon_key: w.weapon_key, root_prefix: w.root_prefix, new_slug: slug, title });
+  });
+  if (!targets.length) {
+    alert("请至少勾选 1 把要转独立包的武器。");
+    return;
+  }
+  await savePrefs();
+  setJobRunningUi(true, "weapon_relocate");
+  document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-info">正在重映射 EBX/RES/Chunk GUID 并打包 ${targets.length} 把独立武器...</div>`;
+  document.getElementById("log_box").textContent = `开始武器转独立包（共 ${targets.length} 把）...`;
+  updateLogLatest(`开始武器转独立包（共 ${targets.length} 把）...`);
+  try {
+    await api("/api/weapon/relocate", "POST", {
+      path: weaponScanData.path,
+      out_dir,
+      targets,
+    });
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(pollStatus, 800);
+  } catch (e) {
+    setJobRunningUi(false);
+    document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-err">启动失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderWeaponRelocateResult(rep) {
+  const box = document.getElementById("weapon_output_container");
+  if (!box) return;
+  const outs = rep.outputs || [];
+  lastWeaponOutputs = outs.map(o => o.output).filter(Boolean);
+  const rows = outs.map(o => `
+    <tr>
+      <td><span class="tag-on">独立包</span> <code>${esc(o.filename)}</code>${o.mod_title ? `<div class="muted" style="font-size:11px;">ASCII 标题：${esc(o.mod_title)}</div>` : ""}</td>
+      <td>${esc(o.weapon_key)} → <strong>${esc(o.new_slug)}</strong></td>
+      <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
+      <td>
+        ${o.audit_passed ? `<span class="tag-on">✓ 零原版覆盖</span>` : `<span class="tag-err">审计异常</span>`}
+        ${o.rid_odd_ok !== false ? `<span class="tag-auto">✓ RES 奇数 RID</span>` : `<span class="tag-err">RES RID 异常</span>`}
+        ${(o.audio_chunks_registered || 0) > 0 ? `<span class="tag-auto">✓ 音频 Chunk 已注册 (${o.audio_chunks_registered})</span>` : ""}
+        ${(o.shuffled_ebx && o.shuffled_ebx.length) ? `<span class="tag-err">乱序 ${o.shuffled_ebx.length}</span>` : `<span class="tag-auto">✓ 0 乱序</span>`}
+      </td>
+    </tr>
+  `).join("");
+  box.innerHTML = `
+    <div class="banner banner-ok">
+      <strong>✓ 独立武器包生成完成（共 ${outs.length} 个）：</strong>已保存至 <code>${esc(rep.out_dir || "")}</code>，全部为只追加资产，与原版武器及其他武器 Mod 零覆盖冲突。
+    </div>
+    <table>
+      <thead><tr><th>输出文件</th><th>原版 → 独立代号</th><th>记录与体积</th><th>完整性审计</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="row-actions">
+      <button type="button" class="btn-ok" onclick="copyWeaponOutputsToManager()">一键复制到 Mod Manager 目录</button>
+      <button type="button" onclick="openOutDir()">打开保存目录</button>
+    </div>
+  `;
+}
+
+async function copyWeaponOutputsToManager() {
+  if (!lastWeaponOutputs.length) return;
+  const mods_dir = document.getElementById("mods_dir").value.trim();
+  if (!mods_dir) { openEnvModal(); alert("请先配置 Mod Manager .fbmod 目录。"); return; }
+  try {
+    const res = await api("/api/copy_to_manager", "POST", { inputs: lastWeaponOutputs, mods_dir });
+    const copied = res.copied || [];
+    copied.forEach(p => logMsg("已复制独立武器包到 Mod Manager：" + p));
+    alert(`已复制 ${copied.length} 个独立武器包到 Mod Manager 目录！`);
+    if (managerMods.length) refreshModList(true);
+  } catch (e) {
+    alert("复制失败：" + e.message);
+  }
 }
 
 // ---- Toolbox: Vehicle Standalone Relocation & Env Quick Cards ----

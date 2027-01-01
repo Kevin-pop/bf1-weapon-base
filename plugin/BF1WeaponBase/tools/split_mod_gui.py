@@ -1665,6 +1665,154 @@ def make_handler(job: JobState):
                     self._send_json(202, {"status": "started"})
                     return
 
+                if path == "/api/weapon/analyze":
+                    raw_p = str(body.get("path") or "").strip()
+                    if not raw_p or not Path(raw_p).is_file():
+                        self._send_json(404, {"error": f"未找到武器 Mod 文件：{raw_p}"})
+                        return
+                    mod_p = Path(raw_p)
+                    if mod_p.suffix.casefold() != ".fbmod":
+                        self._send_json(400, {"error": "武器转独立包目前仅支持 .fbmod 文件"})
+                        return
+                    reader = split_mod.FbmodReader(mod_p)
+                    rel = split_mod.WeaponRelocator()
+                    subgraphs = rel.analyze(reader)
+                    raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
+                    stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_p.stem.lower()).strip("_")
+                    stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or "standalone_wep"
+                    if len(stem_slug) > 28:
+                        stem_slug = stem_slug[:28].rstrip("_")
+                    weapons = []
+                    for sg in subgraphs:
+                        if len(subgraphs) == 1:
+                            s_slug = stem_slug if stem_slug != sg.weapon_key.lower() else f"{stem_slug}_standalone"
+                        else:
+                            wk_short = sg.weapon_key.lower().split("_")[0]
+                            s_slug = f"{stem_slug}_{wk_short}"
+                        s_slug = re.sub(r"[^a-z0-9_]+", "_", s_slug).strip("_") or f"{sg.weapon_key}_standalone"
+                        s_title = f"{raw_title} ({sg.weapon_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
+                        weapons.append({
+                            "weapon_key": sg.weapon_key,
+                            "weapon_class": sg.weapon_class,
+                            "root_prefix": sg.root_prefix,
+                            "blueprint_name": sg.blueprint_name,
+                            "unlock_count": len(sg.unlock_names),
+                            "ebx_count": len(sg.ebx_records),
+                            "res_count": len(sg.res_records),
+                            "chunk_count": len(sg.chunk_records),
+                            "shared_non_relocated": list(sg.shared_non_relocated),
+                            "warnings": list(sg.warnings),
+                            "suggested_slug": s_slug,
+                            "suggested_title": s_title,
+                        })
+                    self._send_json(200, {
+                        "ok": True,
+                        "path": str(mod_p),
+                        "filename": mod_p.name,
+                        "title": raw_title,
+                        "weapons": weapons,
+                    })
+                    return
+
+                if path == "/api/weapon/relocate":
+                    raw_p = str(body.get("path") or "").strip()
+                    raw_out_dir = str(body.get("out_dir") or "").strip()
+                    targets = body.get("targets") or []
+                    if not raw_p or not Path(raw_p).is_file():
+                        self._send_json(404, {"error": f"未找到武器 Mod 文件：{raw_p}"})
+                        return
+                    if not raw_out_dir:
+                        self._send_json(400, {"error": "请先在「环境依赖设置」配置输出保存目录"})
+                        return
+                    if not isinstance(targets, list) or not targets:
+                        self._send_json(400, {"error": "请至少勾选 1 把要转独立包的武器"})
+                        return
+                    mod_p = Path(raw_p)
+                    wep_out_dir = Path(raw_out_dir) / "StandaloneWeapons"
+                    namespace = str(body.get("namespace") or "gameplay/weapons/standalone").strip() or "gameplay/weapons/standalone"
+                    if not job.start(f"开始武器转独立包：{mod_p.name}（共 {len(targets)} 把）"):
+                        self._send_json(409, {"error": "已有任务正在运行"})
+                        return
+                    run_id, cancel_ev = job.current_run()
+
+                    def _run_weapon_relocate() -> None:
+                        def _check_cancel() -> None:
+                            if cancel_ev.is_set():
+                                raise JobCancelled()
+
+                        def _emit(msg: str) -> None:
+                            _check_cancel()
+                            job.log(msg, run_id=run_id)
+
+                        try:
+                            _emit(f"正在读取源包：{mod_p.name} ...")
+                            reader = split_mod.FbmodReader(mod_p)
+                            rel = split_mod.WeaponRelocator()
+                            mounter = split_mod.WeaponRegistryMounter()
+                            subgraphs = rel.analyze(reader)
+                            sg_by_prefix = {sg.root_prefix.lower(): sg for sg in subgraphs}
+                            sg_by_key = {sg.weapon_key.lower(): sg for sg in subgraphs}
+                            wep_out_dir.mkdir(parents=True, exist_ok=True)
+                            outputs = []
+                            for idx, t in enumerate(targets, 1):
+                                _check_cancel()
+                                rpref = str(t.get("root_prefix") or "").strip().lower()
+                                wkey = str(t.get("weapon_key") or "").strip().lower()
+                                sg = sg_by_prefix.get(rpref) or sg_by_key.get(wkey)
+                                if sg is None:
+                                    _emit(f"[{idx}/{len(targets)}] 跳过未知武器键：{wkey or rpref}")
+                                    continue
+                                new_slug = str(t.get("new_slug") or f"{sg.weapon_key}_standalone").strip()
+                                title = str(t.get("title") or "").strip()
+                                _emit(f"[{idx}/{len(targets)}] 正在重定位 {sg.weapon_key} -> {new_slug}（EBX={len(sg.ebx_records)}, RES={len(sg.res_records)}, Chunk={len(sg.chunk_records)}）...")
+                                plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
+                                res = rel.relocate(reader, sg, plan)
+                                _check_cancel()
+                                out_file = wep_out_dir / f"{plan.new_slug}.fbmod"
+                                info = mounter.write_standalone_fbmod(
+                                    res,
+                                    out_file,
+                                    title=title or f"Standalone Weapon - {plan.new_slug}",
+                                    version="1.0",
+                                )
+                                _emit(
+                                    f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                    f"审计={'通过' if info['audit_passed'] else '异常'}，"
+                                    f"音频Chunk注册={info.get('audio_chunks_registered', 0)}）"
+                                )
+                                outputs.append({
+                                    "weapon_key": sg.weapon_key,
+                                    "weapon_class": sg.weapon_class,
+                                    "new_slug": plan.new_slug,
+                                    "mod_title": info.get("mod_title", ""),
+                                    "filename": out_file.name,
+                                    "output": str(out_file),
+                                    "records": info["records"],
+                                    "bytes": info["bytes"],
+                                    "bundle_name": info["bundle_name"],
+                                    "audit_passed": info["audit_passed"],
+                                    "rid_odd_ok": info.get("rid_odd_ok", True),
+                                    "audio_chunks_registered": info.get("audio_chunks_registered", 0),
+                                    "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
+                                    "shuffled_ebx": info["shuffled_ebx"],
+                                })
+                            job.finish({
+                                "action": "weapon_relocate",
+                                "out_dir": str(wep_out_dir),
+                                "outputs": outputs,
+                            }, run_id=run_id)
+                        except JobCancelled:
+                            job.mark_stopped(run_id=run_id)
+                        except Exception as exc:
+                            if cancel_ev.is_set():
+                                job.mark_stopped(run_id=run_id)
+                            else:
+                                job.fail(str(exc), run_id=run_id)
+
+                    threading.Thread(target=_run_weapon_relocate, daemon=True).start()
+                    self._send_json(202, {"status": "started"})
+                    return
+
                 if path == "/api/stop":
                     self._send_json(200, job.request_stop())
                     return
