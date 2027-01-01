@@ -1309,8 +1309,9 @@ class SkinRelocator:
                     )
                 )
 
-        # 5c. Register UnlockAsset in MP/SP PlayerTypeProfile.UnlockInfos (BasicUnlockInfo)
-        # BF1's persistence layer looks up UnlockInfos by UnlockGuid/Identifier; without it the skin stays hidden.
+        # 5c. Register UnlockAsset in MP/SP PlayerTypeProfile.UnlockInfos & InventoryData.DefaultUnlockInfos (BasicUnlockInfo)
+        # BF1's persistence/UI layer filters unlocks by PlayerTypeProfile.UnlockInfos AND InventoryData.DefaultUnlockInfos
+        # (custom skins have no server-side battlepack license, so DefaultUnlockInfos is required for the UI to show them).
         unlock_info_row = bytearray(52)
         unlock_info_row[0:16] = unlock_ig
         struct.pack_into("<I", unlock_info_row, 16, unlock_identifier & 0xFFFFFFFF)
@@ -1323,6 +1324,9 @@ class SkinRelocator:
         ):
             if find_base_ebx(base_dir, prof_name) is not None:
                 handler_specs.append(make_table_handler_spec(prof_name, owner, [unlock_info_op]))
+        if find_base_ebx(base_dir, "persistence/inventory/inventory") is not None:
+            inv_op = f"rowset=InventoryData.DefaultUnlockInfos,52,16,{unlock_info_row.hex()},44:{debug_id}"
+            handler_specs.append(make_table_handler_spec("persistence/inventory/inventory", owner, [inv_op]))
 
         # 5d. Register UnlockIdentifier in frontend & MP LevelData.UnlockIdTable (u32set)
         # BF1's customization UI and level runtime filter unlocks against LevelData.UnlockIdTable.
