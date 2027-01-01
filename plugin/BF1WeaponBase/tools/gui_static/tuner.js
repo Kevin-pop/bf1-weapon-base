@@ -63,8 +63,51 @@ function _collectTunerModPaths() {
 let _tunerPollTimer = null;
 let _tunerSearchTimer = null;
 let _tunerQuerySeq = 0;
+let _tunerOnlyModDiff = false;
 let globalItemLang = (typeof localStorage !== "undefined" && localStorage.getItem("bf1_gui_lang")) || "zh_cn";
 if (!["zh_cn", "zh_tw", "en"].includes(globalItemLang)) globalItemLang = "zh_cn";
+
+function setTunerOnlyModDiff(val) {
+  _tunerOnlyModDiff = Boolean(val);
+  if (tunerCurrentInspect) renderTunerEditorPane();
+}
+
+function _pickFieldTitle(f) {
+  if (!f) return "";
+  if (globalItemLang === "en") return f.en || f.zh || "";
+  if (globalItemLang === "zh_tw") return f.zh_tw || f.zh || "";
+  return f.zh || "";
+}
+
+function _pickFieldDesc(f) {
+  if (!f) return "";
+  if (globalItemLang === "en") return f.desc_en || f.desc || "";
+  if (globalItemLang === "zh_tw") return f.desc_tw || f.desc || "";
+  return f.desc || "";
+}
+
+function _pickClassTitle(inst) {
+  if (!inst) return "";
+  if (globalItemLang === "en") return inst.class_en || inst.class_zh || "";
+  if (globalItemLang === "zh_tw") return inst.class_zh_tw || inst.class_zh || "";
+  return inst.class_zh || "";
+}
+
+function _pickClassDesc(inst) {
+  if (!inst) return "";
+  if (globalItemLang === "en") return inst.class_desc_en || inst.class_desc || "";
+  if (globalItemLang === "zh_tw") return inst.class_desc_tw || inst.class_desc || "";
+  return inst.class_desc || "";
+}
+
+function _renderModDiffBadge(f) {
+  if (!f || !f.mod_changed) return "";
+  const bv = f.base_value !== undefined && f.base_value !== null ? String(f.base_value) : "?";
+  const lbl = globalItemLang === "en"
+    ? `Mod diff: vanilla ${bv}`
+    : (globalItemLang === "zh_tw" ? `Mod 已改：原版 ${bv}` : `Mod 已改：原版 ${bv}`);
+  return `<span style="font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:6px;" title="相对游戏本体已被 Mod 修改">${esc(lbl)}</span>`;
+}
 
 function _syncGlobalLangBtn() {
   const btn = document.getElementById("btn_global_lang");
@@ -385,6 +428,399 @@ function updateTunerPendingSummary() {
     b.style.borderColor = total ? "#fca5a5" : "";
     b.style.background = total ? "#fef2f2" : "";
   });
+  const revBtn = document.getElementById("btn_tuner_review");
+  if (revBtn) {
+    revBtn.disabled = total === 0;
+    revBtn.textContent = total ? `📋 查看改动 (${total})` : "📋 查看改动";
+  }
+  const expJsonBtn = document.getElementById("btn_tuner_export_json");
+  if (expJsonBtn) expJsonBtn.disabled = total === 0;
+}
+
+let tunerAutoReloadFix = true;
+try {
+  const savedRf = localStorage.getItem("bf1_tuner_auto_reload_fix");
+  if (savedRf === "0") tunerAutoReloadFix = false;
+} catch (_) {}
+
+function setTunerAutoReloadFix(flag) {
+  tunerAutoReloadFix = !!flag;
+  try { localStorage.setItem("bf1_tuner_auto_reload_fix", tunerAutoReloadFix ? "1" : "0"); } catch (_) {}
+}
+
+function _getTunerImportPatch(asset, importIdx) {
+  const list = tunerPendingPatches[asset];
+  if (!Array.isArray(list)) return null;
+  return list.find(p => p.op === "replace_import" && p.import_idx === importIdx) || null;
+}
+
+function setTunerImportPatch(asset, importIdx, targetHex, origHex, targetLabel, rerender = true) {
+  if (!Array.isArray(tunerPendingPatches[asset])) tunerPendingPatches[asset] = [];
+  const list = tunerPendingPatches[asset];
+  const idx = list.findIndex(p => p.op === "replace_import" && p.import_idx === importIdx);
+  const normTarget = String(targetHex || "").trim().toLowerCase();
+  const normOrig = String(origHex || "").trim().toLowerCase();
+  if (!normTarget || normTarget === normOrig) {
+    if (idx >= 0) list.splice(idx, 1);
+    if (!list.length) delete tunerPendingPatches[asset];
+  } else {
+    const entry = {
+      op: "replace_import",
+      import_idx: importIdx,
+      class_name: "FiringFunctionData",
+      field_path: "Shot.ProjectileData",
+      value: normTarget,
+      orig: normOrig,
+      label: targetLabel || normTarget.slice(0, 12),
+    };
+    if (idx >= 0) list[idx] = entry;
+    else list.push(entry);
+  }
+  updateTunerPendingSummary();
+  _syncTunerAssetListState();
+  if (rerender) renderTunerEditorPane(false);
+}
+
+function applyQuickMagCapacity(asset, newCapRaw) {
+  const d = tunerCurrentInspect;
+  if (!d || d.asset !== asset || !d.quick_controls) return;
+  const qc = d.quick_controls;
+  const f = qc.fields || {};
+  const origCap = Number(f["Ammo.MagazineCapacity"]);
+  if (!Number.isFinite(origCap)) return;
+  const newCap = newCapRaw === null ? origCap : Math.max(1, Math.round(Number(newCapRaw)));
+  if (!Number.isFinite(newCap)) return;
+
+  setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "Ammo.MagazineCapacity", newCap === origCap ? null : String(newCap), origCap, false);
+
+  if (tunerAutoReloadFix) {
+    const origMode = f["FireLogic.FireLogicType"];
+    const origRof = Number(f["FireLogic.RateOfFire"]);
+    const boltDelay = Number(f["FireLogic.BoltAction.BoltActionDelay"] || 0);
+    const boltTime = Number(f["FireLogic.BoltAction.BoltActionTime"] || 0);
+    const origStrip = f["Ammo.StripperClipSize"];
+    const origIgnore = f["FireLogic.ReloadInfoIgnoreAmmoToFillMagCheck"];
+
+    if (newCap === origCap) {
+      // Restore auto-reload-fix companion fields back to original
+      if (origCap === 1 && origMode === 1) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.FireLogicType", null, origMode, false);
+        if (Number.isFinite(origRof)) {
+          setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.RateOfFire", null, origRof, false);
+        }
+      }
+      if (origStrip !== undefined && Number(origStrip) > 0) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "Ammo.StripperClipSize", null, origStrip, false);
+      }
+      if (origIgnore !== undefined) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.ReloadInfoIgnoreAmmoToFillMagCheck", null, origIgnore, false);
+      }
+    } else if (newCap > origCap) {
+      // Case 1: Single-shot bolt gun (e.g. Martini-Henry, origCap == 1 & bolt-action)
+      if (origCap === 1 && origMode === 1) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.FireLogicType", "0", origMode, false);
+        const cycle = boltDelay + boltTime;
+        if (cycle > 0 && Number.isFinite(origRof)) {
+          const cappedRof = Math.max(15, Math.round(60 / cycle));
+          if (cappedRof < origRof) {
+            setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.RateOfFire", String(cappedRof), origRof, false);
+          }
+        }
+      }
+      // Case 2: Stripper-clip / tube-mag / revolver weapons with StripperClipSize > 0
+      if (origStrip !== undefined && Number(origStrip) > 0 && newCap > Number(origStrip)) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "Ammo.StripperClipSize", String(newCap), origStrip, false);
+      }
+      if (origIgnore !== undefined && origIgnore === false) {
+        setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.ReloadInfoIgnoreAmmoToFillMagCheck", "true", origIgnore, false);
+      }
+    }
+  }
+  renderTunerEditorPane(false);
+}
+
+function applyQuickFireMode(asset, modeVal, burstCountOpt = null) {
+  const d = tunerCurrentInspect;
+  if (!d || d.asset !== asset || !d.quick_controls) return;
+  const qc = d.quick_controls;
+  const f = qc.fields || {};
+  const origMode = f["FireLogic.FireLogicType"];
+  if (origMode === undefined) return;
+  const m = Number(modeVal);
+  setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.FireLogicType", m === origMode ? null : String(m), origMode, false);
+
+  if (m === 3) {
+    const origBurst = f["Shot.NumberOfBulletsPerBurst"];
+    const curBurst = _getTunerPendingVal(asset, qc.inst_idx, qc.inst_guid, "Shot.NumberOfBulletsPerBurst") ?? origBurst;
+    const targetBurst = burstCountOpt != null
+      ? Math.max(2, Math.min(32, Math.round(Number(burstCountOpt) || 3)))
+      : (Number(curBurst) >= 2 ? Number(curBurst) : 3);
+    if (origBurst !== undefined) {
+      setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "Shot.NumberOfBulletsPerBurst", targetBurst === origBurst ? null : String(targetBurst), origBurst, false);
+    }
+    const origBurstRof = f["FireLogic.RateOfFireForBurst"];
+    const curRof = _getTunerPendingVal(asset, qc.inst_idx, qc.inst_guid, "FireLogic.RateOfFire") ?? f["FireLogic.RateOfFire"];
+    if (origBurstRof !== undefined && Number(origBurstRof) <= 0 && Number(curRof) > 0) {
+      setTunerFieldPatch(asset, qc.inst_idx, qc.inst_guid, qc.class_name, "FireLogic.RateOfFireForBurst", String(curRof), origBurstRof, false);
+    }
+  }
+  renderTunerEditorPane(false);
+}
+
+function applyQuickProjectileSwap(asset, targetHex) {
+  const d = tunerCurrentInspect;
+  if (!d || d.asset !== asset || !d.quick_controls || !d.quick_controls.projectile) return;
+  const qc = d.quick_controls;
+  const proj = qc.projectile;
+  const catalog = Array.isArray(d.projectile_catalog) ? d.projectile_catalog : [];
+  const normTarget = String(targetHex || "").trim().toLowerCase();
+  const isOrig = !normTarget || normTarget === proj.current_hex;
+  const hit = catalog.find(x => x.id === normTarget);
+  setTunerImportPatch(asset, proj.import_idx, isOrig ? "" : normTarget, proj.current_hex, hit ? hit.name : "", false);
+
+  // Shotgun pellet safety: auto-set NumberOfBulletsPerShell = 1 when swapping to an explosive/special projectile
+  const origPellets = (qc.fields || {})["Shot.NumberOfBulletsPerShell"];
+  if (origPellets !== undefined && Number(origPellets) > 1) {
+    setTunerFieldPatch(
+      asset,
+      qc.inst_idx,
+      qc.inst_guid,
+      qc.class_name,
+      "Shot.NumberOfBulletsPerShell",
+      isOrig ? null : "1",
+      origPellets,
+      false
+    );
+  }
+  renderTunerEditorPane(false);
+}
+
+// Weapon Quick-Workbench Strip (Magazine Expand + Reload Auto-Fix, Fire-Mode Switcher,
+// Projectile Swapper) inspired by and adapted from B站 UP主 @BlueVitriol (BF1-WeaponEditor-Beta2.9).
+function _renderWeaponQuickWorkbenchHtml(d) {
+  const qc = d && d.quick_controls;
+  if (!qc || !qc.fields) return "";
+  const f = qc.fields;
+  const cards = [];
+
+  // Card 1: Magazine Expand & Auto Reload Fix
+  if (f["Ammo.MagazineCapacity"] !== undefined) {
+    const origCap = Number(f["Ammo.MagazineCapacity"]);
+    const curCap = Number(_getTunerPendingVal(d.asset, qc.inst_idx, qc.inst_guid, "Ammo.MagazineCapacity") ?? origCap);
+    const isMagDirty = curCap !== origCap;
+    const x2Val = Math.max(2, origCap * 2);
+    const reloadHintParts = [];
+    if (origCap === 1 && f["FireLogic.FireLogicType"] === 1) reloadHintParts.push("单发栓动扩容将自动转半自动并限速防卡壳");
+    else if (Number(f["Ammo.StripperClipSize"] || 0) > 0) reloadHintParts.push(`桥夹/单发装填上限 (${f["Ammo.StripperClipSize"]}) 将同步放大`);
+    const reloadHint = reloadHintParts.length
+      ? reloadHintParts.join("；")
+      : "同步修补 EBX 换弹判定，本功能只做轻量改动，不改动完整动画";
+    cards.push(`
+      <div class="tuner-quick-card ${isMagDirty ? "is-dirty" : ""}">
+        <div class="tuner-quick-head">
+          <span>📦 弹匣扩容与换弹修复</span>
+          <span class="muted" style="font-size:11px;font-weight:500;">原装 ${origCap} 发${isMagDirty ? ` → <strong style="color:#1d4ed8;">${curCap} 发</strong>` : ""}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <input type="number" min="1" max="999" value="${esc(String(curCap))}" style="width:68px;font-size:12px;padding:3px 6px;${isMagDirty ? "border-color:#2563eb;background:#eff6ff;" : ""}" onchange="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, this.value)" />
+          <button type="button" class="dec-pill ${curCap === x2Val ? "active" : ""}" style="padding:2px 7px;font-size:11px;" onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, ${x2Val})">×2 (${x2Val})</button>
+          <button type="button" class="dec-pill ${curCap === origCap + 5 ? "active" : ""}" style="padding:2px 7px;font-size:11px;" onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, ${origCap + 5})">+5</button>
+          <button type="button" class="dec-pill ${curCap === origCap + 10 ? "active" : ""}" style="padding:2px 7px;font-size:11px;" onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, ${origCap + 10})">+10</button>
+          <button type="button" style="padding:2px 7px;font-size:11px;${isMagDirty ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMagDirty ? "" : "disabled"} onclick="applyQuickMagCapacity(${esc(JSON.stringify(d.asset))}, null)">↺ 原装</button>
+        </div>
+        <label style="display:flex;align-items:flex-start;gap:5px;font-size:11px;color:#475569;cursor:pointer;line-height:1.35;">
+          <input type="checkbox" ${tunerAutoReloadFix ? "checked" : ""} onchange="setTunerAutoReloadFix(this.checked)" style="margin:2px 0 0 0;" />
+          <span><strong>扩容自动修复换弹判定</strong><span class="muted">（${esc(reloadHint)}）</span></span>
+        </label>
+      </div>`);
+  }
+
+  // Card 2: Fire-Mode Switcher
+  if (f["FireLogic.FireLogicType"] !== undefined) {
+    const origMode = Number(f["FireLogic.FireLogicType"]);
+    const curMode = Number(_getTunerPendingVal(d.asset, qc.inst_idx, qc.inst_guid, "FireLogic.FireLogicType") ?? origMode);
+    const origBurst = Number(f["Shot.NumberOfBulletsPerBurst"] ?? 3);
+    const curBurst = Number(_getTunerPendingVal(d.asset, qc.inst_idx, qc.inst_guid, "Shot.NumberOfBulletsPerBurst") ?? origBurst);
+    const isModeDirty = curMode !== origMode || (curMode === 3 && curBurst !== origBurst);
+    const modes = [
+      { v: 0, lbl: "单发/半自动" },
+      { v: 1, lbl: "栓动单发" },
+      { v: 2, lbl: "全自动" },
+      { v: 3, lbl: "点射" },
+    ];
+    const origLbl = (modes.find(x => x.v === origMode) || {}).lbl || String(origMode);
+    cards.push(`
+      <div class="tuner-quick-card ${isModeDirty ? "is-dirty" : ""}">
+        <div class="tuner-quick-head">
+          <span>🔥 开火模式切换</span>
+          <span class="muted" style="font-size:11px;font-weight:500;">原装：${esc(origLbl)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          ${modes.map(m => `<button type="button" class="dec-pill ${curMode === m.v ? "active" : ""}" style="padding:3px 8px;font-size:11px;" onclick="applyQuickFireMode(${esc(JSON.stringify(d.asset))}, ${m.v})">${m.lbl}</button>`).join("")}
+        </div>
+        ${curMode === 3 ? `
+        <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#334155;">
+          <span>每次点射发数：</span>
+          <input type="number" min="2" max="32" value="${esc(String(Math.max(2, curBurst)))}" style="width:62px;font-size:11.5px;padding:2px 6px;" onchange="applyQuickFireMode(${esc(JSON.stringify(d.asset))}, 3, this.value)" />
+          <span class="muted">(2~32 发，自动同步点射射速)</span>
+        </div>` : `<div class="muted" style="font-size:11px;">动态改写 FiringFunctionData.FireLogicType，适用原版与所有第三方武器 Mod。</div>`}
+      </div>`);
+  }
+
+  // Card 3: Projectile Swapper
+  if (qc.projectile) {
+    const proj = qc.projectile;
+    const impPatch = _getTunerImportPatch(d.asset, proj.import_idx);
+    const curHex = impPatch ? impPatch.value : proj.current_hex;
+    const isProjDirty = Boolean(impPatch);
+    const catalog = Array.isArray(d.projectile_catalog) ? d.projectile_catalog : [];
+    const infItems = catalog.filter(x => x.where === "w");
+    const vehItems = catalog.filter(x => x.where === "v");
+    const origPellets = Number(f["Shot.NumberOfBulletsPerShell"] || 1);
+    cards.push(`
+      <div class="tuner-quick-card ${isProjDirty ? "is-dirty" : ""}">
+        <div class="tuner-quick-head">
+          <span>🚀 弹体替换（无需改地址）</span>
+          ${isProjDirty ? `<button type="button" style="padding:1px 7px;font-size:10.5px;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" onclick="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, '')">↺ 恢复原装</button>` : `<span class="muted" style="font-size:11px;font-weight:500;">导入槽 #${proj.import_idx}</span>`}
+        </div>
+        <select style="width:100%;font-size:12px;padding:4px 7px;${isProjDirty ? "border-color:#2563eb;background:#eff6ff;font-weight:600;" : ""}" onchange="applyQuickProjectileSwap(${esc(JSON.stringify(d.asset))}, this.value)">
+          <option value="" ${!isProjDirty ? "selected" : ""}>原装弹体：${esc(proj.current_name)}</option>
+          <optgroup label="步兵支援（全地图可用，无需载具包）">
+            ${infItems.map(it => `<option value="${esc(it.id)}" ${curHex === it.id ? "selected" : ""}>${esc(it.name)}</option>`).join("")}
+          </optgroup>
+          <optgroup label="载具/火炮（需当前地图含对应载具）">
+            ${vehItems.map(it => `<option value="${esc(it.id)}" ${curHex === it.id ? "selected" : ""}>${esc(it.name)}</option>`).join("")}
+          </optgroup>
+        </select>
+        <div class="muted" style="font-size:11px;line-height:1.35;">${origPellets > 1 ? `检测到霰弹枪（原 ${origPellets} 颗弹丸），换装特殊弹体时将自动设为 1 发防闪退。` : "直接替换 Shot.ProjectileData 导入 GUID，导出 .fbmod 后全图生效。"}</div>
+      </div>`);
+  }
+
+  if (!cards.length) return "";
+  return `<div class="tuner-quick-strip">${cards.join("")}</div>
+    <div class="muted" style="font-size:11px;margin:-4px 0 8px 2px;">致谢：换弹修复、弹丸目录参考自 <strong>B站 UP主 @BlueVitriol</strong>（BF1-WeaponEditor-Beta2.9）。</div>`;
+}
+
+function openTunerReviewModal() {
+  const modal = document.getElementById("tuner_review_modal");
+  const body = document.getElementById("tuner_review_body");
+  const foot = document.getElementById("tuner_review_foot_info");
+  if (!modal || !body) return;
+  const assets = Object.keys(tunerPendingPatches).filter(k => (tunerPendingPatches[k] || []).length > 0);
+  const total = assets.reduce((acc, k) => acc + tunerPendingPatches[k].length, 0);
+  if (!total) {
+    body.innerHTML = `<div class="empty-state">当前没有任何待保存的参数修改。</div>`;
+  } else {
+    body.innerHTML = assets.map(asset => {
+      const plist = tunerPendingPatches[asset] || [];
+      const leaf = asset.split("/").pop();
+      const rows = plist.map((p, idx) => {
+        const isImp = p.op === "replace_import";
+        const fieldDisp = isImp
+          ? `🚀 弹体替换 (import #${p.import_idx})`
+          : `<code>${esc(p.field_path)}</code>`;
+        const valDisp = isImp
+          ? `<span class="muted">原装</span> → <strong style="color:#1d4ed8;">${esc(p.label || String(p.value).slice(0, 12) + "…")}</strong>`
+          : `<span class="muted">${esc(String(p.orig ?? "—"))}</span> → <strong style="color:#1d4ed8;">${esc(String(p.value))}</strong>`;
+        return `
+          <tr>
+            <td style="width:44%;word-break:break-all;">${fieldDisp}</td>
+            <td style="width:42%;word-break:break-all;">${valDisp}</td>
+            <td style="width:14%;text-align:right;">
+              <button type="button" style="font-size:11px;padding:1px 7px;color:#b91c1c;" onclick="removeTunerSinglePatch(${esc(JSON.stringify(asset))}, ${idx})">↺ 撤销</button>
+            </td>
+          </tr>`;
+      }).join("");
+      return `
+        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;background:#fafcff;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+            <strong style="font-size:12.5px;color:#0f172a;">${esc(leaf)} <code style="font-size:10.5px;font-weight:400;color:#64748b;">${esc(asset)}</code></strong>
+            <span class="muted" style="font-size:11px;">${plist.length} 处改动</span>
+          </div>
+          <table style="margin-top:4px;"><tbody>${rows}</tbody></table>
+        </div>`;
+    }).join("");
+  }
+  if (foot) foot.textContent = `共 ${assets.length} 个资产，${total} 处待保存修改`;
+  modal.classList.remove("hidden");
+}
+
+function closeTunerReviewModal() {
+  const modal = document.getElementById("tuner_review_modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function removeTunerSinglePatch(asset, patchIdx) {
+  const list = tunerPendingPatches[asset];
+  if (!Array.isArray(list) || patchIdx < 0 || patchIdx >= list.length) return;
+  list.splice(patchIdx, 1);
+  if (!list.length) delete tunerPendingPatches[asset];
+  updateTunerPendingSummary();
+  _syncTunerAssetListState();
+  if (tunerCurrentInspect) renderTunerEditorPane(false);
+  openTunerReviewModal();
+}
+
+function exportTunerPresetJson() {
+  const assets = Object.keys(tunerPendingPatches).filter(k => (tunerPendingPatches[k] || []).length > 0);
+  if (!assets.length) { alert("当前没有可导出的参数修改。"); return; }
+  const payload = {
+    schema: "bf1_param_tuner_v1",
+    exported_at: new Date().toISOString(),
+    asset_patches: tunerPendingPatches,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `BF1_ParamPreset_${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
+}
+
+function importTunerPresetJson(inputEl) {
+  const file = inputEl && inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const obj = JSON.parse(String(reader.result || "{}"));
+      const patches = (obj && typeof obj.asset_patches === "object" && obj.asset_patches) ? obj.asset_patches : obj;
+      if (!patches || typeof patches !== "object" || Array.isArray(patches)) {
+        throw new Error("JSON 结构无效，缺少 asset_patches 对象");
+      }
+      let added = 0;
+      Object.entries(patches).forEach(([asset, plist]) => {
+        if (!Array.isArray(plist) || !plist.length) return;
+        if (!Array.isArray(tunerPendingPatches[asset])) tunerPendingPatches[asset] = [];
+        plist.forEach(p => {
+          if (!p || typeof p !== "object") return;
+          const isImp = p.op === "replace_import";
+          const idx = tunerPendingPatches[asset].findIndex(x =>
+            isImp
+              ? (x.op === "replace_import" && x.import_idx === p.import_idx)
+              : (x.field_path === p.field_path && ((p.inst_guid && x.inst_guid === p.inst_guid) || (!p.inst_guid && x.inst_idx === p.inst_idx)))
+          );
+          if (idx >= 0) tunerPendingPatches[asset][idx] = p;
+          else tunerPendingPatches[asset].push(p);
+          added++;
+        });
+      });
+      updateTunerPendingSummary();
+      _syncTunerAssetListState();
+      if (tunerCurrentInspect) renderTunerEditorPane(false);
+      const box = document.getElementById("tuner_result_box");
+      if (box) {
+        box.innerHTML = `<div style="padding:7px 10px;border-radius:7px;background:#eff6ff;border:1px solid #93c5fd;color:#1e40af;font-size:12px;">✅ 已从 <code>${esc(file.name)}</code> 导入 <strong>${added}</strong> 处参数改动（可点「📋 查看改动」核对后再导出 .fbmod）。</div>`;
+      }
+    } catch (e) {
+      alert("导入 JSON 方案失败：" + e.message);
+    } finally {
+      inputEl.value = "";
+    }
+  };
+  reader.readAsText(file, "utf-8");
 }
 
 function clearTunerPending() {
@@ -549,15 +985,81 @@ function renderTunerEditorPane(resetScroll = false) {
       : globalItemLang === "zh_tw" && d.label_tw
       ? d.label_tw
       : d.label;
-  const rofBadge = d.max_rof != null ? `<span style="font-size:11.5px;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;margin-left:6px;">最高射速 ${esc(String(d.max_rof))} RPM</span>` : "";
+  const isWeapon = d.category === "weapons";
+  const isGadget = d.category === "gadgets";
+  const assetLow = (d.asset || "").toLowerCase();
+  const isLauncherGadget = isGadget && /(atrocket|rocketgun|crossbow|riflegrenade|flaregun|mortar|kbullet)/.test(assetLow)
+    && !/(ammocrate|ammobag|ammopouch|medkit|medicalcrate|medicalpouch|syringe|repairtool|periscope|sniperdecoy|snipershield|gasmask)/.test(assetLow);
+  const rofBadge = ((isWeapon || isLauncherGadget) && d.max_rof != null) ? `<span style="font-size:11.5px;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;margin-left:6px;">最高射速 ${esc(String(d.max_rof))} RPM</span>` : "";
+  const searchPlaceholder = isWeapon
+    ? "搜本枪具体参数（如 晃动 / 射速 / 弹匣 / 过热 / 屏息 / FOV / Recoil）…"
+    : (isGadget
+      ? "搜本配备参数（如 携带数 / 冷却 / 半径 / 伤害 / 引信 / 存活时间）…"
+      : "搜载具或地图参数（如 血量 / 动力 / 射速 / 弹药 / 爆炸伤害）…");
   const compGroups = Array.isArray(d.companion_groups) ? d.companion_groups : [];
   const assetModCount = [d.asset, ...compGroups.map(cg => cg.asset)].reduce((acc, a) => acc + (tunerPendingPatches[a] || []).length, 0);
 
   const pq = (_tunerPaneSearchQuery || "").trim().toLowerCase();
+  const onlyModDiff = Boolean(_tunerOnlyModDiff && (d.mod_diff_count || 0) > 0);
   const _matchField = (f, extra = "") => {
+    if (onlyModDiff && !f.mod_changed) return false;
     if (!pq) return true;
-    return (f.zh || "").toLowerCase().includes(pq) || (f.desc || "").toLowerCase().includes(pq) || (f.field_path || "").toLowerCase().includes(pq) || (f.class_name || "").toLowerCase().includes(pq) || (f.inst_tag || "").toLowerCase().includes(pq) || extra.toLowerCase().includes(pq);
+    return (
+      (f.zh || "").toLowerCase().includes(pq) ||
+      (f.zh_tw || "").toLowerCase().includes(pq) ||
+      (f.en || "").toLowerCase().includes(pq) ||
+      (f.desc || "").toLowerCase().includes(pq) ||
+      (f.desc_tw || "").toLowerCase().includes(pq) ||
+      (f.desc_en || "").toLowerCase().includes(pq) ||
+      (f.field_path || "").toLowerCase().includes(pq) ||
+      (f.class_name || "").toLowerCase().includes(pq) ||
+      (f.inst_tag || "").toLowerCase().includes(pq) ||
+      extra.toLowerCase().includes(pq)
+    );
   };
+
+  // Feature #1: Mod Origin Metadata strip (.fbmod Title/Author/Version/Description)
+  const mm = d.source_mod_meta;
+  let modMetaHtml = "";
+  if (mm && mm.title) {
+    const verStr = mm.version ? ` v${esc(mm.version)}` : "";
+    const authStr = mm.author ? ` · ${globalItemLang === "en" ? "by " : "作者："}${esc(mm.author)}` : "";
+    const originPrefix = d.has_base
+      ? (globalItemLang === "en" ? "Mod Override:" : (globalItemLang === "zh_tw" ? "Mod 覆蓋原版：" : "Mod 覆盖原版："))
+      : (globalItemLang === "en" ? "Mod Added:" : (globalItemLang === "zh_tw" ? "Mod 新增資產：" : "Mod 新增资产："));
+    const descFold = mm.description
+      ? `<details style="margin-top:3px;"><summary style="cursor:pointer;font-size:11px;color:#4338ca;">${globalItemLang === "en" ? "Show Mod Description" : (globalItemLang === "zh_tw" ? "展開 Mod 簡介" : "展开 Mod 简介")}</summary><div style="font-size:11px;color:#475569;margin-top:3px;white-space:pre-wrap;line-height:1.4;">${esc(mm.description)}</div></details>`
+      : "";
+    modMetaHtml = `
+      <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:6px;padding:5px 9px;font-size:11.5px;color:#312e81;">
+        <div>📦 <strong>${originPrefix}</strong>${esc(mm.title)}${verStr}${authStr}</div>
+        ${descFold}
+      </div>`;
+  }
+
+  // Feature #2 & #4: Custom glossary asset description + auto-derived EBX capability tags
+  const assetCustomDesc = globalItemLang === "en"
+    ? (d.asset_desc_en || d.asset_desc_zh || "")
+    : (globalItemLang === "zh_tw" ? (d.asset_desc_tw || d.asset_desc_zh || "") : (d.asset_desc_zh || ""));
+  const capTags = globalItemLang === "en"
+    ? (d.capability_tags_en || [])
+    : (globalItemLang === "zh_tw" ? (d.capability_tags_tw || []) : (d.capability_tags_zh || []));
+  let capStripHtml = "";
+  if (assetCustomDesc || capTags.length) {
+    const tagPills = capTags.map(t => `<span style="font-size:11px;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">${esc(t)}</span>`).join("");
+    capStripHtml = `
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        ${assetCustomDesc ? `<div style="font-size:11.5px;color:#334155;line-height:1.4;">${esc(assetCustomDesc)}</div>` : ""}
+        ${tagPills ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${tagPills}</div>` : ""}
+      </div>`;
+  }
+
+  const diffToggleHtml = (d.mod_diff_count || 0) > 0
+    ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;user-select:none;padding:3px 9px;border-radius:999px;border:1px solid ${onlyModDiff ? "#f59e0b" : "#cbd5e1"};background:${onlyModDiff ? "#fef3c7" : "#f8fafc"};color:${onlyModDiff ? "#92400e" : "#475569"};white-space:nowrap;" title="仅显示相对游戏本体被 Mod 修改过的字段">
+        <input type="checkbox" ${onlyModDiff ? "checked" : ""} onchange="setTunerOnlyModDiff(this.checked)" style="margin:0;cursor:pointer;" />
+        <span>${globalItemLang === "en" ? `Mod Diff Only (${d.mod_diff_count})` : (globalItemLang === "zh_tw" ? `只看 Mod 改動 (${d.mod_diff_count})` : `只看 Mod 改动 (${d.mod_diff_count})`)}</span>
+      </label>`
+    : "";
 
   let html = `
     <div style="position:sticky;top:-12px;z-index:4;background:#fff;margin:-12px -12px 10px -12px;padding:10px 12px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;gap:7px;">
@@ -580,8 +1082,11 @@ function renderTunerEditorPane(resetScroll = false) {
         </div>
       </div>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;">
-        <input type="text" id="tuner_pane_search" value="${esc(_tunerPaneSearchQuery)}" placeholder="搜本枪具体参数（如 晃动 / 射速 / 弹匣 / 过热 / 屏息 / FOV / Recoil）…" style="flex:1;font-size:12px;padding:4px 9px;" oninput="onTunerPaneSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onTunerPaneSearchInput(this.value);}" />
+      ${modMetaHtml}
+      ${capStripHtml}
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <input type="text" id="tuner_pane_search" value="${esc(_tunerPaneSearchQuery)}" placeholder="${esc(searchPlaceholder)}" style="flex:1;min-width:180px;font-size:12px;padding:4px 9px;" oninput="onTunerPaneSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onTunerPaneSearchInput(this.value);}" />
+        ${diffToggleHtml}
         <button type="button" style="font-size:11.5px;padding:3px 10px;" onclick="const i=document.getElementById('tuner_pane_search');onTunerPaneSearchInput(i?i.value:'');">🔍 搜索</button>
         ${pq ? `<button type="button" style="font-size:11.5px;padding:3px 8px;" onclick="clearTunerPaneSearch()">✕ 清空</button>` : ""}
       </div>
@@ -590,10 +1095,14 @@ function renderTunerEditorPane(resetScroll = false) {
   if (!tunerFreeMode) {
   // === BASIC TAB: Curated experience parameters ===
   let basicMatchCards = 0;
-  // 1. Unified per-variant & per-optic cards (merge optic_slots + variant_modifiers sharing the same unlock_guid!)
-  const opticSlots = Array.isArray(d.optic_slots) ? d.optic_slots : [];
-  const varMods = Array.isArray(d.variant_modifiers) ? d.variant_modifiers : [];
-  const _renderVarModRows = (vflds) => vflds.map(f => {
+  // 0. Weapon Quick-Workbench Strip (weapons + firing/launcher gadgets like mortar/AT rocket/crossbow/flaregun; never supply crates/medkits)
+  if ((isWeapon || isLauncherGadget) && !pq && d.quick_controls) {
+    html += _renderWeaponQuickWorkbenchHtml(d);
+  }
+  // 1. Unified per-variant & per-optic cards (weapons only; gadgets inherit dummy default hipfire zoom slots)
+  const opticSlots = isWeapon && Array.isArray(d.optic_slots) ? d.optic_slots : [];
+  const varMods = isWeapon && Array.isArray(d.variant_modifiers) ? d.variant_modifiers : [];
+  const _renderVarModRows = (vflds) => `<div class="tuner-param-grid">` + vflds.map(f => {
     const curVal = _getTunerPendingVal(d.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
     const isMod = curVal !== f.value;
     const presetBtns = (f.presets || []).map(pr => {
@@ -601,13 +1110,13 @@ function renderTunerEditorPane(resetScroll = false) {
       return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
     }).join("");
     return `
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid #f1f5f9;flex-wrap:wrap;">
-        <div style="min-width:210px;flex:1;">
+      <div class="tuner-param-row">
+        <div style="min-width:170px;flex:1;">
           <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
-            ${esc(f.zh || f.field_path)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
+            ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
             <span class="tuner-raw-key hidden" style="margin-left:6px;"><code style="font-size:10.5px;font-weight:400;color:#64748b;">[${f.inst_idx}] ${esc(f.class_name)}.${esc(f.field_path)}</code></span>
           </div>
-          ${f.desc ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(f.desc)}</div>` : ""}
+          ${_pickFieldDesc(f) ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(_pickFieldDesc(f))}</div>` : ""}
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
           ${presetBtns}
@@ -615,7 +1124,7 @@ function renderTunerEditorPane(resetScroll = false) {
           <button type="button" class="tuner-row-reset-btn" style="font-size:11px;padding:2px 7px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
         </div>
       </div>`;
-  }).join("");
+  }).join("") + `</div>`;
 
   if (opticSlots.length || varMods.length) {
     const varByGuid = new Map();
@@ -734,12 +1243,14 @@ function renderTunerEditorPane(resetScroll = false) {
     basicMatchCards += rflds.length;
     const recModCount = d.recommended_fields.filter(f => (_getTunerPendingVal(d.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value) !== f.value).length;
     const isRecOpen = pq ? true : (Object.prototype.hasOwnProperty.call(openMap, "sec_rec") ? openMap["sec_rec"] : false);
-    const sharedPrefix = (opticSlots.length || varMods.length) ? "全变种共用 · " : "";
+    const sharedPrefix = (isWeapon && (opticSlots.length || varMods.length))
+      ? "全变种共用 · "
+      : (isGadget ? "配备 · " : (d.category === "maps_vehicles" ? "载具/地图 · " : ""));
     html += `<details class="tuner-fold" data-tuner-detail="sec_rec" ${isRecOpen ? "open" : ""} style="background:#fff;border:1px solid ${recModCount ? "#93c5fd" : "#e2e8f0"};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
       <summary style="cursor:pointer;font-size:13px;font-weight:700;color:#0f172a;display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <span style="display:flex;align-items:center;gap:4px;"><span class="tuner-caret">▸</span><span>⚙️ ${sharedPrefix}常用核心参数</span><span class="muted" style="font-weight:400;font-size:11.5px;">（共 ${rflds.length} 项，点击展开）</span></span>
         ${recModCount ? `<span style="font-size:11px;padding:1px 7px;border-radius:999px;background:#dbeafe;color:#1d4ed8;">已改 ${recModCount}</span>` : ""}
-      </summary><div class="tuner-children">`;
+      </summary><div class="tuner-children"><div class="tuner-param-grid">`;
     html += rflds.map(f => {
       const curVal = _getTunerPendingVal(d.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
       const isMod = curVal !== f.value;
@@ -748,13 +1259,13 @@ function renderTunerEditorPane(resetScroll = false) {
         return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(d.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
       }).join("");
       return `
-        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #f1f5f9;flex-wrap:wrap;">
-          <div style="min-width:210px;flex:1;">
+        <div class="tuner-param-row">
+          <div style="min-width:170px;flex:1;">
             <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
-              ${esc(f.zh || f.field_path)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
+              ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
               <span class="tuner-raw-key hidden" style="margin-left:6px;"><code style="font-size:10.5px;font-weight:400;color:#64748b;">[${f.inst_idx}] ${esc(f.field_path)}</code></span>
             </div>
-            ${f.desc ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(f.desc)}</div>` : ""}
+            ${_pickFieldDesc(f) ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(_pickFieldDesc(f))}</div>` : ""}
           </div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             ${presetBtns}
@@ -763,7 +1274,7 @@ function renderTunerEditorPane(resetScroll = false) {
           </div>
         </div>`;
     }).join("");
-    html += `</div></details>`;
+    html += `</div></div></details>`;
     }
   }
 
@@ -797,10 +1308,10 @@ function renderTunerEditorPane(resetScroll = false) {
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid #f1f5f9;flex-wrap:wrap;">
                   <div style="min-width:210px;flex:1;">
                     <div style="font-size:12px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
-                      ${esc(f.zh || f.field_path)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
+                      ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
                       <span class="tuner-raw-key hidden" style="margin-left:6px;"><code style="font-size:10px;font-weight:400;color:#64748b;">${esc(tm.asset)} :: ${esc(f.field_path)}</code></span>
                     </div>
-                    ${f.desc ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(f.desc)}</div>` : ""}
+                    ${_pickFieldDesc(f) ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(_pickFieldDesc(f))}</div>` : ""}
                   </div>
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                     <input type="text" value="${esc(String(curVal ?? ""))}" style="width:86px;font-size:12px;padding:3px 6px;${isMod ? "border-color:#d97706;background:#fffbeb;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(tm.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
@@ -854,9 +1365,18 @@ function renderTunerEditorPane(resetScroll = false) {
         else if (/_backbored(?:$|_)/.test(_gsLeaf)) _gsTag = " · 扩膛";
         else if (/_experimental(?:$|_)/.test(_gsLeaf)) _gsTag = " · 实验";
       }
-      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : (isBullet ? "🔫 弹药与弹道" : "🧩 附属子项参数");
+      const bulletTitle = isGadget ? "📦 投掷物 / 实体参数" : (d.category === "maps_vehicles" ? "💥 炮弹 / 爆炸参数" : "🔫 弹药与弹道");
+      const cgTitle = isGunsway ? `🎯 后座与扩散${_gsTag}` : (isBullet ? bulletTitle : "🧩 附属子项参数");
       const leafName = (cg.asset || "").split("/").pop();
-      const cgRows = cflds.map(f => {
+      const sharedBy = Array.isArray(cg.shared_by) ? cg.shared_by : [];
+      const isSharedComp = sharedBy.length > 1;
+      const sharedPill = isSharedComp
+        ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;" title="被 ${sharedBy.length} 把武器共用：${esc(sharedBy.join("、"))}">⚠ 共用 (${sharedBy.length}枪)</span>`
+        : "";
+      const sharedBannerHtml = isSharedComp
+        ? `<div class="tuner-shared-banner">⚠️ <strong>共用资源提醒</strong>：此附属文件同时被 <strong>${sharedBy.length}</strong> 把武器引用（${esc(sharedBy.slice(0, 8).join("、"))}${sharedBy.length > 8 ? ` 等共 ${sharedBy.length} 把` : ""}），调整此处参数会同步影响上述武器。</div>`
+        : "";
+      const cgRows = `<div class="tuner-param-grid">` + cflds.map(f => {
         const curVal = _getTunerPendingVal(cg.asset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
         const isMod = curVal !== f.value;
         const presetBtns = (f.presets || []).map(pr => {
@@ -864,13 +1384,13 @@ function renderTunerEditorPane(resetScroll = false) {
           return `<button type="button" class="dec-pill ${act}" style="padding:2px 7px;font-size:11px;" onclick="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, ${JSON.stringify(String(pr.value))}, ${JSON.stringify(f.value)}, true)">${esc(pr.label)}</button>`;
         }).join("");
         return `
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #f1f5f9;flex-wrap:wrap;">
-            <div style="min-width:210px;flex:1;">
+          <div class="tuner-param-row">
+            <div style="min-width:170px;flex:1;">
               <div style="font-size:12.5px;font-weight:600;color:#0f172a;cursor:pointer;" title="点击展开/隐藏底层参数名" onclick="const c=this.querySelector('.tuner-raw-key');if(c)c.classList.toggle('hidden');">
-                ${esc(f.zh || f.field_path)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
+                ${esc(_pickFieldTitle(f) || f.field_path)}${_renderModDiffBadge(f)}${f.inst_tag ? `<span style="font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;margin-left:6px;">${esc(f.inst_tag)}</span>` : ""}
                 <span class="tuner-raw-key hidden" style="margin-left:6px;"><code style="font-size:10.5px;font-weight:400;color:#64748b;">[${f.inst_idx}] ${esc(f.field_path)}</code></span>
               </div>
-              ${f.desc ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(f.desc)}</div>` : ""}
+              ${_pickFieldDesc(f) ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">${esc(_pickFieldDesc(f))}</div>` : ""}
             </div>
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               ${presetBtns}
@@ -878,18 +1398,19 @@ function renderTunerEditorPane(resetScroll = false) {
               <button type="button" class="tuner-row-reset-btn" style="font-size:11px;padding:2px 7px;${isMod ? "color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;" : "opacity:0.45;"}" ${isMod ? "" : "disabled"} title="一键恢复默认：${esc(String(f.value ?? ""))}" onclick="setTunerFieldPatch(${esc(JSON.stringify(cg.asset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, null, ${JSON.stringify(f.value)}, true)">↺ 恢复</button>
             </div>
           </div>`;
-      }).join("");
+      }).join("") + `</div>`;
       html += `
-        <details class="tuner-fold" data-tuner-detail="comp_${ci}" ${isCgOpen ? "open" : ""} style="background:#fff;border:1px solid ${cgModCount ? "#93c5fd" : "#e2e8f0"};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+        <details class="tuner-fold" data-tuner-detail="comp_${ci}" ${isCgOpen ? "open" : ""} style="background:#fff;border:1px solid ${cgModCount ? "#93c5fd" : (isSharedComp ? "#fcd34d" : "#e2e8f0")};border-radius:8px;padding:10px 12px;margin-bottom:10px;">
           <summary style="cursor:pointer;font-size:13px;font-weight:700;color:${isGunsway ? "#0f766e" : "#334155"};display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               <span class="tuner-caret">▸</span>
               <span>${cgTitle}</span>
+              ${sharedPill}
               <span class="muted" style="font-weight:400;font-size:11.5px;">(${esc(leafName)} · 共 ${cflds.length} 项${swayMods.length ? ` + ${swayMods.length} 组变种倍率` : ""}，点击展开)</span>
             </span>
             <button type="button" style="font-size:11px;padding:1px 7px;${(tunerPendingPatches[cg.asset] || []).length ? "color:#0f766e;border-color:#5eead4;background:#f0fdfa;" : "opacity:0.45;"}" ${(tunerPendingPatches[cg.asset] || []).length ? "" : "disabled"} title="一键恢复此子项的全部参数" onclick="event.stopPropagation();event.preventDefault();resetTunerCompanionGroup(${esc(JSON.stringify(cg.asset))})">${(tunerPendingPatches[cg.asset] || []).length ? `↺ 恢复本组 (${(tunerPendingPatches[cg.asset] || []).length})` : "↺ 恢复本组"}</button>
           </summary>
-          <div class="tuner-children">${swayModHtml}${cgRows}</div>
+          <div class="tuner-children">${sharedBannerHtml}${swayModHtml}${cgRows}</div>
         </details>`;
     });
   }
@@ -916,14 +1437,21 @@ function renderTunerEditorPane(resetScroll = false) {
         </div>`;
     const _renderAdvInst = (targetAsset, inst, detailKey, extraSearch = "") => {
       const flds = (inst.fields || []).filter(f => {
+        if (onlyModDiff && !f.mod_changed) return false;
         if (!q) return true;
         return (
           f.field_path.toLowerCase().includes(q) ||
           inst.class_name.toLowerCase().includes(q) ||
           (inst.class_zh || "").toLowerCase().includes(q) ||
+          (inst.class_zh_tw || "").toLowerCase().includes(q) ||
+          (inst.class_en || "").toLowerCase().includes(q) ||
           (inst.class_desc || "").toLowerCase().includes(q) ||
+          (inst.class_desc_en || "").toLowerCase().includes(q) ||
           (f.zh || "").toLowerCase().includes(q) ||
+          (f.zh_tw || "").toLowerCase().includes(q) ||
+          (f.en || "").toLowerCase().includes(q) ||
           (f.desc || "").toLowerCase().includes(q) ||
+          (f.desc_en || "").toLowerCase().includes(q) ||
           extraSearch.toLowerCase().includes(q)
         );
       });
@@ -933,13 +1461,15 @@ function renderTunerEditorPane(resetScroll = false) {
         const curVal = _getTunerPendingVal(targetAsset, f.inst_idx, f.inst_guid, f.field_path) ?? f.value;
         const isMod = curVal !== f.value;
         const bpStyle = f.is_boilerplate ? "opacity:0.72;" : "";
+        const fTitle = _pickFieldTitle(f);
+        const fDesc = _pickFieldDesc(f);
         return `
           <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px solid #f1f5f9;${bpStyle}">
             <div style="font-size:11.5px;min-width:0;flex:1;word-break:break-word;">
               <div>
-                ${f.zh ? `<strong style="color:#0f172a;">${esc(f.zh)}</strong> · ` : ""}<code>${esc(f.field_path)}</code> <span class="muted">(${esc(f.type_label)})</span>
+                ${fTitle ? `<strong style="color:#0f172a;">${esc(fTitle)}</strong> · ` : ""}<code>${esc(f.field_path)}</code> <span class="muted">(${esc(f.type_label)})</span>${_renderModDiffBadge(f)}
               </div>
-              ${f.desc ? `<div class="muted" style="font-size:11px;margin-top:2px;line-height:1.35;">${esc(f.desc)}</div>` : ""}
+              ${fDesc ? `<div class="muted" style="font-size:11px;margin-top:2px;line-height:1.35;">${esc(fDesc)}</div>` : ""}
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
               <input type="text" value="${esc(String(curVal ?? ""))}" style="width:88px;font-size:11.5px;padding:2px 6px;${isMod ? "border-color:#2563eb;background:#eff6ff;" : ""}" oninput="setTunerFieldPatch(${esc(JSON.stringify(targetAsset))}, ${f.inst_idx}, ${esc(JSON.stringify(f.inst_guid || ""))}, ${esc(JSON.stringify(f.class_name))}, ${esc(JSON.stringify(f.field_path))}, this.value, ${JSON.stringify(f.value)}, false); _syncTunerRowDirty(this, ${JSON.stringify(f.value)});" />
@@ -947,14 +1477,19 @@ function renderTunerEditorPane(resetScroll = false) {
             </div>
           </div>`;
       }).join("");
-      const clsTitle = inst.class_zh
-        ? `<strong>${esc(inst.class_zh)}</strong> <code style="font-size:11px;color:#64748b;margin-left:4px;">[${inst.inst_idx}] ${esc(inst.class_name)}</code>`
-        : `<strong>[${inst.inst_idx}] ${esc(inst.class_name)}</strong>`;
+      const cTitleText = _pickClassTitle(inst);
+      const cDescText = _pickClassDesc(inst);
+      const clsDiffBadge = (inst.mod_diff_count || 0) > 0
+        ? `<span style="font-size:10.5px;padding:1px 6px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;margin-left:4px;">${globalItemLang === "en" ? `${inst.mod_diff_count} modified` : `Mod 改 ${inst.mod_diff_count} 项`}</span>`
+        : "";
+      const clsTitle = cTitleText
+        ? `<strong>${esc(cTitleText)}</strong> <code style="font-size:11px;color:#64748b;margin-left:4px;">[${inst.inst_idx}] ${esc(inst.class_name)}</code>${clsDiffBadge}`
+        : `<strong>[${inst.inst_idx}] ${esc(inst.class_name)}</strong>${clsDiffBadge}`;
       return `
-        <details class="tuner-fold" data-tuner-detail="${detailKey}" ${(Object.prototype.hasOwnProperty.call(openMap, detailKey) ? openMap[detailKey] : Boolean(q)) ? "open" : ""} style="border:1px solid #e2e8f0;border-radius:6px;padding:6px 8px;margin-bottom:6px;background:#fff;">
+        <details class="tuner-fold" data-tuner-detail="${detailKey}" ${(Object.prototype.hasOwnProperty.call(openMap, detailKey) ? openMap[detailKey] : Boolean(q || onlyModDiff)) ? "open" : ""} style="border:1px solid #e2e8f0;border-radius:6px;padding:6px 8px;margin-bottom:6px;background:#fff;">
           <summary style="cursor:pointer;font-size:12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;"><span class="tuner-caret">▸</span>${clsTitle} <span class="muted">(${flds.length} 个字段${inst.inst_guid ? " · " + inst.inst_guid.slice(0, 8) : ""})</span></summary>
           <div class="tuner-children">
-            ${inst.class_desc ? `<div class="muted" style="font-size:11px;padding:3px 0 6px 0;">${esc(inst.class_desc)}</div>` : ""}
+            ${cDescText ? `<div class="muted" style="font-size:11px;padding:3px 0 6px 0;">${esc(cDescText)}</div>` : ""}
             ${rows}
           </div>
         </details>`;
@@ -967,7 +1502,8 @@ function renderTunerEditorPane(resetScroll = false) {
     // Also include folded companion sub-assets (gunsway, ve_dof/ve_isdof, aux) in Advanced Tab
     compGroups.forEach((cg, ci) => {
       const compLeaf = (cg.asset || "").split("/").pop();
-      const compTag = cg.kind === "gunsway" ? "后座与扩散" : (cg.kind === "bullet" ? "弹药与弹道" : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件"));
+      const compBulletTag = isGadget ? "投掷物/实体" : (d.category === "maps_vehicles" ? "炮弹/爆炸" : "弹药与弹道");
+      const compTag = cg.kind === "gunsway" ? "后座与扩散" : (cg.kind === "bullet" ? compBulletTag : (cg.kind === "visual" ? "景深/视觉附属" : "附属子文件"));
       const cgModCount = (tunerPendingPatches[cg.asset] || []).length;
       const cgInstHtml = (cg.all_instances || []).map(inst => _renderAdvInst(cg.asset, inst, `adv_comp_${ci}_${inst.inst_idx}`, `${compLeaf} ${compTag}`)).filter(Boolean).join("");
       if (!cgInstHtml) return;

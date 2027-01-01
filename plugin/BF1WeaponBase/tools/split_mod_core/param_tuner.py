@@ -25,6 +25,14 @@ from typing import Any
 
 from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
 from .ebx_codec import _ebx_inst_guid, find_base_ebx, parse_ebx, walk_ebx_instances
+from .param_glossary import (
+    explain_asset_i18n,
+    explain_class_i18n,
+    explain_field_i18n,
+    is_boilerplate_field,
+    set_extra_glossary_dirs,
+    to_zh_tw,
+)
 from .field_decisions import (
     FTYPE_BOOL,
     FTYPE_ENUM,
@@ -493,211 +501,41 @@ def _lookup_param_meta(field_path: str) -> dict[str, Any] | None:
     return None
 
 
-# Plain-Chinese explanations for common Frostbite / BF1 EBX classes in Advanced Mode
-_CLASS_ZH_MAP: dict[str, tuple[str, str]] = {
-    "BulletEntityData": ("子弹弹道与伤害", "控制单发子弹的伤害衰减、初速、重力下坠、空气阻力与穿透/压制效果"),
-    "ExplosionEntityData": ("爆炸伤害与范围", "控制爆炸中心/边缘伤害、杀伤半径、冲击波与载具破坏力"),
-    "GrenadeEntityData": ("手雷投掷与引信", "控制手雷引信时间、弹跳衰减、最大存活时间与爆炸触发"),
-    "MissileEntityData": ("火箭/导弹飞行数据", "控制火箭弹/反坦克炮弹的推进速度、加速度、制导与碰撞引爆"),
-    "ProjectileEntityData": ("通用弹丸物理数据", "控制投射物的飞行速度、重力与存活时间"),
-    "SoldierWeaponData": ("步兵武器主配置", "武器本体基础配置、槽位、举枪与切换手感参数"),
-    "WeaponFiringData": ("开火、射速与弹药", "控制射速、弹匣容量、换弹、过热冷却与连发逻辑"),
-    "WeaponZoomLevelData": ("瞄具缩放与开镜视角", "控制单个瞄具槽位的开镜/腰射 FOV、开火晃动与枪身偏移"),
-    "GunSwayData": ("后座力与散射模型", "控制首发射击倍率、垂直/水平后坐力、站/蹲/趴/移动扩散与恢复速度"),
-    "GunSwayModifierData": ("后座与散射修饰器", "装配特定变种或握把/脚架时叠加的后座与散射倍率修正"),
-    "WeaponMagazineModifier": ("变种弹匣修饰器", "特定变种专属的单弹匣容量与备弹数量覆写"),
-    "WeaponFiringDataModifier": ("变种开火修饰器", "特定变种专属的射速/连发/开火逻辑覆写"),
-    "WeaponMiscModifier": ("变种杂项修饰器", "特定变种专属的脚架、屏息、拉栓不退出开镜、消音等开关"),
-    "WeaponShotModifier": ("变种单发射击修饰器", "特定变种专属的弹丸数、初速或偏移修正"),
-    "WeaponProjectileModifier": ("变种弹丸修饰器", "特定变种专属的替换弹丸或飞行速度修正"),
-    "WeaponSwayDataModifier": ("变种后座散射修饰器", "特定变种专属的后座力与扩散配置引用"),
-    "WeaponZoomModifier": ("变种缩放修饰器", "特定变种专属的开镜倍率与速度修正"),
-    "WeaponZeroingModifier": ("归零距离修饰器", "控制狙击/步枪可切换的归零标尺距离"),
-    "DofComponentData": ("景深虚化效果", "控制开镜或倍镜时的背景模糊距离、虚化强度与焦平面"),
-    "VisualEnvironmentEntityData": ("视觉环境与滤镜", "控制画面景深、曝光、色调映射或镜头滤镜优先级"),
-    "VehicleEntityData": ("载具主体配置", "控制载具最大生命值、瘫痪阈值、乘员与销毁行为"),
-    "ChassisComponentData": ("载具底盘与物理", "控制载具动力、重量、装甲响应与底盘物理"),
-    "EngineComponentData": ("载具引擎动力", "控制载具马力、扭矩、最高转速与加速响应"),
-    "SoldierWeaponBlueprint": ("武器蓝图容器", "武器实体蓝图根节点（通常无需改动）"),
-    "ProjectileBlueprint": ("弹丸蓝图容器", "子弹/炮弹实体蓝图根节点（通常无需改动）"),
-}
-
-# Engine boilerplate fields that should sink to the bottom in Advanced Mode
-_ADV_BOILERPLATE_EXACT: set[str] = {
-    "Flags",
-    "Enabled",
-    "IsTraversable",
-    "ClientRuntimeComponentCount",
-    "ServerRuntimeComponentCount",
-    "ClientRuntimeTransformationCount",
-    "ServerRuntimeTransformationCount",
-    "ApplyOrder",
-    "ApplyCondition",
-    "DynamicUpdateEnabled",
-    "NeedNetworkId",
-    "InterfaceHasDynamicData",
-    "Realm",
-    "IsEventConnectionTarget",
-    "IsPropertyConnectionTarget",
-    "Excluded",
-}
-
-# Rich plain-Chinese dictionary for common Advanced EBX scalar fields
-_ADV_FIELD_EXPLAIN: dict[str, tuple[str, str]] = {
-    # Bullet / Projectile
-    "StartDamage": ("近距初始伤害", "子弹在衰减起点前的最高单发伤害"),
-    "EndDamage": ("远距最低伤害", "子弹超过衰减终点后的最低单发伤害"),
-    "DamageFalloffStartDistance": ("伤害衰减起始距离 (m)", "超过该距离后伤害开始随距离下降"),
-    "DamageFalloffEndDistance": ("伤害衰减终止距离 (m)", "达到该距离后伤害降至远距最低伤害"),
-    "InitialSpeed": ("子弹初速 (m/s)", "出膛飞行速度，越高弹道越平直、提前量越小"),
-    "Gravity": ("重力加速度", "影响子弹下坠幅度（负值越接近 0 弹道越平直）"),
-    "Drag": ("空气阻力系数", "飞行中减速快慢，0 表示无空气减速"),
-    "TimeToLive": ("弹丸存活时间 (s)", "子弹/炮弹飞出后自动消失前的最长时间"),
-    "MaxCount": ("同屏最大弹丸数", "场上同时存在该弹丸的数量上限"),
-    "ImpactImpulse": ("命中冲击力", "子弹击中目标或物体时施加的物理推力"),
-    "DetonationTime": ("引爆/引信时间 (s)", "投出或发射后经过多少秒自动引爆"),
-    "MinDetonationTime": ("最短引爆时间 (s)", "触发引爆前必须经过的最短安全时间"),
-    "InstantHit": ("是否瞬间命中", "开启后跳过弹道飞行直接判定命中"),
-    "HasVehicleDetonation": ("撞击载具即引爆", "命中载具时是否立即触发爆炸"),
-    "HasSoldierDetonation": ("撞击步兵即引爆", "命中士兵时是否立即触发爆炸"),
-    "SuppressionValue": ("压制值", "子弹擦过敌人附近时造成的火力压制强度"),
-    "SuppressionRadius": ("压制影响半径 (m)", "子弹触发敌人压制效果的距离范围"),
-    "FirstFrameTravelDistance": ("首帧飞行距离", "发射第一帧立刻向前推进的距离"),
-    "Stamina": ("穿透耐力值", "决定子弹穿透薄掩体或目标的能力"),
-    "DistributeDamageOverTime": ("持续伤害时间 (s)", "将伤害在一段时间内持续结算的时长"),
-    "DamageMultiplier": ("伤害倍率", "对基础伤害生效的乘法系数"),
-    "HeadshotMultiplier": ("爆头伤害倍率", "命中头部时的额外伤害倍率"),
-    # Explosion / Blast
-    "BlastDamage": ("爆炸中心伤害", "爆炸内圈范围内的最高伤害"),
-    "BlastRadius": ("爆炸最大杀伤半径 (m)", "爆炸伤害衰减到 0 的最远距离"),
-    "InnerBlastRadius": ("爆炸满伤内圈半径 (m)", "此半径内承受 100% 爆炸中心伤害"),
-    "BlastImpulse": ("爆炸冲击波推力", "爆炸掀飞士兵或载具的物理冲量"),
-    "ShockwaveRadius": ("震荡波半径 (m)", "造成屏幕震动与压制的冲击波范围"),
-    "ShockwaveImpulse": ("震荡波推力", "外圈震荡波施加的额外冲击力"),
-    "ShockwaveTime": ("震荡波持续时间 (s)", "屏幕震荡效果持续秒数"),
-    "TriggerImpairedHearing": ("触发耳鸣效果", "近距离爆炸时是否触发短暂耳鸣"),
-    "DisableOcclusion": ("无视掩体遮挡", "开启后爆炸伤害可穿透部分掩体"),
-    # Weapon / Vehicle / DOF / Common
-    "MaxHealth": ("最大生命值", "载具或实体的满血上限"),
-    "CriticalDamageThreshold": ("瘫痪血量阈值", "血量低于此值时进入瘫痪/着火状态"),
-    "SelfDamageModifier": ("自伤倍率", "对自己造成伤害的比例（0 为免疫自伤）"),
-    "Enable": ("启用开关", "是否启用当前组件或效果"),
-    "Enabled": ("引擎启用标志", "底层实体默认激活开关（通常无需改动）"),
-    "Flags": ("引擎底层标志位", "Frostbite 内部位掩码（引擎底层属性，通常无需改动）"),
-    "IsTraversable": ("可穿越标志", "物理碰撞/AI 寻路底层标记（通常无需改动）"),
-    "ClientRuntimeComponentCount": ("客户端运行时组件数", "引擎序列化自动统计值（请勿随意修改）"),
-    "ServerRuntimeComponentCount": ("服务端运行时组件数", "引擎序列化自动统计值（请勿随意修改）"),
-    "ClientRuntimeTransformationCount": ("客户端变换矩阵数", "引擎序列化自动统计值（请勿随意修改）"),
-    "ServerRuntimeTransformationCount": ("服务端变换矩阵数", "引擎序列化自动统计值（请勿随意修改）"),
-    "NearDistance": ("近景模糊距离", "景深开始变清晰的近处距离"),
-    "FarDistance": ("远景模糊距离", "景深开始模糊的远处距离"),
-    "FocusDistance": ("对焦距离", "景深最清晰平面的焦点距离"),
-    "BlurFilterDeviation": ("模糊强度", "景深虚化的高斯模糊半径，越大越糊"),
-    "SimpleDofMaxBlur": ("最大模糊上限", "简易景深允许的最大虚化程度"),
-    "Priority": ("效果优先级", "多个视觉环境同时生效时的覆盖优先级"),
-    "Visibility": ("可见度/权重", "该视觉环境效果的混合权重（0~1）"),
-    "MixStart": ("过渡起始值", "效果开始渐变混合的起点"),
-    "MixEnd": ("过渡结束值", "效果完全生效的终点"),
-    "TimeToZoomIn": ("开镜耗时 (s)", "从腰射过渡到完全开镜所需秒数"),
-    "TimeToZoomOut": ("关镜耗时 (s)", "从开镜退出到腰射所需秒数"),
-    "ReloadTime": ("战术换弹耗时 (s)", "弹匣未打空时的换弹秒数"),
-    "ReloadTimeBulletsLeft": ("余弹换弹耗时 (s)", "枪膛有余弹时的快速换弹秒数"),
-    "ReloadThreshold": ("换弹生效阈值", "换弹动画推进到该比例时弹药即补满"),
-    "OverHeatDropPerSecond": ("每秒散热速度", "停火后枪管每秒冷却的热量值"),
-    "HeatPerBullet": ("单发产热量", "每射出一发子弹增加的热量"),
-    "OverHeatPenaltyTime": ("过热惩罚时间 (s)", "枪管打红过热后的强制冷却秒数"),
-    "WeaponDeployTime": ("掏枪/切枪时间 (s)", "切换到该武器后可开火前的准备秒数"),
-}
-
-_TOKEN_ZH_GLOSS: dict[str, str] = {
-    "max": "最大", "min": "最小", "start": "起始", "end": "结束", "initial": "初始",
-    "base": "基础", "default": "默认", "current": "当前", "target": "目标",
-    "damage": "伤害", "falloff": "衰减", "distance": "距离", "range": "射程/范围",
-    "radius": "半径", "speed": "速度", "velocity": "速度", "gravity": "重力",
-    "drag": "阻力", "time": "时间", "duration": "持续时间", "delay": "延迟",
-    "rate": "速率", "fire": "开火", "firing": "开火", "reload": "换弹",
-    "ammo": "弹药", "magazine": "弹匣", "capacity": "容量", "bullet": "子弹",
-    "projectile": "弹丸", "recoil": "后坐力", "dispersion": "扩散", "sway": "晃动",
-    "zoom": "开镜/缩放", "fov": "视野(FOV)", "heat": "热量", "overheat": "过热",
-    "cool": "冷却", "health": "生命值", "armor": "装甲", "blast": "爆炸",
-    "explosion": "爆炸", "impulse": "冲击力", "suppression": "压制", "blur": "模糊",
-    "dof": "景深", "focus": "对焦", "near": "近距", "far": "远距",
-    "scale": "缩放/倍率", "multiplier": "倍率", "factor": "系数", "offset": "偏移",
-    "angle": "角度", "pitch": "俯仰", "yaw": "偏航", "roll": "滚转",
-    "count": "数量", "size": "尺寸", "weight": "权重", "threshold": "阈值",
-    "enable": "启用", "enabled": "启用", "disable": "禁用", "is": "是否",
-    "has": "是否包含", "allow": "允许", "use": "使用", "auto": "自动",
-    "first": "首发", "shot": "单发", "burst": "点射", "stand": "站姿",
-    "crouch": "蹲姿", "prone": "趴姿", "move": "移动", "moving": "移动",
-    "hip": "腰射", "ads": "开镜", "horizontal": "水平", "vertical": "垂直",
-    "decrease": "恢复/衰减", "increase": "增加", "per": "每", "second": "秒",
-}
-
-
+# Trilingual explanations for Frostbite / BF1 EBX classes & fields are backed by
+# the standalone glossary in `split_mod_core/data/param_glossary.json` via `param_glossary.py`.
 def _explain_advanced_class(class_name: str) -> tuple[str, str]:
     """Return (zh_title, zh_desc) for an EBX class name."""
-    if class_name in _CLASS_ZH_MAP:
-        return _CLASS_ZH_MAP[class_name]
-    low = class_name.lower()
-    if "modifier" in low:
-        return ("变种/配件修饰器", "装备特定配件或变种时覆盖的数值修正")
-    if "sway" in low:
-        return ("后座与散射组件", "控制武器后座力、准星晃动与扩散行为")
-    if "zoom" in low:
-        return ("瞄具缩放组件", "控制开镜倍率、视野与开火晃动")
-    if "dof" in low or "visualenvironment" in low or "tonemap" in low:
-        return ("画面与景深组件", "控制开镜景深虚化、曝光或滤镜效果")
-    if "projectile" in low or "bullet" in low:
-        return ("弹丸数据组件", "控制弹丸飞行弹道、初速与伤害")
-    if "explosion" in low:
-        return ("爆炸数据组件", "控制爆炸伤害与冲击波范围")
-    if "vehicle" in low or "chassis" in low or "engine" in low:
-        return ("载具数据组件", "控制载具性能、动力或防护参数")
-    return ("", "")
+    info = explain_class_i18n(class_name)
+    return (info["zh"], info["desc_zh"])
 
 
 def _is_adv_boilerplate(field_path: str) -> bool:
-    leaf = field_path.rsplit(".", 1)[-1]
-    if field_path in _ADV_BOILERPLATE_EXACT or leaf in _ADV_BOILERPLATE_EXACT:
-        return True
-    if field_path.startswith("Transform.") or ".Transform." in field_path:
-        return True
-    return False
+    return is_boilerplate_field(field_path)
+
+
+def _explain_advanced_field_i18n(field_path: str) -> dict[str, Any]:
+    """Return trilingual {zh, zh_tw, en, desc_zh, desc_tw, desc_en, is_boilerplate}."""
+    g = explain_field_i18n(field_path)
+    meta = _lookup_param_meta(field_path)
+    if meta:
+        zh = meta.get("zh") or g["zh"]
+        desc_zh = meta.get("desc") or g["desc_zh"]
+        return {
+            "zh": zh,
+            "zh_tw": meta.get("zh_tw") or to_zh_tw(zh) or g["zh_tw"],
+            "en": meta.get("en") or g["en"],
+            "desc_zh": desc_zh,
+            "desc_tw": meta.get("desc_tw") or to_zh_tw(desc_zh) or g["desc_tw"],
+            "desc_en": meta.get("desc_en") or g["desc_en"],
+            "is_boilerplate": g["is_boilerplate"],
+        }
+    return g
 
 
 def _explain_advanced_field(field_path: str) -> tuple[str, str, bool]:
     """Return (zh_name, zh_desc, is_boilerplate) for any Advanced Mode EBX scalar field."""
-    is_bp = _is_adv_boilerplate(field_path)
-    if field_path.startswith("Transform.") or ".Transform." in field_path:
-        axis = field_path.rsplit(".", 1)[-1]
-        part = field_path.split(".")[-2] if "." in field_path else ""
-        part_zh = {"right": "右轴(X)", "up": "上轴(Y)", "forward": "前轴(Z)", "trans": "位置平移"}.get(part, part)
-        return (f"3D 变换矩阵 · {part_zh}.{axis}", "引擎空间朝向/坐标矩阵（引擎底层属性，通常无需改动）", True)
-
-    meta = _lookup_param_meta(field_path)
-    if meta:
-        return (meta.get("zh", ""), meta.get("desc", ""), is_bp)
-
-    leaf = field_path.rsplit(".", 1)[-1]
-    if field_path in _ADV_FIELD_EXPLAIN:
-        zh, desc = _ADV_FIELD_EXPLAIN[field_path]
-        return (zh, desc, is_bp)
-    if leaf in _ADV_FIELD_EXPLAIN:
-        zh, desc = _ADV_FIELD_EXPLAIN[leaf]
-        return (zh, desc, is_bp)
-
-    # Smart camelCase token fallback gloss for remaining readable English field names
-    tokens = [t.lower() for t in re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|\d+", leaf)]
-    mapped = [_TOKEN_ZH_GLOSS[t] for t in tokens if t in _TOKEN_ZH_GLOSS]
-    if len(mapped) >= 1 and len(mapped) >= max(1, len(tokens) // 2):
-        # Deduplicate adjacent identical Chinese tokens
-        dedup: list[str] = []
-        for m in mapped:
-            if not dedup or dedup[-1] != m:
-                dedup.append(m)
-        return ("".join(dedup), "", is_bp)
-    return ("", "", is_bp)
-
+    info = _explain_advanced_field_i18n(field_path)
+    return (info["zh"], info["desc_zh"], bool(info["is_boilerplate"]))
 
 # Comprehensive BF1 Traditional Chinese (繁體中文) item/weapon/gadget/vehicle/map names
 # Synced with BF1 official localization (`localization/fs_zh_loc.ebx` + `loc/*.chunk`).
@@ -1015,6 +853,67 @@ def to_zh_cn(text: str) -> str:
     return text.translate(_T2S_TABLE) if text else ""
 
 
+_CARRIER_QUALIFIER_ZH_TW: list[tuple[str, str, str]] = [
+    ("putilov", "普梯洛夫裝甲車", "Putilov Truck"),
+    ("minelayer", "佈雷載具/佈雷艇", "Minelayer"),
+    ("vehicle", "載具投放版", "Vehicle"),
+    ("cavalry", "騎兵版", "Cavalry"),
+    ("horse", "騎兵版", "Cavalry"),
+    ("airship", "飛艇版", "Airship"),
+    ("zeppelin", "飛艇版", "Airship"),
+    ("bomber", "轟炸機版", "Bomber"),
+    ("plane", "戰機版", "Aircraft"),
+    ("destroyer", "驅逐艦版", "Destroyer"),
+    ("boat", "艦艇版", "Naval"),
+    ("ship", "艦艇版", "Naval"),
+    ("infiltrator", "入侵者精英版", "Infiltrator"),
+    ("tankhunter", "坦克獵手版", "Tank Hunter"),
+    ("sentry", "哨兵精英版", "Sentry"),
+    ("elite", "精英兵版", "Elite"),
+]
+
+
+_AMMO_TYPE_QUALIFIER_ZH_TW: list[tuple[str, str, str]] = [
+    ("signal", "信號/呼叫炮擊", "Signal"),
+    ("flash", "閃光", "Flash"),
+    ("spot", "索敵", "Spot"),
+    ("airburst", "空爆", "Airburst"),
+    ("incendiary", "燃燒", "Incendiary"),
+    ("burn", "燃燒", "Incendiary"),
+    ("inc", "燃燒", "Incendiary"),
+    ("smoke", "煙霧", "Smoke"),
+    ("gas", "毒氣", "Gas"),
+    ("frag", "破片", "Frag"),
+    ("canister", "霰彈", "Canister"),
+    ("shrapnel", "榴霰彈", "Shrapnel"),
+    ("he", "高爆", "HE"),
+    ("ap", "穿甲", "AP"),
+    ("deployed", "架設實體", "Deployed"),
+    ("tripwire", "絆線觸發實體", "Tripwire Trigger"),
+    ("persistentammo", "跨次部署彈藥/冷卻", "Persistent Ammo"),
+    ("indirectfire", "曲射彈道配置", "Indirect Fire"),
+]
+
+
+def _detect_carrier_qualifier(leaf_low: str) -> tuple[str, str]:
+    """Return (zh_tw_label, en_label) when a projectile/gadget leaf belongs to a specific vehicle/kit or ammo type."""
+    toks = set(re.split(r"[^a-z0-9]+", leaf_low))
+    zh_parts: list[str] = []
+    en_parts: list[str] = []
+    for key, zh_tw, en in _CARRIER_QUALIFIER_ZH_TW:
+        if key in toks or (len(key) >= 5 and key in leaf_low):
+            zh_parts.append(zh_tw)
+            en_parts.append(en)
+            break
+    for key, zh_tw, en in _AMMO_TYPE_QUALIFIER_ZH_TW:
+        if key in toks or (len(key) >= 3 and leaf_low.endswith(key) and key != "inc"):
+            if zh_tw not in zh_parts:
+                zh_parts.append(zh_tw)
+                en_parts.append(en)
+            break
+    return " · ".join(zh_parts), " / ".join(en_parts)
+
+
 def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
     """Derive a BF1 Traditional/Simplified Chinese item display name from an EBX asset path."""
     norm = asset_name.replace("\\", "/")
@@ -1043,6 +942,7 @@ def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
             break
 
     # 3. Subtype tag (in Traditional Chinese first so simplified=False stays pure 繁體中文)
+    carrier_zh_tw, _ = _detect_carrier_qualifier(leaf_low)
     sub_tag = ""
     if leaf_low.startswith("ve_isdof") or "isdof" in leaf_low:
         sub_tag = " · 開鏡景深"
@@ -1051,9 +951,14 @@ def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
     elif "gunsway" in leaf_low or "sway" in leaf_low:
         sub_tag = " · 後座與擴散"
     elif "explosion" in leaf_low:
-        sub_tag = " · 爆炸參數"
+        sub_tag = f" · 爆炸參數（{carrier_zh_tw}）" if carrier_zh_tw else " · 爆炸參數"
     elif "projectile" in leaf_low or "bullet" in leaf_low or "shell" in leaf_low:
-        sub_tag = " · 彈體參數"
+        if carrier_zh_tw:
+            sub_tag = f" · 彈體（{carrier_zh_tw}）"
+        elif any(k in leaf_low for k in ("mine", "grenade", "dynamite", "limpet", "tripwire", "flare", "crossbow")):
+            sub_tag = " · 步兵彈體"
+        else:
+            sub_tag = " · 彈體參數"
     elif leaf_low.startswith("zl_") or "/zooms/zl_" in norm.lower():
         sub_tag = " · 縮放檔位"
     elif leaf_low.startswith("aim_") or "/zooms/aim_" in norm.lower():
@@ -1064,9 +969,14 @@ def _friendly_weapon_name(asset_name: str, *, simplified: bool = True) -> str:
         sub_tag = " · 腳架修正"
     elif leaf_low.endswith("_proxy") or "_proxy_" in leaf_low:
         sub_tag = " · 武器代理"
+    elif carrier_zh_tw and (not base_zh or carrier_zh_tw not in base_zh):
+        sub_tag = f"（{carrier_zh_tw}）"
 
     if base_zh:
         name = f"{base_zh} {var_zh}".strip() if var_zh and var_zh not in base_zh else base_zh
+        # Avoid repeating a qualifier that is already present in `name` (e.g. "迫擊砲 高爆（高爆）")
+        if sub_tag and carrier_zh_tw and sub_tag == f"（{carrier_zh_tw}）" and carrier_zh_tw in name:
+            sub_tag = ""
         out = f"{name}{sub_tag}"
         return to_zh_cn(out) if simplified else out
 
@@ -2406,7 +2316,7 @@ _SKIP_STEM_SUFFIXES = (
     "_schematic", "_logic", "_camera", "_hud", "_reticle", "_scope_mesh",
     "_cs", "_nrm", "_norm", "_diff", "_spec", "_msk", "_mask", "_ao",
     "_rough", "_metal", "_emissive", "_alpha", "_detail", "_tile",
-    "_win32", "_networkregistry", "_bundle", "_part", "_attachment",
+    "_win32", "_networkregistry", "_bundle", "_part", "_attachment", "_preview", "_shader", "_wire",
 )
 
 
@@ -2423,6 +2333,18 @@ def _describe_asset_role(asset_name: str, category: str) -> str:
     if "explosion" in leaf:
         return "可调：爆炸伤害、杀伤半径、内外圈衰减与冲击波"
     if "projectile" in leaf or "bullet" in leaf or "shell" in leaf or "rocket" in leaf or "/bullets/" in ("/" + low.strip("/") + "/"):
+        carrier_zh_tw, _ = _detect_carrier_qualifier(leaf)
+        carrier_cn = to_zh_cn(carrier_zh_tw) if carrier_zh_tw else ""
+        if "mine" in leaf:
+            if carrier_cn:
+                return f"可调：{carrier_cn}投放地雷的落地实体、触发与伤害（不影响步兵地雷）"
+            return "可调：步兵手放地雷的落地实体、触发与爆炸关联"
+        if "grenade" in leaf:
+            if carrier_cn:
+                return f"可调：{carrier_cn}抛出手榴弹的抛物线、引信与伤害（不影响步兵手榴弹）"
+            return "可调：步兵手扔手榴弹的抛物线、引信与伤害"
+        if carrier_cn:
+            return f"可调：{carrier_cn}专用弹体的初速、下坠与伤害"
         return "可调：弹体初速、飞行下坠与单发命中伤害"
     if leaf.startswith("zl_") or "/zooms/zl_" in low:
         return "可调：独立倍镜缩放档位的开镜视野 (FOV)、晃动幅度与镜头偏移"
@@ -2441,6 +2363,16 @@ def _describe_asset_role(asset_name: str, category: str) -> str:
     if category == "weapons":
         return "可调：各瞄具槽位开镜/腰射晃动与视角、射速、弹匣与备弹"
     if category == "gadgets":
+        if leaf.startswith("persistentammo_") or "persistentammo" in leaf:
+            return "可调：迫击炮收起/重架时的跨次部署弹药留存与自动补满冷却"
+        if leaf.startswith("indirectfire_") or "indirectfire" in leaf:
+            return "可调：曲射火控俯瞰视角与抛物线落点参数"
+        if leaf.endswith("_deployed"):
+            return "可调：架设后实体的血量、装填/射速、射界与开火配置"
+        if leaf.endswith("_tripwire"):
+            return "可调：绊线拉发实体的触发与引爆判定"
+        if leaf == "mortar" or leaf.startswith("mortar_"):
+            return "可调：手持部署的携带数量与重新架设冷却（开火参数见“架设实体”）"
         if any(k in low for k in ("grenade", "dynamite", "mine", "limpet", "tripwire", "mortar", "c4", "tnt")):
             return "可调：携带数量、引信/冷却时间、爆炸伤害与半径"
         if any(k in low for k in ("med", "ammo", "syringe", "repair", "flare", "periscope")):
@@ -2519,6 +2451,11 @@ _SKIP_AI_AND_NOISE_TOKENS = (
     "_multiunlock", "_pickup", "_proxypickup", "_objectvariations", "_areawidget",
     "npxasset", "weathering", "_pivot", "longhguard", "_hguard", "_deployed_",
     "_arc_", "_graph", "_exhaust", "_departure", "_impact", "speedmodifier",
+    # Audio / VFX / non-combat preview & dummy stems commonly added by vanilla & custom mods
+    "_hit_dust", "_hit_flame", "_hit_sparks", "_flyby", "_rpm_", "_backfire",
+    "_ignition", "_preview", "preview_", "_ghost", "ghost_", "_dummy", "_fake",
+    "_placeholder", "_muzzleflash", "_decal", "_casing", "_shader", "shader_",
+    "/effects/", "/sounds/",
 )
 
 _VEHICLE_KEYWORDS = (
@@ -2759,6 +2696,158 @@ def _disambiguate_field_labels(fields: list[dict[str, Any]]) -> None:
             rf["inst_tag"] = f"{existing_tag} ({suffix})" if existing_tag else suffix
 
 
+def _scalar_values_differ(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return bool(a) != bool(b)
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) > 1e-5
+    return a != b
+
+
+def _build_base_scalar_lookup(base_raw_ebx: bytes) -> tuple[dict[tuple[str, str], Any], dict[tuple[str, int, str], Any]]:
+    """Index vanilla EBX scalar values by (inst_guid, field_path) and (class_name, inst_idx, field_path)."""
+    by_guid: dict[tuple[str, str], Any] = {}
+    by_idx: dict[tuple[str, int, str], Any] = {}
+    try:
+        bebx = parse_ebx(base_raw_ebx)
+        bclasses, binsts = walk_ebx_instances(bebx)
+        for bidx, bcidx, bcname, bfbase, _bsz, _bexp in binsts:
+            big = _ebx_inst_guid(bebx, bclasses, binsts[bidx])
+            big_str = str(uuid.UUID(bytes_le=big)) if big else ""
+            for bs in _walk_instance_scalars(bebx, bclasses, bcidx, bfbase):
+                fp = bs["field_path"]
+                val = bs["value"]
+                if big_str:
+                    by_guid[(big_str, fp)] = val
+                by_idx[(bcname, bidx, fp)] = val
+    except Exception:
+        pass
+    return by_guid, by_idx
+
+
+def _enrich_i18n_field_list(fields: list[dict[str, Any]]) -> None:
+    """Ensure curated fields in optic_slots / variant_modifiers also carry zh_tw / en / desc_tw / desc_en."""
+    for f in fields:
+        if not isinstance(f, dict):
+            continue
+        fp = str(f.get("field_path") or "")
+        info = _explain_advanced_field_i18n(fp) if fp else {}
+        zh = str(f.get("zh") or info.get("zh") or "")
+        desc = str(f.get("desc") or info.get("desc_zh") or "")
+        f.setdefault("zh", zh)
+        f["zh_tw"] = str(f.get("zh_tw") or "") or to_zh_tw(zh) or info.get("zh_tw", "")
+        f["en"] = str(f.get("en") or "") or info.get("en", "")
+        f.setdefault("desc", desc)
+        f["desc_tw"] = str(f.get("desc_tw") or "") or to_zh_tw(desc) or info.get("desc_tw", "")
+        f["desc_en"] = str(f.get("desc_en") or "") or info.get("desc_en", "")
+
+
+def _build_asset_capability_summary(
+    info: dict[str, Any],
+    companion_groups: list[dict[str, Any]] | None = None,
+) -> dict[str, list[str]]:
+    """Auto-derive trilingual gameplay capability tags directly from inspected EBX values."""
+    tags_zh: list[str] = []
+    tags_en: list[str] = []
+
+    def _add(zh: str, en: str) -> None:
+        if zh and zh not in tags_zh:
+            tags_zh.append(zh)
+            tags_en.append(en)
+
+    # Collect all scalar fields across main asset + folded companions
+    all_insts = list(info.get("all_instances") or [])
+    for cg in (companion_groups or []):
+        all_insts.extend(cg.get("all_instances") or [])
+
+    rof = info.get("max_rof")
+    if isinstance(rof, (int, float)) and rof > 1:
+        _add(f"最高射速 {int(round(rof))} RPM", f"Max ROF {int(round(rof))} RPM")
+
+    mag_cap = None
+    fire_logic = None
+    has_overheat = False
+    blast_dmg = None
+    blast_rad = None
+    muzzle_spd = None
+    supply_rad = None
+    veh_hp = None
+    has_angle_dmg = False
+    has_persistent = False
+    has_indirect = False
+
+    for inst in all_insts:
+        cname = str(inst.get("class_name") or "")
+        if cname == "PersistentAmmoData":
+            has_persistent = True
+        elif cname == "IndirectFireWeaponData":
+            has_indirect = True
+        elif cname == "AngleDamageEntityData":
+            has_angle_dmg = True
+        for f in (inst.get("fields") or []):
+            fp = str(f.get("field_path") or "")
+            leaf = fp.rsplit(".", 1)[-1]
+            val = f.get("value")
+            if leaf == "MagazineCapacity" and isinstance(val, (int, float)) and val > 0:
+                if mag_cap is None or val > mag_cap:
+                    mag_cap = int(round(val))
+            elif leaf == "FireLogicType" and fire_logic is None and isinstance(val, int):
+                fire_logic = val
+            elif leaf == "HeatPerBullet" and isinstance(val, (int, float)) and val > 0:
+                has_overheat = True
+            elif leaf == "BlastDamage" and isinstance(val, (int, float)) and val > 0:
+                if blast_dmg is None or val > blast_dmg:
+                    blast_dmg = val
+            elif leaf == "BlastRadius" and isinstance(val, (int, float)) and val > 0:
+                if blast_rad is None or val > blast_rad:
+                    blast_rad = val
+            elif (fp.endswith("InitialSpeed.z") or leaf == "InitialSpeed") and isinstance(val, (int, float)) and val > 5:
+                if muzzle_spd is None or val > muzzle_spd:
+                    muzzle_spd = val
+            elif leaf == "SupplyRadius" and isinstance(val, (int, float)) and val > 0:
+                if supply_rad is None or val > supply_rad:
+                    supply_rad = val
+            elif cname == "VehicleEntityData" and leaf == "MaxHealth" and isinstance(val, (int, float)) and val > 0:
+                veh_hp = val
+
+    fl_map = {
+        0: ("单发/半自动", "Semi-Auto"),
+        1: ("栓动单发", "Bolt-Action"),
+        2: ("单发/半自动", "Single-Shot"),
+        3: ("全自动", "Full-Auto"),
+        4: ("点射", "Burst"),
+    }
+    if fire_logic in fl_map:
+        _add(*fl_map[fire_logic])
+    if mag_cap is not None and mag_cap < 9999:
+        _add(f"弹匣 {mag_cap} 发", f"Mag {mag_cap} rds")
+    if has_overheat:
+        _add("过热机制", "Overheat Mechanic")
+    if muzzle_spd is not None:
+        _add(f"初速 {int(round(muzzle_spd))} m/s", f"Velocity {int(round(muzzle_spd))} m/s")
+    if blast_dmg is not None:
+        if blast_rad is not None:
+            _add(f"含爆炸溅射 ({int(round(blast_dmg))} 伤 / {blast_rad:.1f}m)", f"Explosive ({int(round(blast_dmg))} dmg / {blast_rad:.1f}m)")
+        else:
+            _add(f"含爆炸溅射 ({int(round(blast_dmg))} 伤)", f"Explosive ({int(round(blast_dmg))} dmg)")
+    if supply_rad is not None:
+        _add(f"补给半径 {supply_rad:.1f}m", f"Supply Radius {supply_rad:.1f}m")
+    if veh_hp is not None:
+        _add(f"载具血量 {int(round(veh_hp))}", f"Vehicle HP {int(round(veh_hp))}")
+    if has_angle_dmg:
+        _add("含装甲跳弹角", "Armor Angle / Ricochet")
+    if has_indirect:
+        _add("曲射火控", "Indirect Fire")
+    if has_persistent:
+        _add("跨次部署弹药留存", "Persistent Ammo")
+
+    return {
+        "zh": tags_zh[:6],
+        "zh_tw": [to_zh_tw(t) for t in tags_zh[:6]],
+        "en": tags_en[:6],
+    }
+
+
 def inspect_ebx_tunable_params(
     raw_ebx: bytes,
     asset_name: str,
@@ -2767,12 +2856,19 @@ def inspect_ebx_tunable_params(
     guid_to_name: dict[str, str] | None = None,
     include_all_scalars: bool = True,
 ) -> dict[str, Any]:
-    """Inspect any EBX for both curated Chinese parameter cards and full free-mode scalars."""
+    """Inspect any EBX for both curated trilingual parameter cards and full free-mode scalars."""
     ebx = parse_ebx(raw_ebx)
     classes, insts = walk_ebx_instances(ebx)
 
     rofs = extract_weapon_rofs(raw_ebx)
     max_rof = max(rofs) if rofs else None
+
+    # Build vanilla baseline scalar index for Mod-vs-Vanilla Diff highlighting
+    has_diff_base = bool(base_raw_ebx is not None and base_raw_ebx != raw_ebx)
+    base_by_guid: dict[tuple[str, str], Any] = {}
+    base_by_idx: dict[tuple[str, int, str], Any] = {}
+    if has_diff_base and base_raw_ebx is not None:
+        base_by_guid, base_by_idx = _build_base_scalar_lookup(base_raw_ebx)
 
     # 1. Per-optic-slot WeaponZoomLevelData (for weapons)
     optic_slots = inspect_weapon_optic_slots(
@@ -2781,12 +2877,16 @@ def inspect_ebx_tunable_params(
         guid_to_name=guid_to_name,
         merged_rof=max_rof,
     )
+    for slot in optic_slots:
+        _enrich_i18n_field_list(slot.get("fields") or [])
     claimed_ffd_indices: set[int] = set()
     variant_modifiers = inspect_weapon_variant_modifiers(
         raw_ebx,
         guid_to_name=guid_to_name,
         claimed_ffd_out=claimed_ffd_indices,
     )
+    for vm in variant_modifiers:
+        _enrich_i18n_field_list(vm.get("fields") or [])
     total_ffd_count = sum(1 for _, _, cn, _, _, _ in insts if cn == "FiringFunctionData")
     # Never hide the only FiringFunctionData in an asset
     if total_ffd_count <= 1:
@@ -2795,6 +2895,7 @@ def inspect_ebx_tunable_params(
     # 2. Curated recommended fields (Fire, Ammo, Sway/Recoil, Explosion, Map/Vehicle)
     recommended: list[dict[str, Any]] = []
     all_instances: list[dict[str, Any]] = []
+    total_mod_diff_count = 0
 
     for idx, cidx, cname, fbase, sz, is_exp in insts:
         ig = _ebx_inst_guid(ebx, classes, insts[idx])
@@ -2804,29 +2905,48 @@ def inspect_ebx_tunable_params(
             continue
 
         inst_fields: list[dict[str, Any]] = []
+        inst_diff_count = 0
         for s in scalars:
-            meta = _lookup_param_meta(s["field_path"])
-            adv_zh, adv_desc, is_bp = _explain_advanced_field(s["field_path"])
+            fp = s["field_path"]
+            meta = _lookup_param_meta(fp)
+            adv_i18n = _explain_advanced_field_i18n(fp)
+            mod_changed = False
+            base_val: Any = None
+            if has_diff_base:
+                found_base = False
+                if ig_str and (ig_str, fp) in base_by_guid:
+                    base_val = base_by_guid[(ig_str, fp)]
+                    found_base = True
+                elif (cname, idx, fp) in base_by_idx:
+                    base_val = base_by_idx[(cname, idx, fp)]
+                    found_base = True
+                if found_base and _scalar_values_differ(s["value"], base_val):
+                    mod_changed = True
+                    inst_diff_count += 1
+                    total_mod_diff_count += 1
             entry = {
                 "inst_idx": idx,
                 "inst_guid": ig_str,
                 "class_name": cname,
-                "field_path": s["field_path"],
+                "field_path": fp,
                 "ftype": s["ftype"],
                 "type_label": s["type_label"],
                 "value": s["value"],
-                "zh": (meta["zh"] if meta else "") or adv_zh,
-                "desc": (meta["desc"] if meta else "") or adv_desc,
+                "zh": adv_i18n["zh"],
+                "zh_tw": adv_i18n["zh_tw"],
+                "en": adv_i18n["en"],
+                "desc": adv_i18n["desc_zh"],
+                "desc_tw": adv_i18n["desc_tw"],
+                "desc_en": adv_i18n["desc_en"],
                 "category": meta["category"] if meta else "",
                 "presets": list(meta.get("presets", [])) if meta else [],
-                "is_boilerplate": is_bp,
+                "is_boilerplate": adv_i18n["is_boilerplate"],
+                "mod_changed": mod_changed,
             }
+            if mod_changed:
+                entry["base_value"] = base_val
             if include_all_scalars:
                 inst_fields.append(entry)
-            # Add non-optic_visual curated params to recommended list:
-            # - optic_visual is already grouped by optic_slots
-            # - _VARIANT_MODIFIER_CLASSES & variant-claimed FiringFunctionData are already grouped under variant_modifiers
-            # - non-gameplay AI/UI/VFX components (e.g. PointOfInterestComponentData.TimeToLive) must not pollute basic params
             if meta and meta.get("category") != "optic_visual":
                 if (
                     cname not in _VARIANT_MODIFIER_CLASSES
@@ -2836,15 +2956,24 @@ def inspect_ebx_tunable_params(
                     recommended.append(entry)
 
         if include_all_scalars and inst_fields:
-            # Sort meaningful gameplay fields first; sink engine boilerplate (Transform/Flags/RuntimeCount) to the bottom
-            inst_fields.sort(key=lambda f: (1 if f.get("is_boilerplate") else 0, 0 if f.get("desc") else (1 if f.get("zh") else 2)))
-            czh, cdesc = _explain_advanced_class(cname)
+            # Sort Mod-changed & meaningful gameplay fields first; sink engine boilerplate to the bottom
+            inst_fields.sort(key=lambda f: (
+                0 if f.get("mod_changed") else 1,
+                1 if f.get("is_boilerplate") else 0,
+                0 if f.get("desc") else (1 if f.get("zh") else 2),
+            ))
+            c_i18n = explain_class_i18n(cname)
             all_instances.append({
                 "inst_idx": idx,
                 "inst_guid": ig_str,
                 "class_name": cname,
-                "class_zh": czh,
-                "class_desc": cdesc,
+                "class_zh": c_i18n["zh"],
+                "class_zh_tw": c_i18n["zh_tw"],
+                "class_en": c_i18n["en"],
+                "class_desc": c_i18n["desc_zh"],
+                "class_desc_tw": c_i18n["desc_tw"],
+                "class_desc_en": c_i18n["desc_en"],
+                "mod_diff_count": inst_diff_count,
                 "field_count": len(inst_fields),
                 "fields": inst_fields,
             })
@@ -2853,28 +2982,253 @@ def inspect_ebx_tunable_params(
 
     recommended.sort(key=lambda x: ((_lookup_param_meta(x["field_path"]) or {}).get("order", 999), x["inst_idx"]))
 
-    return {
+    asset_ov = explain_asset_i18n(asset_name)
+    out = {
         "asset": asset_name,
-        "label": _friendly_weapon_name(asset_name, simplified=True),
-        "label_tw": _friendly_weapon_name(asset_name, simplified=False),
-        "label_en": _friendly_weapon_name_en(asset_name),
+        "label": asset_ov["zh"] or _friendly_weapon_name(asset_name, simplified=True),
+        "label_tw": asset_ov["zh_tw"] or _friendly_weapon_name(asset_name, simplified=False),
+        "label_en": asset_ov["en"] or _friendly_weapon_name_en(asset_name),
+        "asset_desc_zh": asset_ov["desc_zh"],
+        "asset_desc_tw": asset_ov["desc_tw"],
+        "asset_desc_en": asset_ov["desc_en"],
         "category": _classify_ebx_category(asset_name),
         "max_rof": max_rof,
+        "mod_diff_count": total_mod_diff_count,
         "optic_slots": optic_slots,
         "variant_modifiers": variant_modifiers,
         "recommended_fields": recommended,
         "all_instances": all_instances,
     }
+    caps = _build_asset_capability_summary(out)
+    out["capability_tags_zh"] = caps["zh"]
+    out["capability_tags_tw"] = caps["zh_tw"]
+    out["capability_tags_en"] = caps["en"]
+    return out
+
+
+# Curated BF1 projectile 32-byte EBX import GUIDs (file_guid + instance_guid, 64 hex chars).
+# Adapted with credit from B站 UP主 @BlueVitriol (BF1-WeaponEditor-Beta2.9).
+# where == "w": infantry/support projectile (available on every map, zero extra vehicle bundle needed).
+# where == "v": vehicle/artillery projectile (requires a map containing that vehicle/cannon bundle).
+_PROJECTILE_SWAP_CATALOG: list[dict[str, str]] = [
+    {"id": "0c763aabaff9f045af8ca0145f05dccc2aea8516b2ef154bb191985bdd992741", "name": "反坦克火箭炮 · 140 m/s", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "0c763aabaff9f045af8ca0145f05dccc3d23fa1f6278cd48af9550a77ef53133", "name": "反坦克火箭炮 · 30 m/s", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "076fba9ebbb51849a952af60346b59cf6ef19b907d9f474d9b6629bfc296487f", "name": "防空火箭炮", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "e353def79544da41bd524c19223861cd2cb6c4877000b243ac7b00668fd04304", "name": "迫击炮 · 高爆弹", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "de60961fcac3c94ea6f36dc05f014ffd4a5d91201e5eca43add0d5fddc08a75c", "name": "迫击炮 · 空爆弹", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "1ed00bedb9d03f4186f7ff77ac2e73def2bc6357942b4045bdcbb67ca8f2237f", "name": "迫击炮 · 烟雾弹", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "76cf8d6dd4f5c1488c7daa478628273014f2fa3037b8aa4dad680d7f9c5c0b63", "name": "步枪榴弹 · 高爆", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "c8d4fc22bfabf54880c0b372edfa09af41eec2f276641e41aac7beab781348bc", "name": "步枪榴弹 · 破片", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "820c24af8a5c2d4cba4463eb1c30b7a6cb8bf2a6001b634391be0d38b1d91e83", "name": "步枪榴弹 · 烟雾", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "559821e74bf9994b87f8bcb7dda913d5ee1ed3752ac11c4ba4f3a51256942cb9", "name": "马提尼榴弹发射器", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "c3b7f6fe38de664d8fbe37c502eae76cba00a152c87b6048a2f7543a4f927ce6", "name": "入侵者 · 呼叫炮击弹体", "category": "步兵支援（全图可用）", "where": "w"},
+    {"id": "edde275aec78694d99b3406332ecd3ac94cc4392d79bd14eb8d433e0d01bedb2", "name": "野战炮", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "da406935d0fe524da0632da432e315995b45fd1e0e6b3d4483cf267087eb1a7e", "name": "防空炮", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "d8f83654809fdb4e88452b695f4ccd8298673a0f925aae48a1f0bb750037516a", "name": "A7V · 高爆弹", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "f50a65c98587874e966fbb8cb4c9ebb64fbda9f8cf7aeb4cb0be09cd33ae8434", "name": "FT-17 · 37 mm 高爆弹", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "e23acdd781e7b94fa828d070f0fbbad8d55ff939fc2b5a45b25e27182ce2137c", "name": "机载 37 mm 炮", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "e1b0eb1a899f1e438b0351fdc2f3cbd1dbfdc76369d51045ac2becc28b688ded", "name": "贝克尔 20 mm 机炮", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "388c37cd304ee4119b7fc3cd6a7ab2e95433fce706f8f9f2bac5a24e6a7ab2e9", "name": "勒普里厄火箭", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+    {"id": "491b7040a22a45458d5bf3e9fe89711ea3d76f7c1b7b1d46aee10b638298f168", "name": "信鸽 · 呼叫炮击弹体", "category": "载具/火炮（需地图含该载具）", "where": "v"},
+]
+_PROJECTILE_CATALOG_BY_ID: dict[str, dict[str, str]] = {item["id"]: item for item in _PROJECTILE_SWAP_CATALOG}
+
+
+def validate_tuner_patches(asset_patches: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    """Pre-export safety validation for scalar & import-swap patches.
+
+    Blocks values known to cause instant crash, reload deadlock, or divide-by-zero
+    in BF1, and surfaces non-blocking advisories for extreme values.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    for asset, plist in (asset_patches or {}).items():
+        if not isinstance(plist, list):
+            continue
+        leaf = str(asset).rsplit("/", 1)[-1]
+        for p in plist:
+            if not isinstance(p, dict):
+                continue
+            op = str(p.get("op") or "").strip().lower()
+            if op == "replace_import":
+                imp_idx = p.get("import_idx")
+                hex_val = str(p.get("value") or "").strip().lower()
+                if not isinstance(imp_idx, int) or imp_idx < 0:
+                    errors.append(f"{leaf}: 弹体替换缺少有效的 import_idx")
+                elif len(hex_val) != 64 or not re.fullmatch(r"[0-9a-f]{64}", hex_val):
+                    errors.append(f"{leaf}: 弹体替换 GUID 必须为 64 位十六进制字符串")
+                continue
+
+            fp = str(p.get("field_path") or "").strip()
+            val = p.get("value")
+            if fp in ("Ammo.MagazineCapacity", "Shot.NumberOfBulletsPerShell", "Shot.NumberOfBulletsPerBurst"):
+                try:
+                    iv = int(float(val))
+                except (TypeError, ValueError):
+                    errors.append(f"{leaf}.{fp}: 必须为正整数（当前 {val!r}）")
+                    continue
+                if iv <= 0:
+                    errors.append(f"{leaf}.{fp}: 不能 ≤ 0（当前 {iv}，会导致换弹卡死或闪退）")
+                elif fp == "Ammo.MagazineCapacity" and iv > 250:
+                    warnings.append(f"{leaf}.Ammo.MagazineCapacity={iv} 较大，HUD 弹药数字可能溢出显示")
+            elif fp in ("FireLogic.RateOfFire", "FireLogic.RateOfFireForBurst"):
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError):
+                    errors.append(f"{leaf}.{fp}: 必须为正数（当前 {val!r}）")
+                    continue
+                if fv <= 0:
+                    errors.append(f"{leaf}.{fp}: 射速不能 ≤ 0（当前 {fv}，会导致无法开火或除零异常）")
+                elif fv > 3000:
+                    warnings.append(f"{leaf}.{fp}={fv:g} 过高，可能导致枪声或后坐异常")
+            elif fp == "FireLogic.FireLogicType":
+                try:
+                    iv = int(float(val))
+                except (TypeError, ValueError):
+                    errors.append(f"{leaf}.{fp}: 必须为 0~3 的整数")
+                    continue
+                if iv not in (0, 1, 2, 3):
+                    errors.append(f"{leaf}.{fp}: 无效的开火模式值 {iv}（仅支持 0=单发, 1=栓动, 2=全自动, 3=点射）")
+    return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
+
+
+def _find_shot_projectile_import_idx(
+    ebx: dict[str, Any],
+    classes: list[dict[str, Any]],
+    cidx: int,
+    fbase: int,
+) -> int | None:
+    """Resolve ``FiringFunctionData.Shot.ProjectileData`` external import index, if any."""
+    def _find_field(ci: int, target_name: str, base_off: int = 0) -> tuple[int, int, int] | None:
+        if ci < 0 or ci >= len(classes):
+            return None
+        for fn, ft, fcls, fdo in classes[ci]["fields"]:
+            if fn == "$":
+                hit = _find_field(fcls, target_name, base_off + fdo)
+                if hit is not None:
+                    return hit
+            elif fn == target_name:
+                return ft, fcls, base_off + fdo
+        return None
+
+    shot_hit = _find_field(cidx, "Shot")
+    if shot_hit is None:
+        return None
+    _, shot_cls, shot_off = shot_hit
+    proj_hit = _find_field(shot_cls, "ProjectileData", shot_off)
+    if proj_hit is None:
+        return None
+    proj_ft, _, proj_abs_off = proj_hit
+    if ((proj_ft >> 4) & 31) != 3:
+        return None
+    off = fbase + proj_abs_off
+    if off < 0 or off + 4 > len(ebx["objs"]):
+        return None
+    ptr = struct.unpack_from("<I", ebx["objs"], off)[0]
+    if (ptr & 0x80000000) == 0:
+        return None
+    imp_idx = ptr & 0x7FFFFFFF
+    if 0 <= imp_idx < len(ebx.get("imports") or ()):
+        return imp_idx
+    return None
+
+
+def inspect_weapon_quick_controls(
+    raw_ebx: bytes,
+    *,
+    reachable_guids: set[str] | None = None,
+    guid_to_name: dict[bytes, str] | None = None,
+) -> dict[str, Any] | None:
+    """Extract primary playable FiringFunctionData controls for the Weapon Quick-Workbench Strip.
+
+    Returns a compact dict covering magazine capacity / reload-fix fields, fire-mode fields,
+    and the ``Shot.ProjectileData`` import slot (if external), or ``None`` for non-firing EBX.
+    """
+    try:
+        ebx = parse_ebx(raw_ebx)
+        classes, insts = walk_ebx_instances(ebx)
+    except Exception:
+        return None
+
+    unplay: set[int] = set()
+    if reachable_guids:
+        try:
+            unplay = _resolve_playable_weapon_instances(ebx, classes, insts, reachable_guids=reachable_guids)["unplayable_insts"]
+        except Exception:
+            unplay = set()
+
+    ffd_candidates = [inst for inst in insts if inst[2] == "FiringFunctionData" and inst[0] not in unplay]
+    if not ffd_candidates:
+        ffd_candidates = [inst for inst in insts if inst[2] == "FiringFunctionData"]
+    if not ffd_candidates:
+        return None
+
+    wanted = {
+        "Ammo.MagazineCapacity",
+        "Ammo.NumberOfMagazines",
+        "Ammo.StripperClipSize",
+        "FireLogic.FireLogicType",
+        "FireLogic.RateOfFire",
+        "FireLogic.RateOfFireForBurst",
+        "FireLogic.BurstsPerMinute",
+        "FireLogic.BoltAction.BoltActionDelay",
+        "FireLogic.BoltAction.BoltActionTime",
+        "FireLogic.ReloadLogic",
+        "FireLogic.ReloadInfoIgnoreAmmoToFillMagCheck",
+        "FireLogic.OnlyReloadStripperClipSize",
+        "Shot.NumberOfBulletsPerShell",
+        "Shot.NumberOfBulletsPerBurst",
+    }
+
+    chosen = None
+    chosen_scalars: dict[str, Any] = {}
+    for cand in ffd_candidates:
+        idx, cidx, cname, fbase, sz, is_exp = cand
+        smap = {s["field_path"]: s["value"] for s in _walk_instance_scalars(ebx, classes, cidx, fbase) if s["field_path"] in wanted}
+        if "Ammo.MagazineCapacity" in smap or "FireLogic.RateOfFire" in smap:
+            chosen = cand
+            chosen_scalars = smap
+            break
+    if chosen is None:
+        return None
+
+    idx, cidx, cname, fbase, sz, is_exp = chosen
+    ig = _ebx_inst_guid(ebx, classes, chosen)
+    inst_guid = str(uuid.UUID(bytes_le=ig)).lower() if ig else ""
+
+    proj_info: dict[str, Any] | None = None
+    imp_idx = _find_shot_projectile_import_idx(ebx, classes, cidx, fbase)
+    if imp_idx is not None:
+        imp_bytes = ebx["imports"][imp_idx]
+        imp_hex = imp_bytes.hex().lower()
+        cat_hit = _PROJECTILE_CATALOG_BY_ID.get(imp_hex)
+        if cat_hit:
+            cur_name = cat_hit["name"]
+        elif guid_to_name and imp_bytes[:16] in guid_to_name:
+            cur_name = guid_to_name[imp_bytes[:16]].rsplit("/", 1)[-1]
+        else:
+            cur_name = f"原装弹体 ({imp_hex[:8]}…)"
+        proj_info = {
+            "import_idx": imp_idx,
+            "current_hex": imp_hex,
+            "current_name": cur_name,
+        }
+
+    return {
+        "inst_idx": idx,
+        "inst_guid": inst_guid,
+        "class_name": cname,
+        "fields": chosen_scalars,
+        "projectile": proj_info,
+    }
 
 
 def apply_scalar_patches_to_ebx(raw_ebx: bytes, patches: list[dict[str, Any]]) -> tuple[bytes, int, list[str]]:
-    """Apply lossless in-place scalar patches to an unpacked Frosty EBX v2 binary.
+    """Apply lossless in-place scalar & import-swap patches to an unpacked Frosty EBX v2 binary.
 
-    Each patch dict expects:
-      - ``class_name`` (str)
-      - ``field_path`` (str, e.g. ``AnimationSettings.ShakeAmount``)
-      - ``value`` (Any, JSON scalar)
-      - optional ``inst_guid`` (str UUID) and/or ``inst_idx`` (int)
+    Each patch dict expects either:
+      - Scalar edit: ``class_name``, ``field_path``, ``value``, optional ``inst_guid``/``inst_idx``
+      - Import swap: ``op == "replace_import"``, ``import_idx`` (int), ``value`` (64-char hex)
 
     Returns ``(patched_raw_ebx, applied_count, warnings)``.
     """
@@ -2896,6 +3250,29 @@ def apply_scalar_patches_to_ebx(raw_ebx: bytes, patches: list[dict[str, Any]]) -
             inst_by_guid[str(uuid.UUID(bytes_le=ig)).lower()] = inst
 
     for p in patches:
+        if str(p.get("op") or "").strip().lower() == "replace_import":
+            imp_idx = p.get("import_idx")
+            hex_val = str(p.get("value") or "").strip().lower()
+            imports = ebx.get("imports") or ()
+            if not isinstance(imp_idx, int) or imp_idx < 0 or imp_idx >= len(imports):
+                warnings.append(f"弹体替换 import_idx 越界: {imp_idx!r}")
+                continue
+            if len(hex_val) != 64:
+                warnings.append(f"弹体替换 GUID 长度错误: {hex_val!r}")
+                continue
+            try:
+                raw_imp = bytes.fromhex(hex_val)
+            except ValueError:
+                warnings.append(f"弹体替换 GUID 含非法十六进制字符: {hex_val!r}")
+                continue
+            imp_off = 64 + 32 * imp_idx
+            if imp_off + 32 > len(buf):
+                warnings.append(f"弹体替换偏移越界: import[{imp_idx}]")
+                continue
+            buf[imp_off:imp_off + 32] = raw_imp
+            applied += 1
+            continue
+
         target_guid = str(p.get("inst_guid", "") or "").strip().lower()
         target_idx = p.get("inst_idx")
         target_cls = str(p.get("class_name", "") or "").strip()
@@ -2952,6 +3329,10 @@ def patch_fbmod_params(
     norm_patches = {k.lower(): v for k, v in asset_patches.items() if v}
     if not norm_patches:
         return {"ok": False, "error": "没有任何待写入的参数修改"}
+
+    val_res = validate_tuner_patches(norm_patches)
+    if not val_res["ok"]:
+        return {"ok": False, "error": "参数安全校验未通过：" + "；".join(val_res["errors"]), "warnings": val_res["warnings"]}
 
     rdr = FbmodReader(str(src_p))
     total_applied = 0
@@ -3398,8 +3779,8 @@ def _iter_base_dir_ebx(base_dir: Path) -> list[tuple[str, Path]]:
     return out
 
 
-def _classify_weapon_companion_kind(asset_name: str) -> str | None:
-    """Classify a weapon-category sub-asset as a foldable companion ('gunsway' / 'visual' / 'aux') or None (main weapon)."""
+def _classify_weapon_companion_kind(asset_name: str, *, category: str = "weapons") -> str | None:
+    """Classify a weapon/gadget sub-asset as a foldable companion ('gunsway' / 'bullet' / 'visual' / 'aux') or None."""
     leaf = asset_name.replace("\\", "/").rsplit("/", 1)[-1].lower()
     if (
         leaf.endswith("_gunsway")
@@ -3410,6 +3791,13 @@ def _classify_weapon_companion_kind(asset_name: str) -> str | None:
         or leaf.endswith("_dispersion")
     ):
         return "gunsway"
+    if category in ("gadgets", "maps_vehicles") and (
+        "projectile" in leaf
+        or "explosion" in leaf
+        or leaf.endswith("_bullet")
+        or leaf.endswith("_shell")
+    ):
+        return "bullet"
     if leaf.startswith("ve_") or "dof" in leaf:
         return "visual"
     if any(
@@ -3420,20 +3808,133 @@ def _classify_weapon_companion_kind(asset_name: str) -> str | None:
     return None
 
 
-def _classify_ebx_by_primary_class(raw_ebx: bytes) -> str | None:
-    """Fallback classifier using EBX root/primary class type when filepath heuristics return 'other'."""
+_NON_TUNABLE_PRIMARY_CLASS_PREFIXES = (
+    "Sound",
+    "NewWave",
+    "WaveAsset",
+    "Audio",
+    "VoiceOver",
+    "Mixer",
+    "ImpulseResponse",
+    "Emitter",
+    "Particle",
+    "EffectBlueprint",
+    "EffectEntity",
+    "VisualEnvironment",
+    "LensFlare",
+    "Decal",
+    "Shader",
+    "SurfaceShader",
+    "Texture",
+    "RigidMesh",
+    "SkinnedMesh",
+    "CompositeMesh",
+    "MeshAsset",
+    "MeshVariation",
+    "ObjectVariation",
+    "Skeleton",
+    "AntState",
+    "AntPackage",
+    "AntProject",
+    "Ragdoll",
+    "Cloth",
+    "Havok",
+    "PhysicsResource",
+    "NetworkRegistry",
+    "ColorGrading",
+    "Enlighten",
+    "LightProbe",
+    "BlueprintBundle",
+    "UnlockAsset",
+    "ValueUnlock",
+    "SoldierWeaponUnlock",
+    "CustomizationUnlock",
+    "VisualUnlock",
+    "AwardData",
+    "DogTag",
+    "Codex",
+    "Battlepack",
+)
+
+_TUNABLE_GAMEPLAY_CLASS_SUBSTRINGS = (
+    "Weapon",
+    "Firing",
+    "GunSway",
+    "Bullet",
+    "Missile",
+    "Grenade",
+    "Projectile",
+    "Explosion",
+    "Vehicle",
+    "Chassis",
+    "Engine",
+    "Gearbox",
+    "AeroDynamic",
+    "Wing",
+    "Propeller",
+    "Turret",
+    "Armor",
+    "Health",
+    "Damage",
+    "SupplySphere",
+    "Gadget",
+    "Medkit",
+    "Ammo",
+    "ZoomLevel",
+    "Aiming",
+    "SoldierAim",
+    "Recoil",
+    "Dispersion",
+    "GameMode",
+    "Spawner",
+    "Ticket",
+    "Reinforcement",
+    "Behemoth",
+    "Modifier",
+)
+
+
+def _read_ebx_instance_classes(raw_ebx: bytes) -> list[str]:
+    """Return the list of EBX instance class names (primary first), or [] if unreadable."""
     try:
         ebx = parse_ebx(raw_ebx)
         _, insts = walk_ebx_instances(ebx)
-        if not insts:
-            return None
-        root_cls = insts[0][2]
-        if root_cls in ("SoldierWeaponBlueprint", "SoldierWeaponData", "WeaponFiringData", "GunSwayData", "BulletEntityData"):
-            return "weapons"
-        if root_cls in ("VehicleBlueprint", "VehicleEntityData", "ChassisComponentData"):
-            return "maps_vehicles"
+        return [str(it[2] or "") for it in insts if it and len(it) >= 3]
     except Exception:
-        pass
+        return []
+
+
+def _read_ebx_primary_class(raw_ebx: bytes) -> str:
+    """Return the root/primary EBX instance class name, or '' if unreadable."""
+    classes = _read_ebx_instance_classes(raw_ebx)
+    return classes[0] if classes else ""
+
+
+def _is_non_tunable_ebx_primary_class(raw_ebx: bytes) -> bool:
+    """Return True when an EBX is purely audio/VFX/mesh/texture/animation or has no gameplay instances."""
+    classes = _read_ebx_instance_classes(raw_ebx)
+    if not classes:
+        return False
+    root_cls = classes[0]
+    if root_cls.startswith(_NON_TUNABLE_PRIMARY_CLASS_PREFIXES) or "UnlockAsset" in root_cls:
+        return True
+    # Require at least one real gameplay/tunable instance class inside the EBX so
+    # custom-named ObjectBlueprint/SpatialPrefabBlueprint VFX or sound wrappers are excluded.
+    return not any(
+        any(tok in cls_name for tok in _TUNABLE_GAMEPLAY_CLASS_SUBSTRINGS)
+        for cls_name in classes
+    )
+
+
+def _classify_ebx_by_primary_class(raw_ebx: bytes) -> str | None:
+    """Fallback classifier using EBX root/primary class type when filepath heuristics return 'other'."""
+    root_cls = _read_ebx_primary_class(raw_ebx)
+    if not root_cls:
+        return None
+    if root_cls in ("SoldierWeaponBlueprint", "SoldierWeaponData", "WeaponFiringData", "GunSwayData", "BulletEntityData"):
+        return "weapons"
+    if root_cls in ("VehicleBlueprint", "VehicleEntityData", "ChassisComponentData"):
+        return "maps_vehicles"
     return None
 
 
@@ -3517,94 +4018,108 @@ def _fold_weapon_companions(
     base_dir: Path | None = None,
     mod_ebx_raw: dict[str, bytes] | None = None,
 ) -> None:
-    """Fold weapon companion sub-assets (gunsway, bullets via imports, ve_dof/ve_isdof, aux) into their parent main weapon."""
-    main_by_dir: dict[str, list[tuple[str, str]]] = {}
-    main_by_exact: dict[str, dict[str, Any]] = {}
-    companions: list[tuple[str, str, dict[str, Any]]] = []
+    """Fold weapon, gadget & vehicle companion sub-assets (gunsway, projectiles/explosions, bullets via imports, ve_dof, aux) into their parent."""
+    for target_cat in ("weapons", "gadgets", "maps_vehicles"):
+        main_by_dir: dict[str, list[tuple[str, str]]] = {}
+        main_by_exact: dict[str, dict[str, Any]] = {}
+        companions: list[tuple[str, str, dict[str, Any]]] = []
 
-    for low, item in list(by_asset.items()):
-        if item.get("category") != "weapons":
-            continue
-        ckind = _classify_weapon_companion_kind(item["asset"])
-        if ckind is None:
+        for low, item in list(by_asset.items()):
+            if item.get("category") != target_cat:
+                continue
+            ckind = _classify_weapon_companion_kind(item["asset"], category=target_cat)
+            if ckind is None:
+                folder = low.rsplit("/", 1)[0] if "/" in low else ""
+                leaf = low.rsplit("/", 1)[-1]
+                main_by_dir.setdefault(folder, []).append((low, leaf))
+                main_by_exact[low] = item
+            else:
+                companions.append((low, ckind, item))
+
+        for low, ckind, item in companions:
             folder = low.rsplit("/", 1)[0] if "/" in low else ""
             leaf = low.rsplit("/", 1)[-1]
-            main_by_dir.setdefault(folder, []).append((low, leaf))
-            main_by_exact[low] = item
-        else:
-            companions.append((low, ckind, item))
-
-    kind_rank = {"gunsway": 0, "aux": 1, "visual": 2}
-    for low, ckind, item in companions:
-        folder = low.rsplit("/", 1)[0] if "/" in low else ""
-        leaf = low.rsplit("/", 1)[-1]
-        candidates = main_by_dir.get(folder)
-        if not candidates:
-            # Cross-folder fallback for shared gsmod_* files (e.g. gsmod_underbarrel_monogrip_sips_maximsmg -> maximsmg)
-            if ckind == "gunsway" and leaf.startswith("gsmod_"):
-                cross = [(len(mlow.rsplit("/", 1)[-1]), mlow) for mlow in main_by_exact if mlow.rsplit("/", 1)[-1] and mlow.rsplit("/", 1)[-1] in leaf]
-                if cross:
-                    cross.sort(reverse=True)
-                    candidates = [(cross[0][1], cross[0][1].rsplit("/", 1)[-1])]
+            candidates = main_by_dir.get(folder)
             if not candidates:
-                continue
+                # Cross-folder fallback for shared gsmod_* files (e.g. gsmod_underbarrel_monogrip_sips_maximsmg -> maximsmg)
+                if target_cat == "weapons" and ckind == "gunsway" and leaf.startswith("gsmod_"):
+                    cross = [(len(mlow.rsplit("/", 1)[-1]), mlow) for mlow in main_by_exact if mlow.rsplit("/", 1)[-1] and mlow.rsplit("/", 1)[-1] in leaf]
+                    if cross:
+                        cross.sort(reverse=True)
+                        candidates = [(cross[0][1], cross[0][1].rsplit("/", 1)[-1])]
+                if not candidates:
+                    continue
 
-        parent_low: str | None = None
-        # 1. Exact stem match after stripping known prefix/suffix
-        stripped = leaf
-        for pre in ("ve_isdof_", "ve_dof_", "gsmod_", "sway_"):
-            if stripped.startswith(pre):
-                stripped = stripped[len(pre):]
-                break
-        for suf in ("_gunsway", "_zoomlevel", "_zoom", "_bipod", "_modifier", "_proxy", "_camera", "_recoil", "_dispersion", "_dof"):
-            if stripped.endswith(suf):
-                stripped = stripped[:-len(suf)]
-                break
-        if stripped:
-            exact_cand = f"{folder}/{stripped}" if folder else stripped
-            if exact_cand in main_by_exact:
-                parent_low = exact_cand
-
-        # 2. Longest main-weapon leaf contained in companion leaf (e.g. barm1918a2_trench_gunsway -> barm1918a2)
-        if parent_low is None:
-            matched_cands = [(len(mleaf), mlow) for mlow, mleaf in candidates if mleaf and mleaf in leaf]
-            if matched_cands:
-                matched_cands.sort(reverse=True)
-                parent_low = matched_cands[0][1]
-
-        # 3. Folder-name main weapon fallback, else shortest main weapon leaf in folder
-        if parent_low is None:
-            folder_leaf = folder.rsplit("/", 1)[-1] if folder else ""
-            for mlow, mleaf in candidates:
-                if mleaf == folder_leaf:
-                    parent_low = mlow
+            parent_low: str | None = None
+            # 1. Exact stem match after stripping known prefix/suffix
+            stripped = leaf
+            for pre in ("ve_isdof_", "ve_dof_", "gsmod_", "sway_"):
+                if stripped.startswith(pre):
+                    stripped = stripped[len(pre):]
                     break
-        if parent_low is None:
-            candidates_sorted = sorted(candidates, key=lambda x: (len(x[1]), x[1]))
-            parent_low = candidates_sorted[0][0]
+            for suf in ("_gunsway", "_projectile", "_explosion", "_zoomlevel", "_zoom", "_bipod", "_modifier", "_proxy", "_camera", "_recoil", "_dispersion", "_dof"):
+                if stripped.endswith(suf):
+                    stripped = stripped[:-len(suf)]
+                    break
+            if stripped:
+                exact_cand = f"{folder}/{stripped}" if folder else stripped
+                if exact_cand in main_by_exact:
+                    parent_low = exact_cand
 
-        parent = by_asset.get(parent_low)
-        if not parent:
-            continue
-        comp_list = parent.setdefault("companion_assets", [])
-        comp_list.append({
-            "asset": item["asset"],
-            "kind": ckind,
-            "label": item["label"],
-            "label_tw": item.get("label_tw", item["label"]),
-            "label_en": item.get("label_en", item["label"]),
-            "source": item.get("source", "vanilla"),
-            "source_mod": item.get("source_mod", "游戏本体"),
-        })
-        by_asset.pop(low, None)
+            # 2. Longest main leaf contained in companion leaf (e.g. barm1918a2_trench_gunsway -> barm1918a2)
+            if parent_low is None:
+                matched_cands = [(len(mleaf), mlow) for mlow, mleaf in candidates if mleaf and mleaf in leaf]
+                if matched_cands:
+                    matched_cands.sort(reverse=True)
+                    parent_low = matched_cands[0][1]
+
+            # 3. Folder-name main fallback, else shortest main leaf in folder
+            if parent_low is None:
+                folder_leaf = folder.rsplit("/", 1)[-1] if folder else ""
+                for mlow, mleaf in candidates:
+                    if mleaf == folder_leaf:
+                        parent_low = mlow
+                        break
+            if parent_low is None:
+                candidates_sorted = sorted(candidates, key=lambda x: (len(x[1]), x[1]))
+                parent_low = candidates_sorted[0][0]
+
+            parent = by_asset.get(parent_low)
+            if not parent:
+                continue
+            comp_list = parent.setdefault("companion_assets", [])
+            comp_list.append({
+                "asset": item["asset"],
+                "kind": ckind,
+                "label": item["label"],
+                "label_tw": item.get("label_tw", item["label"]),
+                "label_en": item.get("label_en", item["label"]),
+                "source": item.get("source", "vanilla"),
+                "source_mod": item.get("source_mod", "游戏本体"),
+            })
+            by_asset.pop(low, None)
 
     _fold_weapon_bullets_by_imports(by_asset, base_dir=base_dir, mod_ebx_raw=mod_ebx_raw)
+
+    # Track shared companion assets (e.g. shared bullet/projectile EBX referenced by multiple weapons)
+    comp_users: dict[str, list[str]] = {}
+    for item in by_asset.values():
+        parent_lbl = str(item.get("label") or item.get("asset") or "")
+        for c in (item.get("companion_assets") or []):
+            c_low = str(c.get("asset") or "").lower()
+            if c_low:
+                users = comp_users.setdefault(c_low, [])
+                if parent_lbl and parent_lbl not in users:
+                    users.append(parent_lbl)
 
     kind_rank_all = {"gunsway": 0, "bullet": 1, "aux": 2, "visual": 3}
     for item in by_asset.values():
         comps = item.get("companion_assets")
         if not comps:
             continue
+        for c in comps:
+            c_low = str(c.get("asset") or "").lower()
+            c["shared_by"] = list(comp_users.get(c_low, []))
         comps.sort(key=lambda c: (kind_rank_all.get(c["kind"], 9), c["asset"].lower()))
         has_gunsway = any(c["kind"] == "gunsway" for c in comps)
         has_visual = any(c["kind"] == "visual" for c in comps)
@@ -3639,6 +4154,8 @@ def list_tunable_assets_combined(
     base_count = 0
 
     valid_mods = _sort_mods_by_fmm_order(mod_paths)
+    if valid_mods:
+        set_extra_glossary_dirs([p.parent for p in valid_mods])
     mod_ebx_raw: dict[str, bytes] = {}
 
     has_base = bool(include_base and base_p is not None and base_p.is_dir())
@@ -3670,12 +4187,15 @@ def list_tunable_assets_combined(
                     asset = stem.replace("__", "/").lower() if "__" in stem else stem.lower()
                     cat = _classify_ebx_category(asset)
                     if asset and asset not in seen_base and _is_experience_tunable_asset(asset, cat):
-                        seen_base.add(asset)
-                        base_count += 1
                         try:
-                            fsize = int(top_entry.stat(follow_symlinks=False).st_size)
+                            raw_b = Path(top_entry.path).read_bytes()
+                            if len(raw_b) >= 32 and _is_non_tunable_ebx_primary_class(raw_b):
+                                continue
+                            fsize = len(raw_b)
                         except OSError:
                             fsize = 0
+                        seen_base.add(asset)
+                        base_count += 1
                         by_asset[asset] = {
                             "asset": asset,
                             "label": _friendly_weapon_name(asset, simplified=True),
@@ -3707,12 +4227,15 @@ def list_tunable_assets_combined(
                                     asset = stem.lower()
                                     cat = _classify_ebx_category(asset)
                                     if asset and asset not in seen_base and _is_experience_tunable_asset(asset, cat):
-                                        seen_base.add(asset)
-                                        base_count += 1
                                         try:
-                                            fsize = int(entry.stat(follow_symlinks=False).st_size)
+                                            raw_b = Path(entry.path).read_bytes()
+                                            if len(raw_b) >= 32 and _is_non_tunable_ebx_primary_class(raw_b):
+                                                continue
+                                            fsize = len(raw_b)
                                         except OSError:
                                             fsize = 0
+                                        seen_base.add(asset)
+                                        base_count += 1
                                         by_asset[asset] = {
                                             "asset": asset,
                                             "label": _friendly_weapon_name(asset, simplified=True),
@@ -3764,6 +4287,15 @@ def list_tunable_assets_combined(
                     rec_raw = None
             if not _is_experience_tunable_asset(name, cat, is_from_mod=True):
                 continue
+            # Filter out Mod-added audio/VFX/mesh/texture/animation EBX assets placed inside
+            # vehicle/weapon folders (e.g. custom jet RPM audio, hit_dust/hit_flame VFX).
+            try:
+                if rec_raw is None:
+                    rec_raw = rdr.read_unpacked(rec)
+                if rec_raw and len(rec_raw) >= 32 and _is_non_tunable_ebx_primary_class(rec_raw):
+                    continue
+            except Exception:
+                pass
             low = name.lower()
             if cat == "weapons" and ("/bullets/" in ("/" + low + "/") or _classify_weapon_companion_kind(name) is None):
                 try:
@@ -3798,6 +4330,19 @@ def list_tunable_assets_combined(
     counts = {"weapons": 0, "gadgets": 0, "maps_vehicles": 0, "other": 0}
     src_counts = {"vanilla": 0, "mod_override": 0, "mod_added": 0}
     items = list(by_asset.values())
+    # Apply optional user/Mod *.glossary.json asset name/description overrides
+    for it in items:
+        ov = explain_asset_i18n(it["asset"])
+        if ov["zh"]:
+            it["label"] = ov["zh"]
+        if ov["zh_tw"]:
+            it["label_tw"] = ov["zh_tw"]
+        if ov["en"]:
+            it["label_en"] = ov["en"]
+        if ov["desc_zh"]:
+            it["role_desc"] = ov["desc_zh"]
+        if ov["desc_en"]:
+            it["role_desc_en"] = ov["desc_en"]
     # Disambiguate any items sharing the exact same (category, label) so users never see identical duplicate rows
     label_freq: dict[tuple[str, str], int] = {}
     for it in items:
@@ -4172,9 +4717,14 @@ def inspect_combined_ebx_params(
         if sp is not None and sp.is_file():
             base_raw = sp.read_bytes()
 
+    # Register Mod parent folders for optional *.glossary.json overlays
+    if mod_paths:
+        set_extra_glossary_dirs([Path(p).parent for p in mod_paths if p])
+
     effective_raw: bytes | None = None
     effective_name = asset
     source_mod = "游戏本体"
+    source_mod_meta: dict[str, str] | None = None
     gmap: dict[str, str] = {}
     if base_p:
         gmap.update(_build_sibling_unlock_guid_map(base_p, asset))
@@ -4197,6 +4747,15 @@ def inspect_combined_ebx_params(
                     effective_raw = cand
                     effective_name = str(rec["name"])
                     source_mod = p.name
+                    det = list(getattr(rdr, "details", []) or [])
+                    source_mod_meta = {
+                        "file": p.name,
+                        "title": (det[0] if len(det) > 0 else "").strip() or p.stem,
+                        "author": (det[1] if len(det) > 1 else "").strip(),
+                        "category": (det[2] if len(det) > 2 else "").strip(),
+                        "version": (det[3] if len(det) > 3 else "").strip(),
+                        "description": (det[4] if len(det) > 4 else "").strip(),
+                    }
                 break
 
     if effective_raw is None:
@@ -4212,6 +4771,7 @@ def inspect_combined_ebx_params(
         include_all_scalars=include_all_scalars,
     )
     info["source_mod"] = source_mod
+    info["source_mod_meta"] = source_mod_meta
     info["has_base"] = base_raw is not None
 
     # Top-down customization reachability: keep only optic_slots / variant_modifiers actually
@@ -4305,9 +4865,11 @@ def inspect_combined_ebx_params(
         if isinstance(comp, dict):
             c_asset = str(comp.get("asset") or "").strip()
             c_kind = str(comp.get("kind") or _classify_weapon_companion_kind(c_asset) or "aux")
+            c_shared_by = list(comp.get("shared_by") or [])
         else:
             c_asset = str(comp or "").strip()
             c_kind = _classify_weapon_companion_kind(c_asset) or "aux"
+            c_shared_by = []
         c_low = c_asset.lower()
         if not c_asset or c_low in seen_comp:
             continue
@@ -4359,6 +4921,7 @@ def inspect_combined_ebx_params(
                 "label_tw": c_info.get("label_tw") or _friendly_weapon_name(c_eff_name, simplified=False),
                 "label_en": c_info.get("label_en") or _friendly_weapon_name_en(c_eff_name),
                 "source_mod": c_src_mod,
+                "shared_by": c_shared_by,
                 "recommended_fields": c_info.get("recommended_fields") or [],
                 "sway_variant_mods": sway_variant_mods,
                 "all_instances": c_info.get("all_instances") or [],
@@ -4367,6 +4930,23 @@ def inspect_combined_ebx_params(
             continue
 
     info["companion_groups"] = comp_groups
+    # Recompute capability tags with folded companions included (e.g. bullet/explosion stats)
+    caps_all = _build_asset_capability_summary(info, comp_groups)
+    info["capability_tags_zh"] = caps_all["zh"]
+    info["capability_tags_tw"] = caps_all["zh_tw"]
+    info["capability_tags_en"] = caps_all["en"]
+    info["mod_diff_count"] = int(info.get("mod_diff_count") or 0) + sum(
+        sum(int(inst.get("mod_diff_count") or 0) for inst in (cg.get("all_instances") or []))
+        for cg in comp_groups
+    )
+    qc = inspect_weapon_quick_controls(
+        effective_raw,
+        reachable_guids=reach.get("reachable_guids") if reach.get("has_customization") else None,
+        guid_to_name=gmap,
+    )
+    if qc is not None:
+        info["quick_controls"] = qc
+        info["projectile_catalog"] = _PROJECTILE_SWAP_CATALOG
     return info
 
 
@@ -4388,9 +4968,13 @@ def export_tuned_fbmod(
     if not norm_patches:
         return {"ok": False, "error": "没有任何待导出的参数修改"}
 
-    # Pre-open selected mod readers in priority order (later mod wins)
+    val_res = validate_tuner_patches(norm_patches)
+    if not val_res["ok"]:
+        return {"ok": False, "error": "参数安全校验未通过：" + "；".join(val_res["errors"]), "warnings": val_res["warnings"]}
+
+    # Pre-open selected mod readers in FMM load-order priority (later mod wins)
     readers: list[FbmodReader] = []
-    for mp in (mod_paths or []):
+    for mp in _sort_mods_by_fmm_order(mod_paths or []):
         p = Path(mp)
         if p.is_file() and p.suffix.lower() == ".fbmod":
             try:

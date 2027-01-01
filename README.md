@@ -132,3 +132,7 @@ python -B .\skills\bf1-weapon-mod\scripts\audit_ant.py --help
 测试在临时目录内生成合成数据。检查通过只能证明覆盖的结构与散列符合预期。合并后的资源、菜单和实际对局需分阶段验收。
 
 本仓库和发布包不含游戏文件、武器包、模型、贴图、动画、录音或 Frosty 本体。请使用自己拥有或获准使用的素材。
+
+## 致谢
+
+- 参数工坊中的**换弹修复**、**弹丸目录**参考自 **B站 UP主 @BlueVitriol**（`BF1-WeaponEditor-Beta2.9`）。

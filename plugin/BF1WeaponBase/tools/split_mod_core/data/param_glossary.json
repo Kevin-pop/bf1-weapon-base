@@ -1,0 +1,1735 @@
+{
+  "version": 1,
+  "description": "Standalone trilingual (zh_CN / zh_TW / en) glossary for Battlefield 1 / Frostbite 3 EBX classes, scalar fields, vector axes, and boilerplate flags.",
+  "boilerplate_fields": [
+    "Flags",
+    "Enabled",
+    "IsTraversable",
+    "ClientRuntimeComponentCount",
+    "ServerRuntimeComponentCount",
+    "ClientRuntimeTransformationCount",
+    "ServerRuntimeTransformationCount",
+    "ApplyOrder",
+    "ApplyCondition",
+    "DynamicUpdateEnabled",
+    "NeedNetworkId",
+    "InterfaceHasDynamicData",
+    "Realm",
+    "SubRealm",
+    "IsEventConnectionTarget",
+    "IsPropertyConnectionTarget",
+    "Excluded",
+    "StreamRealm",
+    "RadiosityTypeOverride",
+    "ForceSeparateEnlightenSystem",
+    "CastSunShadowEnable",
+    "LightmapResolutionScale",
+    "ShadowEnable",
+    "DynamicReflectionEnable",
+    "StaticReflectionEnable",
+    "CastReflectionEnable",
+    "CastEnvmapEnable",
+    "LocalPlayerId",
+    "BucketOrder",
+    "ExposePins",
+    "CollisionRootShapeIndex",
+    "RaycastRootShapeIndex",
+    "SourcePinId",
+    "TargetPinId",
+    "TargetPinNameHash",
+    "UpdatePassFlags",
+    "NetworkIdCount",
+    "NetworkableCount",
+    "DebrisCullDistance",
+    "DebrisCullDistanceLow",
+    "DebrisCullDistanceMedium",
+    "DebrisCullDistanceHigh",
+    "DebrisCullDistanceUltra",
+    "SoundCullDistance",
+    "SoundCullDistanceLow",
+    "SoundCullDistanceMedium",
+    "SoundCullDistanceHigh",
+    "SoundCullDistanceUltra",
+    "EffectCullDistance",
+    "EffectCullDistanceLow",
+    "EffectCullDistanceMedium",
+    "EffectCullDistanceHigh",
+    "EffectCullDistanceUltra",
+    "CastDynamicReflectionEnable",
+    "CastStaticReflectionEnable",
+    "PlanarReflectionEnable",
+    "ReceiveSSAO",
+    "ShadowViewDistanceScale",
+    "LodScale",
+    "CullScreenAreaScale",
+    "InstanceNameHash",
+    "PropertyHash",
+    "EventHash",
+    "LinkHash"
+  ],
+  "classes": {
+    "SoldierWeaponData": {
+      "zh": "步兵武器主配置",
+      "en": "Soldier Weapon Data",
+      "desc_zh": "武器本体基础配置、槽位、举枪、切换手感与附属组件引用",
+      "desc_en": "Core soldier weapon configuration, slot assignment, deploy/holster handling, and linked components."
+    },
+    "WeaponFiringData": {
+      "zh": "开火、射速与弹药",
+      "en": "Weapon Firing Data",
+      "desc_zh": "控制射速、弹匣容量、换弹、过热冷却与连发/点射开火逻辑",
+      "desc_en": "Controls fire rate, magazine capacity, reload timing, overheat cooling, and fire mode logic."
+    },
+    "FiringFunctionData": {
+      "zh": "开火逻辑与弹匣函数",
+      "en": "Firing Function Data",
+      "desc_zh": "实际执行单次开火、射速、弹匣装填、过热与弹丸发射的核心函数块",
+      "desc_en": "Core firing block controlling rate of fire, ammo consumption, magazine reload, overheat, and shot spawn."
+    },
+    "WeaponZoomLevelData": {
+      "zh": "瞄具缩放与开镜视角",
+      "en": "Weapon Zoom Level Data",
+      "desc_zh": "控制单个瞄具槽位的开镜/腰射 FOV、开火晃动与枪身偏移",
+      "desc_en": "Controls ADS/hip FOV, firing shake, and weapon render offset for an individual zoom level."
+    },
+    "GunSwayData": {
+      "zh": "后座力与散射模型",
+      "en": "Gun Sway & Recoil Data",
+      "desc_zh": "控制首发射击倍率、垂直/水平后坐力、站/蹲/趴/移动扩散与恢复速度",
+      "desc_en": "Controls first-shot multipliers, vertical/horizontal recoil, stance/movement dispersion, and recovery."
+    },
+    "GunSwayModifierData": {
+      "zh": "后座与散射修饰器",
+      "en": "Gun Sway Modifier",
+      "desc_zh": "装配特定变种、握把或脚架时叠加的后座与散射倍率修正",
+      "desc_en": "Applies recoil and dispersion multipliers when a specific variant, grip, or bipod is equipped."
+    },
+    "WeaponMagazineModifier": {
+      "zh": "变种弹匣修饰器",
+      "en": "Weapon Magazine Modifier",
+      "desc_zh": "特定变种专属的单弹匣容量与备弹数量覆写",
+      "desc_en": "Overrides magazine capacity and spare ammo count for a specific weapon variant."
+    },
+    "WeaponFiringDataModifier": {
+      "zh": "变种开火修饰器",
+      "en": "Weapon Firing Data Modifier",
+      "desc_zh": "特定变种专属的射速、连发或开火逻辑覆写",
+      "desc_en": "Overrides firing data (rate of fire, fire logic, overheat) for a specific weapon variant."
+    },
+    "WeaponMiscModifier": {
+      "zh": "变种杂项修饰器",
+      "en": "Weapon Misc Modifier",
+      "desc_zh": "特定变种专属的脚架、屏息、拉栓不退出开镜、消音等开关",
+      "desc_en": "Controls variant-specific switches such as bipod, breath control, straight-pull bolt, or suppressor."
+    },
+    "WeaponShotModifier": {
+      "zh": "变种单发射击修饰器",
+      "en": "Weapon Shot Modifier",
+      "desc_zh": "特定变种专属的单发弹丸数、初速或出膛偏移修正",
+      "desc_en": "Overrides per-shot pellet count, muzzle velocity, or spawn offset for a variant."
+    },
+    "WeaponProjectileModifier": {
+      "zh": "变种弹丸修饰器",
+      "en": "Weapon Projectile Modifier",
+      "desc_zh": "特定变种专属的替换弹丸或飞行速度修正",
+      "desc_en": "Replaces the projectile asset or modifies projectile velocity for a specific variant."
+    },
+    "WeaponSwayDataModifier": {
+      "zh": "变种后座散射修饰器",
+      "en": "Weapon Sway Data Modifier",
+      "desc_zh": "特定变种专属的后座力与扩散配置覆写",
+      "desc_en": "Overrides the active GunSway recoil/dispersion profile for a specific variant."
+    },
+    "WeaponZoomModifier": {
+      "zh": "变种缩放修饰器",
+      "en": "Weapon Zoom Modifier",
+      "desc_zh": "特定变种专属的开镜倍率与开镜速度修正",
+      "desc_en": "Modifies zoom level magnification and ADS transition speed for a variant."
+    },
+    "WeaponZoomLevelModifier": {
+      "zh": "变种缩放层级修饰器",
+      "en": "Weapon Zoom Level Modifier",
+      "desc_zh": "覆写特定变种可用的瞄具缩放层级列表与开镜视角",
+      "desc_en": "Overrides available zoom levels and sight optics parameters for a specific variant."
+    },
+    "WeaponZeroingModifier": {
+      "zh": "归零距离修饰器",
+      "en": "Weapon Zeroing Modifier",
+      "desc_zh": "控制狙击/步枪可切换的归零标尺距离档位",
+      "desc_en": "Configures selectable zeroing distance steps for sniper and infantry rifles."
+    },
+    "BulletEntityData": {
+      "zh": "子弹弹道与伤害",
+      "en": "Bullet Entity Data",
+      "desc_zh": "控制单发子弹的伤害衰减、初速、重力下坠、空气阻力与穿透/压制效果",
+      "desc_en": "Controls bullet damage falloff, muzzle velocity, gravity drop, drag, penetration, and suppression."
+    },
+    "ExplosionEntityData": {
+      "zh": "爆炸伤害与范围",
+      "en": "Explosion Entity Data",
+      "desc_zh": "控制爆炸中心/边缘伤害、杀伤半径、冲击波与载具破坏力",
+      "desc_en": "Controls blast damage, inner/outer blast radius, shockwave impulse, and anti-vehicle damage."
+    },
+    "GrenadeEntityData": {
+      "zh": "手雷投掷与引信",
+      "en": "Grenade Entity Data",
+      "desc_zh": "控制手雷引信时间、弹跳衰减、最大存活时间与撞击引爆",
+      "desc_en": "Controls grenade fuse timer, bounce damping, lifetime, and impact detonation behavior."
+    },
+    "MissileEntityData": {
+      "zh": "火箭/导弹飞行数据",
+      "en": "Missile / Rocket Entity Data",
+      "desc_zh": "控制火箭弹/反坦克炮弹的推进速度、加速度、制导与碰撞引爆",
+      "desc_en": "Controls rocket/AT projectile thrust speed, acceleration, guidance, and impact detonation."
+    },
+    "ProjectileEntityData": {
+      "zh": "通用弹丸物理数据",
+      "en": "Projectile Entity Data",
+      "desc_zh": "控制投射物的飞行速度、重力、存活时间与碰撞判定",
+      "desc_en": "Base projectile physics including velocity, gravity, lifetime, and hit detection."
+    },
+    "PersistentAmmoData": {
+      "zh": "跨次部署弹药数据",
+      "en": "Persistent Ammo Data",
+      "desc_zh": "控制迫击炮等可收起配备在重生/重架时的弹药留存与保底弹匣数",
+      "desc_en": "Controls persistent ammo carryover and minimum spawn magazines across deployments (e.g. Mortar)."
+    },
+    "IndirectFireWeaponData": {
+      "zh": "曲射火控配置",
+      "en": "Indirect Fire Weapon Data",
+      "desc_zh": "控制迫击炮等曲射武器的高空俯瞰瞄准、射程与抛物线落点",
+      "desc_en": "Controls indirect-fire ballistic arc, min/max range, and overhead targeting for mortars."
+    },
+    "SupplySphereEntityData": {
+      "zh": "补给光环组件",
+      "en": "Supply Sphere Entity Data",
+      "desc_zh": "控制医疗箱/弹药箱的作用半径、补给速率与持续时间",
+      "desc_en": "Controls healing/ammo supply aura radius, tick rate, and active duration for crates/pouches."
+    },
+    "TripwireEntityData": {
+      "zh": "绊线触发组件",
+      "en": "Tripwire Entity Data",
+      "desc_zh": "控制绊线炸弹拉线的长度、触发角度与引爆判定",
+      "desc_en": "Controls tripwire bomb wire length, trigger angle, and detonation detection."
+    },
+    "MineEntityData": {
+      "zh": "地雷实体组件",
+      "en": "Mine Entity Data",
+      "desc_zh": "控制地雷的触发范围、存活时间与引爆条件",
+      "desc_en": "Controls mine trigger radius, lifetime, and vehicle/soldier detonation conditions."
+    },
+    "VehicleEntityData": {
+      "zh": "载具主体配置",
+      "en": "Vehicle Entity Data",
+      "desc_zh": "控制载具最大生命值、瘫痪阈值、乘员座位与销毁行为",
+      "desc_en": "Core vehicle configuration including max health, critical threshold, seats, and destruction."
+    },
+    "ChassisComponentData": {
+      "zh": "载具底盘与物理",
+      "en": "Chassis Component Data",
+      "desc_zh": "控制载具底盘质量、重心、悬挂响应与装甲碰撞物理",
+      "desc_en": "Controls vehicle chassis physics, mass, center of gravity, and suspension response."
+    },
+    "EngineComponentData": {
+      "zh": "载具引擎动力",
+      "en": "Engine Component Data",
+      "desc_zh": "控制载具马力、扭矩、最高转速与加速响应",
+      "desc_en": "Controls vehicle engine horsepower, torque, RPM limits, and acceleration response."
+    },
+    "WeaponComponentData": {
+      "zh": "载具武器挂载组件",
+      "en": "Weapon Component Data",
+      "desc_zh": "控制载具机枪、主炮或副武器的挂点、仰俯角与开火接口",
+      "desc_en": "Vehicle-mounted weapon component controlling turret mount, firing hookup, and weapon slot."
+    },
+    "HealthStateData": {
+      "zh": "生命值阶段状态",
+      "en": "Health State Data",
+      "desc_zh": "定义载具或部件在不同血量阈值下的受损、瘫痪或摧毁阶段",
+      "desc_en": "Defines damage states (normal, disabled, destroyed) triggered at specific health thresholds."
+    },
+    "PartComponentData": {
+      "zh": "载具/可破坏部件",
+      "en": "Part Component Data",
+      "desc_zh": "定义载具履带、炮塔、机翼或建筑局部的独立血量与受击损坏逻辑",
+      "desc_en": "Defines destructible sub-parts (tracks, turret, wings, engine) with independent health and states."
+    },
+    "AngleDamageEntityData": {
+      "zh": "跳弹与入射角伤害",
+      "en": "Angle Damage Data",
+      "desc_zh": "控制装甲受击入射角、跳弹判定与不同角度的伤害倍率",
+      "desc_en": "Controls armor impact angle calculation, ricochet thresholds, and angled damage multipliers."
+    },
+    "CameraComponentData": {
+      "zh": "载具/炮手视角相机",
+      "en": "Camera Component Data",
+      "desc_zh": "控制载具第一/第三人称视角切换时间、视野角与相机挂点",
+      "desc_en": "Controls vehicle 1P/3P camera FOV, transition time, and viewpoint offsets."
+    },
+    "RigidBodyData": {
+      "zh": "刚体物理属性",
+      "en": "Rigid Body Physics Data",
+      "desc_zh": "控制实体质量、摩擦系数、弹性恢复与线速度/角速度阻尼",
+      "desc_en": "Controls rigid body mass, friction, restitution (bounciness), and linear/angular damping."
+    },
+    "GroupRigidBodyData": {
+      "zh": "静态组合刚体物理",
+      "en": "Group Rigid Body Data",
+      "desc_zh": "地图静态模型组的批量物理碰撞与摩擦属性（通常无需改动）",
+      "desc_en": "Batched physics collision and friction data for static map model groups (rarely edited)."
+    },
+    "BfWeaponHudData": {
+      "zh": "武器 HUD 界面配置",
+      "en": "Weapon HUD Data",
+      "desc_zh": "控制武器准星样式、弹药显示、图标与 HUD 提示行为",
+      "desc_en": "Controls weapon crosshair style, ammo readout, icon behavior, and HUD visibility."
+    },
+    "SoldierWeaponHudData": {
+      "zh": "步兵武器 HUD 参数",
+      "en": "Soldier Weapon HUD Data",
+      "desc_zh": "控制步兵手持武器在屏幕上的准星缩放与界面元素开关",
+      "desc_en": "Controls soldier weapon HUD overlays, crosshair scaling, and UI indicator flags."
+    },
+    "BfCrosshairHudData": {
+      "zh": "准星动态 HUD 数据",
+      "en": "Crosshair HUD Data",
+      "desc_zh": "控制载具或武器准星的张开角度范围、缩放比例与辅助指示",
+      "desc_en": "Controls crosshair spread angle min/max, scaling, and vehicle telemetry overlays."
+    },
+    "BfCompassHudData": {
+      "zh": "罗盘与姿态 HUD 数据",
+      "en": "Compass & Telemetry HUD Data",
+      "desc_zh": "控制载具驾驶舱/屏幕上的推力、过载、爬升率与罗盘指示开关",
+      "desc_en": "Controls cockpit/HUD telemetry indicators such as thrust, G-force, skid slip, and climb rate."
+    },
+    "WeaponRegularSocketObjectData": {
+      "zh": "武器配件挂槽数据",
+      "en": "Weapon Attachment Socket",
+      "desc_zh": "定义武器上的瞄具、枪口、握把或刺刀等挂载插槽位置",
+      "desc_en": "Defines attachment mount sockets (optics, muzzle, bayonet, grip) on a weapon."
+    },
+    "SocketData": {
+      "zh": "骨骼挂载插槽",
+      "en": "Bone Socket Data",
+      "desc_zh": "模型骨骼上的通用挂载点偏移与朝向（通常无需改动）",
+      "desc_en": "Generic bone attachment socket transform and offset (rarely edited)."
+    },
+    "BFUnlockComponentData": {
+      "zh": "装备解锁槽位组件",
+      "en": "Unlock Component Data",
+      "desc_zh": "控制载具或兵种可切换的装备/皮肤解锁槽位（非数值参数）",
+      "desc_en": "Controls equippable unlock slots and loadouts on a vehicle or kit."
+    },
+    "DofComponentData": {
+      "zh": "景深虚化效果",
+      "en": "Depth of Field (DOF) Data",
+      "desc_zh": "控制开镜或倍镜时的背景模糊距离、虚化强度与焦平面",
+      "desc_en": "Controls background blur distance, Gaussian blur strength, and focal plane during ADS."
+    },
+    "VisualEnvironmentEntityData": {
+      "zh": "视觉环境与滤镜",
+      "en": "Visual Environment Data",
+      "desc_zh": "控制画面景深、曝光、色调映射或镜头滤镜优先级",
+      "desc_en": "Controls visual environment blending priority, exposure, tonemapping, and screen filters."
+    },
+    "SoldierWeaponBlueprint": {
+      "zh": "武器蓝图容器",
+      "en": "Soldier Weapon Blueprint",
+      "desc_zh": "武器实体蓝图根节点（通常无需改动）",
+      "desc_en": "Root blueprint container for a soldier weapon entity (usually left unchanged)."
+    },
+    "ProjectileBlueprint": {
+      "zh": "弹丸蓝图容器",
+      "en": "Projectile Blueprint",
+      "desc_zh": "子弹/炮弹实体蓝图根节点（通常无需改动）",
+      "desc_en": "Root blueprint container for a projectile entity (usually left unchanged)."
+    },
+    "LogicPrefabReferenceObjectData": {
+      "zh": "逻辑预制体引用",
+      "en": "Logic Prefab Reference",
+      "desc_zh": "引擎逻辑脚本蓝图引用节点（底层连线结构，通常无需改动）",
+      "desc_en": "Engine logic prefab reference node for internal scripting (rarely edited)."
+    },
+    "EffectReferenceObjectData": {
+      "zh": "特效挂载引用",
+      "en": "Effect Reference Object",
+      "desc_zh": "粒子/火焰/烟雾等视觉特效挂点配置（视觉表现层，不影响伤害）",
+      "desc_en": "VFX particle/smoke/flame attachment reference (visual only; does not affect damage)."
+    },
+    "EffectComponentData": {
+      "zh": "特效组件",
+      "en": "Effect Component Data",
+      "desc_zh": "实体绑定的视觉特效组件与裁剪距离配置（视觉表现层）",
+      "desc_en": "Visual effect component attached to an entity with culling settings (visual only)."
+    },
+    "ObjectReferenceObjectData": {
+      "zh": "子物体蓝图引用",
+      "en": "Object Blueprint Reference",
+      "desc_zh": "引用外部模型或实体蓝图的挂载节点（引擎结构层）",
+      "desc_en": "Reference node spawning a child object blueprint (engine structural layer)."
+    },
+    "WorldPartReferenceObjectData": {
+      "zh": "地图分区引用",
+      "en": "World Part Reference",
+      "desc_zh": "地图场景中子区块的流式加载引用（地图结构层，通常无需改动）",
+      "desc_en": "Streaming world-part sublevel reference in a map (structural; rarely edited)."
+    },
+    "StaticModelGroupEntityData": {
+      "zh": "静态模型组实体",
+      "en": "Static Model Group Entity",
+      "desc_zh": "地图建筑/掩体等静态模型批处理实体（渲染与光照层，通常无需改动）",
+      "desc_en": "Batched static map geometry entity for rendering and lighting (rarely edited)."
+    },
+    "StaticModelGroupHealthComponentData": {
+      "zh": "静态模型组血量组件",
+      "en": "Static Model Group Health",
+      "desc_zh": "地图静态可破坏掩体的批量血量组件（地图结构层）",
+      "desc_en": "Batched health component for destructible static map props."
+    },
+    "StaticModelGroupPhysicsComponentData": {
+      "zh": "静态模型组物理组件",
+      "en": "Static Model Group Physics",
+      "desc_zh": "地图静态建筑/掩体的碰撞体与射线检测配置（地图结构层）",
+      "desc_en": "Collision and raycast physics component for static map props."
+    },
+    "CurveData": {
+      "zh": "时间轴插值曲线",
+      "en": "Timeline Curve Data",
+      "desc_zh": "动画或事件轨道的数值插值曲线（底层时间轴数据）",
+      "desc_en": "Keyframed interpolation curve used by animation or logic tracks."
+    },
+    "FloatTrackData": {
+      "zh": "浮点动画轨道",
+      "en": "Float Animation Track",
+      "desc_zh": "驱动属性随时间变化的浮点轨道（底层时间轴数据）",
+      "desc_en": "Timeline track animating a floating-point property over time."
+    },
+    "EventTrackData": {
+      "zh": "事件触发轨道",
+      "en": "Event Timeline Track",
+      "desc_zh": "按时间点触发引擎事件的轨道（底层时间轴数据）",
+      "desc_en": "Timeline track firing engine events at scheduled timestamps."
+    },
+    "EntityTrackData": {
+      "zh": "实体绑定轨道",
+      "en": "Entity Timeline Track",
+      "desc_zh": "时间轴上控制目标实体的轨道节点（底层时间轴数据）",
+      "desc_en": "Timeline track targeting a specific entity instance."
+    },
+    "MathEntityData": {
+      "zh": "逻辑数学运算节点",
+      "en": "Logic Math Entity",
+      "desc_zh": "Frostbite 蓝图内部数值计算节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic math evaluation node."
+    },
+    "CompareBoolEntityData": {
+      "zh": "布尔条件判断节点",
+      "en": "Compare Bool Logic Node",
+      "desc_zh": "Frostbite 蓝图内部布尔状态判断节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic boolean comparison node."
+    },
+    "BoolEntityData": {
+      "zh": "布尔常量/状态节点",
+      "en": "Bool Logic Node",
+      "desc_zh": "Frostbite 蓝图内部布尔开关节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic boolean value node."
+    },
+    "DelayEntityData": {
+      "zh": "逻辑延迟节点",
+      "en": "Logic Delay Node",
+      "desc_zh": "在触发后续逻辑事件前等待指定秒数的计时器节点",
+      "desc_en": "Schematic timer node that delays an event signal by a specified duration."
+    },
+    "AndEntityData": {
+      "zh": "逻辑与 (AND) 节点",
+      "en": "Logic AND Node",
+      "desc_zh": "Frostbite 蓝图内部逻辑与门节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic boolean AND gate."
+    },
+    "OrEntityData": {
+      "zh": "逻辑或 (OR) 节点",
+      "en": "Logic OR Node",
+      "desc_zh": "Frostbite 蓝图内部逻辑或门节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic boolean OR gate."
+    },
+    "NotEntityData": {
+      "zh": "逻辑非 (NOT) 节点",
+      "en": "Logic NOT Node",
+      "desc_zh": "Frostbite 蓝图内部逻辑取反节点（底层逻辑连线）",
+      "desc_en": "Internal Frostbite schematic boolean NOT gate."
+    },
+    "TransformQueryEntityData": {
+      "zh": "坐标变换查询节点",
+      "en": "Transform Query Node",
+      "desc_zh": "实时读取实体空间坐标/朝向的逻辑节点（底层逻辑连线）",
+      "desc_en": "Internal logic node querying an entity's world transform."
+    },
+    "PartLinkData": {
+      "zh": "部件联动关系",
+      "en": "Part Link Data",
+      "desc_zh": "定义父子部件摧毁时的连锁损坏关系",
+      "desc_en": "Links parent and child destructible parts so damage propagates between them."
+    },
+    "BoneComponentData": {
+      "zh": "骨骼节点组件",
+      "en": "Bone Component Data",
+      "desc_zh": "模型骨架绑定节点（视觉/动画层，通常无需改动）",
+      "desc_en": "Skeleton bone attachment component (animation/rigging layer)."
+    },
+    "MeshComponentData": {
+      "zh": "模型网格组件",
+      "en": "Mesh Component Data",
+      "desc_zh": "实体 3D 模型渲染、阴影与裁剪配置（视觉层，不影响数值）",
+      "desc_en": "3D mesh rendering, shadow, and culling component (visual only)."
+    },
+    "LocatorComponentData": {
+      "zh": "空间定位点组件",
+      "en": "Locator Component Data",
+      "desc_zh": "标记特效、镜头或挂点的空间锚点位置",
+      "desc_en": "Spatial anchor locator used for cameras, effects, or attachments."
+    },
+    "GroupComponentData": {
+      "zh": "组件分组容器",
+      "en": "Component Group Container",
+      "desc_zh": "引擎用于归类子组件的逻辑容器（通常无需改动）",
+      "desc_en": "Engine container grouping child components together (structural)."
+    },
+    "EntryComponentData": {
+      "zh": "载具乘员座位组件",
+      "en": "Vehicle Entry / Seat Component",
+      "desc_zh": "控制载具某个座位的上下车位置、视角限制与武器操控权限",
+      "desc_en": "Controls a vehicle seat's entry/exit points, view limits, and weapon control."
+    },
+    "PlayerEntryComponentData": {
+      "zh": "玩家乘员座位组件",
+      "en": "Player Vehicle Seat Component",
+      "desc_zh": "控制玩家坐入载具后的操控权限、受击暴露度与视角开关",
+      "desc_en": "Controls player seat interaction, exposure to damage, and camera toggles."
+    },
+    "TurretRotationComponentData": {
+      "zh": "炮塔旋转组件",
+      "en": "Turret Rotation Component",
+      "desc_zh": "控制载具炮塔的水平/俯仰旋转速度与角度限制",
+      "desc_en": "Controls turret yaw/pitch rotation speed and elevation limits."
+    },
+    "GearboxConfigData": {
+      "zh": "载具变速箱配置",
+      "en": "Gearbox Config Data",
+      "desc_zh": "控制载具换挡转速阈值、前进/倒车挡位与传动比",
+      "desc_en": "Controls vehicle gear ratios, shift RPM thresholds, and reverse gearing."
+    },
+    "WingComponentData": {
+      "zh": "战机机翼气动组件",
+      "en": "Aircraft Wing Component",
+      "desc_zh": "控制战机机翼升力、滚转/俯仰舵面响应与失速表现",
+      "desc_en": "Controls aircraft wing lift, roll/pitch control surfaces, and stall response."
+    },
+    "AeroDynamicPhysicsData": {
+      "zh": "空气动力学物理",
+      "en": "Aerodynamic Physics Data",
+      "desc_zh": "控制飞机或飞艇的空气阻力、升力系数与姿态稳定",
+      "desc_en": "Controls aircraft drag, lift coefficients, and aerodynamic stability."
+    },
+    "PropellerEngineConfigData": {
+      "zh": "螺旋桨引擎配置",
+      "en": "Propeller Engine Config",
+      "desc_zh": "控制战机螺旋桨推力、加力响应与最高巡航速度",
+      "desc_en": "Controls aircraft propeller thrust, throttle response, and top airspeed."
+    }
+  },
+  "class_patterns": [
+    {
+      "substr": "modifier",
+      "zh": "变种/配件修饰器",
+      "en": "Variant / Attachment Modifier",
+      "desc_zh": "装备特定配件或变种时覆盖的数值修正",
+      "desc_en": "Overrides numeric parameters when a specific variant or attachment is equipped."
+    },
+    {
+      "substr": "sway",
+      "zh": "后座与散射组件",
+      "en": "Recoil & Sway Component",
+      "desc_zh": "控制武器后座力、准星晃动与扩散行为",
+      "desc_en": "Controls weapon recoil, sight sway, and shot dispersion."
+    },
+    {
+      "substr": "zoom",
+      "zh": "瞄具缩放组件",
+      "en": "Optic Zoom Component",
+      "desc_zh": "控制开镜倍率、视野与开火晃动",
+      "desc_en": "Controls ADS magnification, field of view, and firing shake."
+    },
+    {
+      "substr": "dof",
+      "zh": "画面与景深组件",
+      "en": "Depth of Field Component",
+      "desc_zh": "控制开镜景深虚化、曝光或滤镜效果",
+      "desc_en": "Controls ADS depth-of-field blur, exposure, or screen filter effects."
+    },
+    {
+      "substr": "visualenvironment",
+      "zh": "视觉环境组件",
+      "en": "Visual Environment Component",
+      "desc_zh": "控制画面曝光、色调映射或镜头滤镜效果",
+      "desc_en": "Controls scene exposure, tonemapping, and post-processing filters."
+    },
+    {
+      "substr": "projectile",
+      "zh": "弹丸数据组件",
+      "en": "Projectile Data Component",
+      "desc_zh": "控制弹丸飞行弹道、初速与伤害",
+      "desc_en": "Controls projectile trajectory, muzzle velocity, and damage."
+    },
+    {
+      "substr": "bullet",
+      "zh": "子弹数据组件",
+      "en": "Bullet Data Component",
+      "desc_zh": "控制子弹弹道、初速与伤害衰减",
+      "desc_en": "Controls bullet ballistics, velocity, and damage falloff."
+    },
+    {
+      "substr": "explosion",
+      "zh": "爆炸数据组件",
+      "en": "Explosion Data Component",
+      "desc_zh": "控制爆炸伤害与冲击波范围",
+      "desc_en": "Controls blast damage, radius, and shockwave impulse."
+    },
+    {
+      "substr": "vehicle",
+      "zh": "载具数据组件",
+      "en": "Vehicle Data Component",
+      "desc_zh": "控制载具性能、动力或防护参数",
+      "desc_en": "Controls vehicle performance, mobility, or armor parameters."
+    },
+    {
+      "substr": "chassis",
+      "zh": "载具底盘组件",
+      "en": "Vehicle Chassis Component",
+      "desc_zh": "控制载具底盘物理、动力或装甲响应",
+      "desc_en": "Controls vehicle chassis physics, suspension, or armor response."
+    },
+    {
+      "substr": "engine",
+      "zh": "载具引擎组件",
+      "en": "Vehicle Engine Component",
+      "desc_zh": "控制载具动力输出、转速与加速曲线",
+      "desc_en": "Controls vehicle engine power output, RPM, and acceleration."
+    },
+    {
+      "substr": "camera",
+      "zh": "视角相机组件",
+      "en": "Camera Component",
+      "desc_zh": "控制镜头视野、切换过渡与视角偏移",
+      "desc_en": "Controls camera FOV, transition speed, and viewpoint offset."
+    },
+    {
+      "substr": "hud",
+      "zh": "HUD 界面组件",
+      "en": "HUD Interface Component",
+      "desc_zh": "控制屏幕准星、弹药或仪表盘界面显示",
+      "desc_en": "Controls on-screen crosshair, ammo, or telemetry HUD elements."
+    },
+    {
+      "substr": "crosshair",
+      "zh": "准星显示组件",
+      "en": "Crosshair Display Component",
+      "desc_zh": "控制准星动态张开角度与缩放比例",
+      "desc_en": "Controls dynamic crosshair spread angle and scale."
+    },
+    {
+      "substr": "rigidbody",
+      "zh": "刚体物理组件",
+      "en": "Rigid Body Component",
+      "desc_zh": "控制实体质量、摩擦与碰撞物理参数",
+      "desc_en": "Controls entity mass, friction, and collision physics."
+    },
+    {
+      "substr": "health",
+      "zh": "生命值组件",
+      "en": "Health Component",
+      "desc_zh": "控制实体最大生命值与受损阈值",
+      "desc_en": "Controls entity max health and damage state thresholds."
+    },
+    {
+      "substr": "trackdata",
+      "zh": "时间轴轨道数据",
+      "en": "Timeline Track Data",
+      "desc_zh": "引擎动画或事件时间轴轨道（底层数据）",
+      "desc_en": "Engine animation or event timeline track (internal data)."
+    },
+    {
+      "substr": "effect",
+      "zh": "特效组件",
+      "en": "Visual Effect Component",
+      "desc_zh": "控制粒子/火焰/烟雾等视觉特效（不影响伤害）",
+      "desc_en": "Controls visual particle effects (does not affect damage)."
+    },
+    {
+      "substr": "socket",
+      "zh": "挂载插槽组件",
+      "en": "Attachment Socket Component",
+      "desc_zh": "定义模型配件或骨骼挂载点位置",
+      "desc_en": "Defines model attachment or bone socket transform."
+    }
+  ],
+  "vector_axes": {
+    "InitialSpeed": {
+      "x": {
+        "zh": "出膛横向初速 (X)",
+        "en": "Muzzle Lateral Speed (X)",
+        "desc_zh": "弹丸发射时的左右方向初速分量（通常为 0）",
+        "desc_en": "Lateral left/right component of projectile launch velocity (normally 0)."
+      },
+      "y": {
+        "zh": "出膛垂直初速 (Y)",
+        "en": "Muzzle Vertical Speed (Y)",
+        "desc_zh": "弹丸发射时的上下方向初速分量（抛射物向上抬升速度）",
+        "desc_en": "Vertical upward/downward component of projectile launch velocity."
+      },
+      "z": {
+        "zh": "子弹/弹丸前向初速 (Z, m/s)",
+        "en": "Muzzle Forward Speed (Z, m/s)",
+        "desc_zh": "弹丸沿枪口正前方射出的实际初速，越高弹道越平直、提前量越小",
+        "desc_en": "Forward muzzle velocity along barrel axis; higher means flatter trajectory and less lead."
+      }
+    },
+    "InitialPosition": {
+      "x": {
+        "zh": "出膛左右偏移 (X)",
+        "en": "Spawn Lateral Offset (X)",
+        "desc_zh": "弹丸生成点相对枪口的左右水平偏移（米）",
+        "desc_en": "Horizontal left/right projectile spawn offset relative to muzzle (meters)."
+      },
+      "y": {
+        "zh": "出膛上下偏移 (Y)",
+        "en": "Spawn Vertical Offset (Y)",
+        "desc_zh": "弹丸生成点相对枪口的上下高度偏移（米）",
+        "desc_en": "Vertical up/down projectile spawn offset relative to muzzle (meters)."
+      },
+      "z": {
+        "zh": "出膛前后偏移 (Z)",
+        "en": "Spawn Forward Offset (Z)",
+        "desc_zh": "弹丸生成点相对枪口的前后深度偏移（米）",
+        "desc_en": "Forward/backward projectile spawn offset relative to muzzle (meters)."
+      }
+    },
+    "WeaponOffset": {
+      "x": {
+        "zh": "枪身左右偏移 (X)",
+        "en": "Weapon Lateral Offset (X)",
+        "desc_zh": "第一人称枪模的左右位置微调",
+        "desc_en": "First-person weapon viewmodel left/right offset."
+      },
+      "y": {
+        "zh": "枪身上下偏移 (Y)",
+        "en": "Weapon Vertical Offset (Y)",
+        "desc_zh": "第一人称枪模的上下高度微调（可用于校准开镜准星高低）",
+        "desc_en": "First-person weapon viewmodel up/down offset (useful for ADS sight alignment)."
+      },
+      "z": {
+        "zh": "枪身前后距离 (Z)",
+        "en": "Weapon Depth Offset (Z)",
+        "desc_zh": "第一人称枪模离镜头的远近距离微调",
+        "desc_en": "First-person weapon viewmodel forward/backward distance from camera."
+      }
+    },
+    "Gravity": {
+      "x": {
+        "zh": "重力 X 分量",
+        "en": "Gravity X",
+        "desc_zh": "水平 X 方向的重力加速度分量（通常为 0）",
+        "desc_en": "Horizontal X gravity component (normally 0)."
+      },
+      "y": {
+        "zh": "垂直重力加速度 (Y)",
+        "en": "Vertical Gravity (Y)",
+        "desc_zh": "垂直方向重力加速度（负值越大下坠越明显，越接近 0 弹道越平直）",
+        "desc_en": "Vertical gravity acceleration (more negative = stronger drop; closer to 0 = flatter)."
+      },
+      "z": {
+        "zh": "重力 Z 分量",
+        "en": "Gravity Z",
+        "desc_zh": "水平 Z 方向的重力加速度分量（通常为 0）",
+        "desc_en": "Horizontal Z gravity component (normally 0)."
+      }
+    },
+    "Inertia": {
+      "x": {
+        "zh": "绕 X 轴转动惯量 (俯仰)",
+        "en": "Pitch Inertia (X)",
+        "desc_zh": "物理刚体绕左右 X 轴俯仰旋转的惯性阻力",
+        "desc_en": "Rotational inertia around the lateral X axis (pitch resistance)."
+      },
+      "y": {
+        "zh": "绕 Y 轴转动惯量 (偏航)",
+        "en": "Yaw Inertia (Y)",
+        "desc_zh": "物理刚体绕垂直 Y 轴左右转向的惯性阻力",
+        "desc_en": "Rotational inertia around the vertical Y axis (yaw resistance)."
+      },
+      "z": {
+        "zh": "绕 Z 轴转动惯量 (滚转)",
+        "en": "Roll Inertia (Z)",
+        "desc_zh": "物理刚体绕前后 Z 轴侧倾滚转的惯性阻力",
+        "desc_en": "Rotational inertia around the longitudinal Z axis (roll resistance)."
+      }
+    },
+    "CenterOfMass": {
+      "x": {
+        "zh": "重心左右位置 (X)",
+        "en": "Center of Mass X",
+        "desc_zh": "实体物理重心的左右偏移（米）",
+        "desc_en": "Lateral left/right center of mass offset (meters)."
+      },
+      "y": {
+        "zh": "重心高度 (Y)",
+        "en": "Center of Mass Height (Y)",
+        "desc_zh": "实体物理重心的垂直高度（越低载具越不易翻车）",
+        "desc_en": "Vertical center of mass height (lower values make vehicles less prone to flipping)."
+      },
+      "z": {
+        "zh": "重心前后位置 (Z)",
+        "en": "Center of Mass Z",
+        "desc_zh": "实体物理重心的前后偏移（米）",
+        "desc_en": "Longitudinal front/rear center of mass offset (meters)."
+      }
+    },
+    "HalfExtents": {
+      "x": {
+        "zh": "碰撞箱半宽 (X)",
+        "en": "Bounding Half-Width (X)",
+        "desc_zh": "包围盒在左右方向的一半尺寸（米）",
+        "desc_en": "Half-width of the bounding box along X (meters)."
+      },
+      "y": {
+        "zh": "碰撞箱半高 (Y)",
+        "en": "Bounding Half-Height (Y)",
+        "desc_zh": "包围盒在上下方向的一半尺寸（米）",
+        "desc_en": "Half-height of the bounding box along Y (meters)."
+      },
+      "z": {
+        "zh": "碰撞箱半长 (Z)",
+        "en": "Bounding Half-Length (Z)",
+        "desc_zh": "包围盒在前后方向的一半尺寸（米）",
+        "desc_en": "Half-length of the bounding box along Z (meters)."
+      }
+    },
+    "__default__": {
+      "x": {
+        "zh": "X 轴分量 (左右)",
+        "en": "X Axis (Lateral)",
+        "desc_zh": "三维向量中的 X 轴分量（通常对应左右/横轴）",
+        "desc_en": "X component of the 3D vector (typically lateral left/right)."
+      },
+      "y": {
+        "zh": "Y 轴分量 (上下)",
+        "en": "Y Axis (Vertical)",
+        "desc_zh": "三维向量中的 Y 轴分量（通常对应上下/高度轴）",
+        "desc_en": "Y component of the 3D vector (typically vertical up/down)."
+      },
+      "z": {
+        "zh": "Z 轴分量 (前后)",
+        "en": "Z Axis (Forward)",
+        "desc_zh": "三维向量中的 Z 轴分量（通常对应前后/纵深轴）",
+        "desc_en": "Z component of the 3D vector (typically forward/depth)."
+      },
+      "w": {
+        "zh": "W 分量 (齐次/权重)",
+        "en": "W Component (Weight)",
+        "desc_zh": "四维向量或四元数的 W 分量（常用于齐次坐标或旋转权重）",
+        "desc_en": "W component of a 4D vector or quaternion."
+      }
+    }
+  },
+  "fields": {
+    "StartDamage": {
+      "zh": "近距初始伤害",
+      "en": "Start Damage",
+      "desc_zh": "子弹在衰减起点前的最高单发伤害",
+      "desc_en": "Maximum single-shot damage before falloff start distance."
+    },
+    "EndDamage": {
+      "zh": "远距最低伤害",
+      "en": "End Damage",
+      "desc_zh": "子弹超过衰减终点后的最低单发伤害",
+      "desc_en": "Minimum single-shot damage beyond falloff end distance."
+    },
+    "DamageFalloffStartDistance": {
+      "zh": "伤害衰减起始距离 (m)",
+      "en": "Damage Falloff Start (m)",
+      "desc_zh": "超过该距离后伤害开始随距离线性下降",
+      "desc_en": "Distance in meters at which bullet damage starts dropping."
+    },
+    "DamageFalloffEndDistance": {
+      "zh": "伤害衰减终止距离 (m)",
+      "en": "Damage Falloff End (m)",
+      "desc_zh": "达到该距离后伤害降至远距最低伤害",
+      "desc_en": "Distance in meters at which bullet damage reaches EndDamage."
+    },
+    "InitialSpeed": {
+      "zh": "子弹初速 (m/s)",
+      "en": "Initial Speed (m/s)",
+      "desc_zh": "出膛飞行速度，越高弹道越平直、提前量越小",
+      "desc_en": "Projectile muzzle velocity; higher means flatter trajectory and less target lead."
+    },
+    "Gravity": {
+      "zh": "重力加速度",
+      "en": "Gravity",
+      "desc_zh": "影响子弹下坠幅度（负值越接近 0 弹道越平直）",
+      "desc_en": "Controls bullet drop strength (closer to 0 gives a flatter trajectory)."
+    },
+    "Drag": {
+      "zh": "空气阻力系数",
+      "en": "Air Drag",
+      "desc_zh": "飞行中减速快慢，0 表示无空气减速",
+      "desc_en": "Aerodynamic deceleration factor during flight (0 = no speed loss)."
+    },
+    "TimeToLive": {
+      "zh": "实体/弹丸存活时间 (s)",
+      "en": "Time To Live (s)",
+      "desc_zh": "弹丸或实体生成后自动消失前的最长存在秒数",
+      "desc_en": "Maximum lifetime in seconds before the projectile or entity despawns."
+    },
+    "MaxCount": {
+      "zh": "同屏最大数量",
+      "en": "Max Active Count",
+      "desc_zh": "场上同时存在该实体/弹丸的数量上限",
+      "desc_en": "Maximum number of simultaneous active instances allowed in the world."
+    },
+    "ImpactImpulse": {
+      "zh": "命中冲击力",
+      "en": "Impact Impulse",
+      "desc_zh": "子弹击中目标或物体时施加的物理推力",
+      "desc_en": "Physical impulse applied to the struck target or physics object."
+    },
+    "DetonationTime": {
+      "zh": "引爆/引信时间 (s)",
+      "en": "Detonation / Fuse Time (s)",
+      "desc_zh": "投出或发射后经过多少秒自动引爆",
+      "desc_en": "Seconds after throw or launch before automatic detonation."
+    },
+    "MinDetonationTime": {
+      "zh": "最短引爆时间 (s)",
+      "en": "Min Detonation Time (s)",
+      "desc_zh": "触发引爆前必须经过的最短安全时间",
+      "desc_en": "Minimum arming time in seconds before detonation can occur."
+    },
+    "DetonationDelay": {
+      "zh": "引爆延迟 (s)",
+      "en": "Detonation Delay (s)",
+      "desc_zh": "触发引信后到实际爆炸之间的等待秒数",
+      "desc_en": "Delay in seconds between fuse trigger and actual blast."
+    },
+    "InstantHit": {
+      "zh": "是否瞬间命中",
+      "en": "Instant Hit (Hitscan)",
+      "desc_zh": "开启后跳过弹道飞行直接判定命中",
+      "desc_en": "When enabled, hits instantly without projectile travel time."
+    },
+    "HasVehicleDetonation": {
+      "zh": "撞击载具即引爆",
+      "en": "Detonate on Vehicle",
+      "desc_zh": "命中载具时是否立即触发爆炸",
+      "desc_en": "Whether impacting a vehicle immediately triggers detonation."
+    },
+    "HasSoldierDetonation": {
+      "zh": "撞击步兵即引爆",
+      "en": "Detonate on Soldier",
+      "desc_zh": "命中士兵时是否立即触发爆炸",
+      "desc_en": "Whether impacting a soldier immediately triggers detonation."
+    },
+    "SuppressionValue": {
+      "zh": "压制值",
+      "en": "Suppression Value",
+      "desc_zh": "子弹擦过敌人附近时造成的火力压制强度",
+      "desc_en": "Amount of suppression applied when rounds pass near an enemy."
+    },
+    "SuppressionRadius": {
+      "zh": "压制影响半径 (m)",
+      "en": "Suppression Radius (m)",
+      "desc_zh": "子弹触发敌人压制效果的距离范围",
+      "desc_en": "Radius in meters around the bullet path that triggers enemy suppression."
+    },
+    "FirstFrameTravelDistance": {
+      "zh": "首帧飞行距离",
+      "en": "First Frame Travel Distance",
+      "desc_zh": "发射第一帧立刻向前推进的距离",
+      "desc_en": "Distance traveled instantaneously on the first simulation frame."
+    },
+    "Stamina": {
+      "zh": "穿透耐力值",
+      "en": "Penetration Stamina",
+      "desc_zh": "决定子弹穿透薄掩体或目标的能力",
+      "desc_en": "Controls how well the projectile penetrates thin cover or targets."
+    },
+    "DistributeDamageOverTime": {
+      "zh": "持续伤害时间 (s)",
+      "en": "Damage Over Time (s)",
+      "desc_zh": "将伤害在一段时间内持续结算的时长",
+      "desc_en": "Duration in seconds over which damage is distributed."
+    },
+    "DamageMultiplier": {
+      "zh": "伤害倍率",
+      "en": "Damage Multiplier",
+      "desc_zh": "对基础伤害生效的乘法系数",
+      "desc_en": "Multiplier applied to base damage."
+    },
+    "HeadshotMultiplier": {
+      "zh": "爆头伤害倍率",
+      "en": "Headshot Multiplier",
+      "desc_zh": "命中头部时的额外伤害倍率",
+      "desc_en": "Extra damage multiplier when hitting the head."
+    },
+    "BlastDamage": {
+      "zh": "爆炸中心伤害",
+      "en": "Blast Damage",
+      "desc_zh": "爆炸内圈范围内的最高伤害",
+      "desc_en": "Maximum explosion damage within the inner blast radius."
+    },
+    "BlastRadius": {
+      "zh": "爆炸最大杀伤半径 (m)",
+      "en": "Blast Radius (m)",
+      "desc_zh": "爆炸伤害衰减到 0 的最远距离",
+      "desc_en": "Outer radius in meters where blast damage falls off to zero."
+    },
+    "InnerBlastRadius": {
+      "zh": "爆炸满伤内圈半径 (m)",
+      "en": "Inner Blast Radius (m)",
+      "desc_zh": "此半径内承受 100% 爆炸中心伤害",
+      "desc_en": "Inner radius in meters that deals 100% full blast damage."
+    },
+    "BlastImpulse": {
+      "zh": "爆炸冲击波推力",
+      "en": "Blast Impulse",
+      "desc_zh": "爆炸掀飞士兵或载具的物理冲量",
+      "desc_en": "Physical knockback impulse applied by the explosion."
+    },
+    "ShockwaveRadius": {
+      "zh": "震荡波半径 (m)",
+      "en": "Shockwave Radius (m)",
+      "desc_zh": "造成屏幕震动与压制的冲击波范围",
+      "desc_en": "Radius of the camera shake and suppression shockwave."
+    },
+    "ShockwaveImpulse": {
+      "zh": "震荡波推力",
+      "en": "Shockwave Impulse",
+      "desc_zh": "外圈震荡波施加的额外冲击力",
+      "desc_en": "Additional physical impulse applied by the outer shockwave."
+    },
+    "ShockwaveTime": {
+      "zh": "震荡波持续时间 (s)",
+      "en": "Shockwave Duration (s)",
+      "desc_zh": "屏幕震荡效果持续秒数",
+      "desc_en": "Duration in seconds of the shockwave camera shake."
+    },
+    "TriggerImpairedHearing": {
+      "zh": "触发耳鸣效果",
+      "en": "Trigger Impaired Hearing",
+      "desc_zh": "近距离爆炸时是否触发短暂耳鸣",
+      "desc_en": "Whether nearby explosions trigger temporary ear ringing."
+    },
+    "DisableOcclusion": {
+      "zh": "无视掩体遮挡",
+      "en": "Disable Occlusion",
+      "desc_zh": "开启后爆炸伤害可穿透部分掩体",
+      "desc_en": "When enabled, blast damage ignores cover occlusion."
+    },
+    "MaxHealth": {
+      "zh": "最大生命值",
+      "en": "Max Health",
+      "desc_zh": "载具、部件或实体的满血上限",
+      "desc_en": "Maximum health pool of the vehicle, part, or entity."
+    },
+    "Health": {
+      "zh": "阶段生命值/血量",
+      "en": "Health / State Threshold",
+      "desc_zh": "部件当前血量或触发受损/摧毁状态的血量阈值",
+      "desc_en": "Part health value or threshold at which this health state activates."
+    },
+    "CriticalDamageThreshold": {
+      "zh": "瘫痪血量阈值",
+      "en": "Critical Damage Threshold",
+      "desc_zh": "血量低于此值时进入瘫痪/着火状态",
+      "desc_en": "Health threshold below which the vehicle becomes disabled or catches fire."
+    },
+    "SelfDamageModifier": {
+      "zh": "自伤倍率",
+      "en": "Self-Damage Multiplier",
+      "desc_zh": "对自己造成伤害的比例（0 为免疫自伤）",
+      "desc_en": "Scale of damage dealt to the shooter themselves (0 = immune)."
+    },
+    "MaxShieldHealth": {
+      "zh": "护盾/装甲最大血量",
+      "en": "Max Shield Health",
+      "desc_zh": "实体附加护盾或防护层的最大吸收血量",
+      "desc_en": "Maximum health of an auxiliary shield or armor layer."
+    },
+    "UseDamageAngleCalculation": {
+      "zh": "启用入射角伤害计算",
+      "en": "Use Angle Damage Calculation",
+      "desc_zh": "是否根据炮弹击中装甲的角度缩放伤害或触发跳弹",
+      "desc_en": "Whether armor impact angle scales damage or causes ricochets."
+    },
+    "MinDamageAngle": {
+      "zh": "最小有效入射角 (°)",
+      "en": "Min Damage Angle (°)",
+      "desc_zh": "低于该角度击中装甲时伤害大幅降低或跳弹",
+      "desc_en": "Impact angles shallower than this deal reduced damage or ricochet."
+    },
+    "DamageAngleMultiplier": {
+      "zh": "角度伤害倍率",
+      "en": "Angle Damage Multiplier",
+      "desc_zh": "按装甲入射角计算伤害时的乘法缩放系数",
+      "desc_en": "Damage multiplier applied by the armor impact angle calculation."
+    },
+    "VerticalFactor": {
+      "zh": "垂直入射角权重",
+      "en": "Vertical Angle Factor",
+      "desc_zh": "计算装甲入射角时垂直方向夹角的权重比例",
+      "desc_en": "Weighting of vertical pitch angle in armor impact angle calculations."
+    },
+    "Mass": {
+      "zh": "物理质量 (kg)",
+      "en": "Mass (kg)",
+      "desc_zh": "实体或载具刚体的物理重量，影响碰撞推力与惯性",
+      "desc_en": "Rigid body mass in kg, affecting collision momentum and inertia."
+    },
+    "LinearVelocityDamping": {
+      "zh": "线速度阻尼",
+      "en": "Linear Velocity Damping",
+      "desc_zh": "刚体平移运动时的自然减速阻力（越大越快停下）",
+      "desc_en": "Damping applied to linear movement (higher slows down faster)."
+    },
+    "AngularVelocityDamping": {
+      "zh": "角速度阻尼",
+      "en": "Angular Velocity Damping",
+      "desc_zh": "刚体旋转翻滚时的自然减速阻力（越大越稳）",
+      "desc_en": "Damping applied to rotational spin (higher stabilizes rotation)."
+    },
+    "DynamicFriction": {
+      "zh": "动摩擦系数",
+      "en": "Dynamic Friction",
+      "desc_zh": "物体滑动时的表面摩擦力（影响手雷滚停或载具打滑）",
+      "desc_en": "Sliding friction between surfaces (affects grenade roll and vehicle traction)."
+    },
+    "StaticFriction": {
+      "zh": "静摩擦系数",
+      "en": "Static Friction",
+      "desc_zh": "物体静止起步时的最大静摩擦力",
+      "desc_en": "Friction resisting initial movement from rest."
+    },
+    "Restitution": {
+      "zh": "弹性恢复系数 (弹跳)",
+      "en": "Restitution (Bounciness)",
+      "desc_zh": "撞击表面后的反弹力度（0=不反弹，1=完全弹性反弹）",
+      "desc_en": "Bounciness on impact (0 = no bounce, 1 = full elastic bounce)."
+    },
+    "EnableUniformDispersion": {
+      "zh": "启用均匀散射分布",
+      "en": "Enable Uniform Dispersion",
+      "desc_zh": "霰弹枪多弹丸是否按均匀同心圆网格分布（减少随机偏空）",
+      "desc_en": "Distributes shotgun pellets evenly across concentric rings instead of pure RNG."
+    },
+    "NumSubdividesForUniformDispersion": {
+      "zh": "均匀散射扇区分段数",
+      "en": "Uniform Dispersion Subdivides",
+      "desc_zh": "均匀散射圆环的扇区划分数量，决定弹丸分布密度",
+      "desc_en": "Number of angular sectors used for uniform shotgun pellet distribution."
+    },
+    "NumInnerCirclesForUniformDispersion": {
+      "zh": "均匀散射内圈层数",
+      "en": "Uniform Dispersion Inner Rings",
+      "desc_zh": "均匀散射图案中内部同心圆的圈数",
+      "desc_en": "Number of inner concentric rings in uniform pellet dispersion."
+    },
+    "KickbackFactor": {
+      "zh": "枪身视觉后坐幅度",
+      "en": "Visual Kickback Factor",
+      "desc_zh": "开火时第一人称枪模向后冲击的视觉幅度（不影响实际弹道）",
+      "desc_en": "Visual rearward kick of the 1P weapon model on fire (cosmetic)."
+    },
+    "KickbackSpeedFactor": {
+      "zh": "枪身视觉后坐恢复速度",
+      "en": "Visual Kickback Speed",
+      "desc_zh": "开火后第一人称枪模回弹归位的速度倍率",
+      "desc_en": "Recovery speed multiplier for the 1P weapon model kickback."
+    },
+    "WeaponYaw": {
+      "zh": "枪身偏航角 (Yaw)",
+      "en": "Weapon Yaw",
+      "desc_zh": "第一人称枪模水平左右的偏转角度微调",
+      "desc_en": "Horizontal yaw angle offset of the 1P weapon viewmodel."
+    },
+    "ZoomInSpeed": {
+      "zh": "开镜动画速度",
+      "en": "Zoom-In Speed",
+      "desc_zh": "进入开镜状态的平滑过渡速度（越大开镜越快）",
+      "desc_en": "Speed of transitioning into ADS zoom (higher = faster ADS)."
+    },
+    "ZoomOutSpeed": {
+      "zh": "关镜动画速度",
+      "en": "Zoom-Out Speed",
+      "desc_zh": "退出开镜恢复腰射的过渡速度（越大收镜越快）",
+      "desc_en": "Speed of exiting ADS back to hipfire (higher = faster exit)."
+    },
+    "TimeToZoomIn": {
+      "zh": "开镜耗时 (s)",
+      "en": "Time To Zoom In (s)",
+      "desc_zh": "从腰射过渡到完全开镜所需秒数",
+      "desc_en": "Seconds required to transition from hipfire to full ADS."
+    },
+    "TimeToZoomOut": {
+      "zh": "关镜耗时 (s)",
+      "en": "Time To Zoom Out (s)",
+      "desc_zh": "从开镜退出到腰射所需秒数",
+      "desc_en": "Seconds required to exit ADS back to hipfire."
+    },
+    "UnZoomOnBoltAction": {
+      "zh": "拉栓时自动退出开镜",
+      "en": "Unzoom on Bolt Action",
+      "desc_zh": "栓动步枪打完一发拉栓时是否强制退出开镜（关闭即类似直拉枪机）",
+      "desc_en": "Forces exiting ADS while cycling the bolt (disable for straight-pull behavior)."
+    },
+    "CameraTransitionTime": {
+      "zh": "镜头切换过渡时间 (s)",
+      "en": "Camera Transition Time (s)",
+      "desc_zh": "切换视角或座位时镜头平滑移动的耗时（秒）",
+      "desc_en": "Duration in seconds for smooth camera interpolation when switching views."
+    },
+    "JumpDispersionAngle": {
+      "zh": "跳跃射击扩散角 (°)",
+      "en": "Jump Dispersion Angle (°)",
+      "desc_zh": "跳跃腾空期间额外增加的子弹散射角度",
+      "desc_en": "Extra bullet spread angle added while airborne/jumping."
+    },
+    "CrosshairAngleMin": {
+      "zh": "准星最小张角 (°)",
+      "en": "Crosshair Min Angle (°)",
+      "desc_zh": "HUD 准星收缩到最紧时的最小张开角度",
+      "desc_en": "Minimum HUD crosshair spread angle when fully settled."
+    },
+    "CrosshairAngleMax": {
+      "zh": "准星最大张角 (°)",
+      "en": "Crosshair Max Angle (°)",
+      "desc_zh": "HUD 准星扩散到最大时的上限角度",
+      "desc_en": "Maximum HUD crosshair spread angle during sustained fire or movement."
+    },
+    "CrosshairScale": {
+      "zh": "准星显示缩放",
+      "en": "Crosshair Scale",
+      "desc_zh": "屏幕 HUD 准星图标的整体尺寸缩放倍率",
+      "desc_en": "Overall visual scale multiplier for the on-screen crosshair."
+    },
+    "UseThrust": {
+      "zh": "显示推力指示",
+      "en": "Show Thrust Indicator",
+      "desc_zh": "载具 HUD 是否显示引擎推力/节流阀指示器",
+      "desc_en": "Shows engine thrust/throttle gauge on the vehicle HUD."
+    },
+    "UseGForce": {
+      "zh": "显示过载 (G力) 指示",
+      "en": "Show G-Force Indicator",
+      "desc_zh": "战机 HUD 是否显示当前机动过载 G 值",
+      "desc_en": "Shows current maneuver G-force readout on aircraft HUD."
+    },
+    "UseSkidSlip": {
+      "zh": "显示侧滑指示",
+      "en": "Show Skid/Slip Indicator",
+      "desc_zh": "载具/战机 HUD 是否显示侧滑姿态仪表",
+      "desc_en": "Shows sideslip/skid indicator on the vehicle HUD."
+    },
+    "UseClimbRate": {
+      "zh": "显示爬升率指示",
+      "en": "Show Climb Rate Indicator",
+      "desc_zh": "战机 HUD 是否显示垂直爬升/俯冲速率仪表",
+      "desc_en": "Shows vertical climb/descent rate gauge on aircraft HUD."
+    },
+    "ReloadTime": {
+      "zh": "战术换弹耗时 (s)",
+      "en": "Tactical Reload Time (s)",
+      "desc_zh": "弹匣未打空时的换弹秒数",
+      "desc_en": "Reload duration in seconds when rounds remain in the weapon."
+    },
+    "ReloadTimeBulletsLeft": {
+      "zh": "余弹换弹耗时 (s)",
+      "en": "Bullets-Left Reload Time (s)",
+      "desc_zh": "枪膛有余弹时的快速换弹秒数",
+      "desc_en": "Faster reload duration when a round is still chambered."
+    },
+    "ReloadThreshold": {
+      "zh": "换弹生效阈值",
+      "en": "Reload Completion Threshold",
+      "desc_zh": "换弹动画推进到该比例时弹药即补满",
+      "desc_en": "Progress fraction of the reload animation at which ammo refills."
+    },
+    "OverHeatDropPerSecond": {
+      "zh": "每秒散热速度",
+      "en": "Heat Drop Per Second",
+      "desc_zh": "停火后枪管每秒冷却的热量值",
+      "desc_en": "Heat dissipated per second after ceasing fire."
+    },
+    "HeatPerBullet": {
+      "zh": "单发产热量",
+      "en": "Heat Per Bullet",
+      "desc_zh": "每射出一发子弹增加的热量",
+      "desc_en": "Heat generated by each round fired."
+    },
+    "OverHeatPenaltyTime": {
+      "zh": "过热惩罚时间 (s)",
+      "en": "Overheat Penalty Time (s)",
+      "desc_zh": "枪管打红过热后的强制冷却秒数",
+      "desc_en": "Forced cooldown lockout duration in seconds after overheating."
+    },
+    "WeaponDeployTime": {
+      "zh": "掏枪/切枪时间 (s)",
+      "en": "Weapon Deploy Time (s)",
+      "desc_zh": "切换到该武器后可开火前的准备秒数",
+      "desc_en": "Draw/deploy delay in seconds before the weapon can fire."
+    },
+    "MagazinesAddedOnSpawn": {
+      "zh": "重生补充弹匣数",
+      "en": "Magazines Added on Spawn",
+      "desc_zh": "玩家每次重生时往该配备持久弹药池额外增加的弹匣数",
+      "desc_en": "Extra magazines added to the persistent gadget ammo pool on each spawn."
+    },
+    "MinimumMagazinesWhenSpawned": {
+      "zh": "重生保底弹匣数",
+      "en": "Min Magazines on Spawn",
+      "desc_zh": "玩家每次重生时保底至少拥有的弹匣数（防止复活后沿用空弹状态）",
+      "desc_en": "Minimum guaranteed magazines when spawning so the gadget isn't empty."
+    },
+    "AutoReplenishMagazine": {
+      "zh": "自动补充弹匣",
+      "en": "Auto-Replenish Magazine",
+      "desc_zh": "是否随时间自动恢复消耗掉的弹匣或配备",
+      "desc_en": "Whether expended magazines or gadgets regenerate automatically over time."
+    },
+    "AutoReplenishDelay": {
+      "zh": "自动补给冷却 (s)",
+      "en": "Auto-Replenish Delay (s)",
+      "desc_zh": "消耗完毕后自动恢复所需的等待秒数",
+      "desc_en": "Cooldown in seconds before an expended gadget/magazine regenerates."
+    },
+    "SupplyRadius": {
+      "zh": "补给作用半径 (m)",
+      "en": "Supply Radius (m)",
+      "desc_zh": "医疗箱/弹药箱对周围队友生效的距离半径",
+      "desc_en": "Effective radius in meters for ammo or medical crates."
+    },
+    "MinRange": {
+      "zh": "最小射程 (m)",
+      "en": "Min Range (m)",
+      "desc_zh": "曲射或武器允许打击的最近距离",
+      "desc_en": "Minimum allowed firing distance in meters."
+    },
+    "MaxRange": {
+      "zh": "最大射程 (m)",
+      "en": "Max Range (m)",
+      "desc_zh": "曲射或武器允许打击的最远距离",
+      "desc_en": "Maximum allowed firing distance in meters."
+    },
+    "NearDistance": {
+      "zh": "近景模糊距离",
+      "en": "DOF Near Distance",
+      "desc_zh": "景深开始变清晰的近处距离",
+      "desc_en": "Near distance where depth-of-field blur begins clearing."
+    },
+    "FarDistance": {
+      "zh": "远景模糊距离",
+      "en": "DOF Far Distance",
+      "desc_zh": "景深开始模糊的远处距离",
+      "desc_en": "Far distance where depth-of-field blur begins."
+    },
+    "FocusDistance": {
+      "zh": "对焦距离",
+      "en": "DOF Focus Distance",
+      "desc_zh": "景深最清晰平面的焦点距离",
+      "desc_en": "Focal plane distance where the image is sharpest."
+    },
+    "BlurFilterDeviation": {
+      "zh": "模糊强度",
+      "en": "Blur Strength",
+      "desc_zh": "景深虚化的高斯模糊半径，越大越糊",
+      "desc_en": "Gaussian blur radius for depth-of-field (higher = blurrier)."
+    },
+    "SimpleDofMaxBlur": {
+      "zh": "最大模糊上限",
+      "en": "Simple DOF Max Blur",
+      "desc_zh": "简易景深允许的最大虚化程度",
+      "desc_en": "Maximum blur cap for simplified depth-of-field."
+    },
+    "Priority": {
+      "zh": "效果优先级",
+      "en": "Effect Priority",
+      "desc_zh": "多个视觉环境同时生效时的覆盖优先级",
+      "desc_en": "Blend override priority when multiple visual environments overlap."
+    },
+    "Visibility": {
+      "zh": "可见度/权重",
+      "en": "Visibility / Weight",
+      "desc_zh": "该视觉环境效果的混合权重（0~1）",
+      "desc_en": "Blending weight of this visual environment effect (0 to 1)."
+    },
+    "MixStart": {
+      "zh": "过渡起始值",
+      "en": "Mix Start",
+      "desc_zh": "效果开始渐变混合的起点",
+      "desc_en": "Start threshold for effect blending."
+    },
+    "MixEnd": {
+      "zh": "过渡结束值",
+      "en": "Mix End",
+      "desc_zh": "效果完全生效的终点",
+      "desc_en": "End threshold where effect reaches full strength."
+    },
+    "Enable": {
+      "zh": "启用开关",
+      "en": "Enable",
+      "desc_zh": "是否启用当前组件或效果",
+      "desc_en": "Whether this component or effect is enabled."
+    },
+    "Enabled": {
+      "zh": "引擎启用标志",
+      "en": "Engine Enabled Flag",
+      "desc_zh": "底层实体默认激活开关（引擎底层属性，通常无需改动）",
+      "desc_en": "Internal entity activation flag (engine boilerplate; rarely edited)."
+    },
+    "Flags": {
+      "zh": "引擎底层标志位",
+      "en": "Engine Flags Bitmask",
+      "desc_zh": "Frostbite 内部位掩码（引擎底层属性，通常无需改动）",
+      "desc_en": "Internal Frostbite bitmask flags (engine boilerplate; do not edit casually)."
+    },
+    "IsTraversable": {
+      "zh": "可穿越标志",
+      "en": "Is Traversable",
+      "desc_zh": "物理碰撞/AI 寻路底层标记（引擎底层属性，通常无需改动）",
+      "desc_en": "Internal AI navigation/collision traversable flag (engine boilerplate)."
+    },
+    "ClientRuntimeComponentCount": {
+      "zh": "客户端运行时组件数",
+      "en": "Client Runtime Component Count",
+      "desc_zh": "引擎序列化自动统计值（请勿随意修改）",
+      "desc_en": "Engine-computed serialized component count (do not modify)."
+    },
+    "ServerRuntimeComponentCount": {
+      "zh": "服务端运行时组件数",
+      "en": "Server Runtime Component Count",
+      "desc_zh": "引擎序列化自动统计值（请勿随意修改）",
+      "desc_en": "Engine-computed serialized component count (do not modify)."
+    },
+    "ClientRuntimeTransformationCount": {
+      "zh": "客户端变换矩阵数",
+      "en": "Client Runtime Transform Count",
+      "desc_zh": "引擎序列化自动统计值（请勿随意修改）",
+      "desc_en": "Engine-computed serialized transform count (do not modify)."
+    },
+    "ServerRuntimeTransformationCount": {
+      "zh": "服务端变换矩阵数",
+      "en": "Server Runtime Transform Count",
+      "desc_zh": "引擎序列化自动统计值（请勿随意修改）",
+      "desc_en": "Engine-computed serialized transform count (do not modify)."
+    },
+    "StreamRealm": {
+      "zh": "流式加载域",
+      "en": "Stream Realm",
+      "desc_zh": "引擎决定该资源在客户端/服务端流式加载的域标记（底层属性）",
+      "desc_en": "Engine streaming realm (client/server/both; internal boilerplate)."
+    },
+    "Realm": {
+      "zh": "逻辑执行域",
+      "en": "Execution Realm",
+      "desc_zh": "决定节点运行在客户端、服务端还是双端（引擎底层属性）",
+      "desc_en": "Determines whether this node runs on Client, Server, or Both (engine boilerplate)."
+    },
+    "SubRealm": {
+      "zh": "子执行域",
+      "en": "Sub-Realm",
+      "desc_zh": "引擎底层子执行域标记（通常无需改动）",
+      "desc_en": "Internal sub-realm execution flag (engine boilerplate)."
+    },
+    "RadiosityTypeOverride": {
+      "zh": "全局光照模式覆写",
+      "en": "Radiosity Override",
+      "desc_zh": "Enlighten 全局光照烘焙模式（纯渲染底层，不影响玩法）",
+      "desc_en": "Enlighten global illumination mode override (rendering boilerplate)."
+    },
+    "ForceSeparateEnlightenSystem": {
+      "zh": "独立光照系统开关",
+      "en": "Force Separate Enlighten",
+      "desc_zh": "是否强制分配独立 Enlighten 光照计算组（纯渲染底层）",
+      "desc_en": "Forces a separate Enlighten lighting system (rendering boilerplate)."
+    },
+    "CastSunShadowEnable": {
+      "zh": "投射太阳阴影",
+      "en": "Cast Sun Shadow",
+      "desc_zh": "模型是否投射太阳方向阴影（纯渲染属性）",
+      "desc_en": "Whether the mesh casts directional sun shadows (rendering only)."
+    },
+    "LightmapResolutionScale": {
+      "zh": "光照贴图分辨率缩放",
+      "en": "Lightmap Resolution Scale",
+      "desc_zh": "静态光照贴图的烘焙分辨率系数（纯渲染属性）",
+      "desc_en": "Baked static lightmap resolution multiplier (rendering only)."
+    },
+    "ShadowEnable": {
+      "zh": "启用阴影渲染",
+      "en": "Shadow Enable",
+      "desc_zh": "是否启用该实体的阴影投射（纯渲染属性）",
+      "desc_en": "Enables shadow casting for this entity (rendering only)."
+    },
+    "DynamicReflectionEnable": {
+      "zh": "启用动态反射",
+      "en": "Dynamic Reflection Enable",
+      "desc_zh": "模型是否参与动态反射渲染（纯渲染属性）",
+      "desc_en": "Includes this mesh in dynamic reflections (rendering only)."
+    },
+    "StaticReflectionEnable": {
+      "zh": "启用静态反射",
+      "en": "Static Reflection Enable",
+      "desc_zh": "模型是否参与静态环境反射（纯渲染属性）",
+      "desc_en": "Includes this mesh in static reflections (rendering only)."
+    },
+    "CastReflectionEnable": {
+      "zh": "投射反射开关",
+      "en": "Cast Reflection Enable",
+      "desc_zh": "物体是否出现在反射画面中（纯渲染属性）",
+      "desc_en": "Whether this object appears in reflection passes (rendering only)."
+    },
+    "CastEnvmapEnable": {
+      "zh": "投射环境贴图开关",
+      "en": "Cast Envmap Enable",
+      "desc_zh": "物体是否烘焙进环境反射立方体贴图（纯渲染属性）",
+      "desc_en": "Whether this object renders into environment cubemaps (rendering only)."
+    },
+    "LocalPlayerId": {
+      "zh": "本地玩家槽位 ID",
+      "en": "Local Player ID",
+      "desc_zh": "引擎标识本地玩家索引的底层字段（通常无需改动）",
+      "desc_en": "Internal local player slot index (engine boilerplate)."
+    },
+    "BucketOrder": {
+      "zh": "逻辑执行桶序号",
+      "en": "Bucket Execution Order",
+      "desc_zh": "引擎内部逻辑调度顺序编号（请勿随意修改）",
+      "desc_en": "Internal engine schematic scheduling bucket order (do not modify)."
+    },
+    "ExposePins": {
+      "zh": "暴露蓝图引脚",
+      "en": "Expose Schematic Pins",
+      "desc_zh": "Frostbite 编辑器蓝图连线引脚可见性标志（引擎底层）",
+      "desc_en": "Frostbite editor schematic pin exposure flag (engine boilerplate)."
+    },
+    "CollisionRootShapeIndex": {
+      "zh": "碰撞根形状索引",
+      "en": "Collision Root Shape Index",
+      "desc_zh": "Havok 物理碰撞网格根索引（引擎序列化字段，请勿随意修改）",
+      "desc_en": "Havok collision mesh root index (serialized engine field; do not modify)."
+    },
+    "RaycastRootShapeIndex": {
+      "zh": "射线检测根形状索引",
+      "en": "Raycast Root Shape Index",
+      "desc_zh": "Havok 子弹射线检测网格根索引（引擎序列化字段，请勿随意修改）",
+      "desc_en": "Havok raycast shape root index (serialized engine field; do not modify)."
+    },
+    "SourcePinId": {
+      "zh": "源引脚哈希 ID",
+      "en": "Source Pin ID",
+      "desc_zh": "蓝图事件/属性连线的输出引脚哈希（引擎底层）",
+      "desc_en": "Output pin hash for internal schematic connections (engine boilerplate)."
+    },
+    "TargetPinId": {
+      "zh": "目标引脚哈希 ID",
+      "en": "Target Pin ID",
+      "desc_zh": "蓝图事件/属性连线的输入引脚哈希（引擎底层）",
+      "desc_en": "Input pin hash for internal schematic connections (engine boilerplate)."
+    },
+    "TargetPinNameHash": {
+      "zh": "目标引脚名称哈希",
+      "en": "Target Pin Name Hash",
+      "desc_zh": "蓝图目标引脚名称的内部哈希值（引擎底层）",
+      "desc_en": "Internal hash of the target schematic pin name (engine boilerplate)."
+    },
+    "UpdatePassFlags": {
+      "zh": "帧更新阶段标志",
+      "en": "Update Pass Flags",
+      "desc_zh": "引擎帧循环调度阶段位掩码（请勿随意修改）",
+      "desc_en": "Engine frame-update pass bitmask (engine boilerplate; do not modify)."
+    },
+    "NetworkIdCount": {
+      "zh": "网络同步 ID 数量",
+      "en": "Network ID Count",
+      "desc_zh": "联机同步实体预分配的 ID 数量（引擎序列化自动生成）",
+      "desc_en": "Auto-generated count of networked entity IDs (do not modify)."
+    },
+    "DebrisCullDistance": {
+      "zh": "碎片特效裁剪距离",
+      "en": "Debris Cull Distance",
+      "desc_zh": "超过该距离后不再渲染碎片特效（纯画质/性能参数）",
+      "desc_en": "Distance beyond which debris effects are culled (performance only)."
+    },
+    "SoundCullDistance": {
+      "zh": "音效裁剪距离",
+      "en": "Sound Cull Distance",
+      "desc_zh": "超过该距离后不再播放该组件音效（纯音频/性能参数）",
+      "desc_en": "Distance beyond which component audio is culled (audio/performance only)."
+    },
+    "EffectCullDistance": {
+      "zh": "粒子特效裁剪距离",
+      "en": "Effect Cull Distance",
+      "desc_zh": "超过该距离后不再渲染粒子特效（纯画质/性能参数）",
+      "desc_en": "Distance beyond which particle VFX are culled (performance only)."
+    }
+  },
+  "tokens": {
+    "max": ["最大", "Max"],
+    "maximum": ["最大", "Maximum"],
+    "min": ["最小", "Min"],
+    "minimum": ["最小", "Minimum"],
+    "start": ["起始", "Start"],
+    "end": ["结束", "End"],
+    "initial": ["初始", "Initial"],
+    "base": ["基础", "Base"],
+    "default": ["默认", "Default"],
+    "current": ["当前", "Current"],
+    "target": ["目标", "Target"],
+    "damage": ["伤害", "Damage"],
+    "falloff": ["衰减", "Falloff"],
+    "distance": ["距离", "Distance"],
+    "range": ["射程/范围", "Range"],
+    "radius": ["半径", "Radius"],
+    "speed": ["速度", "Speed"],
+    "velocity": ["速度", "Velocity"],
+    "gravity": ["重力", "Gravity"],
+    "drag": ["阻力", "Drag"],
+    "time": ["时间", "Time"],
+    "duration": ["持续时间", "Duration"],
+    "delay": ["延迟", "Delay"],
+    "cooldown": ["冷却", "Cooldown"],
+    "replenish": ["补给", "Replenish"],
+    "supply": ["补给", "Supply"],
+    "heal": ["治疗", "Heal"],
+    "rate": ["速率", "Rate"],
+    "fire": ["开火", "Fire"],
+    "firing": ["开火", "Firing"],
+    "reload": ["换弹", "Reload"],
+    "ammo": ["弹药", "Ammo"],
+    "magazine": ["弹匣", "Magazine"],
+    "magazines": ["弹匣", "Magazines"],
+    "mag": ["弹匣", "Mag"],
+    "capacity": ["容量", "Capacity"],
+    "bullet": ["子弹", "Bullet"],
+    "bullets": ["子弹", "Bullets"],
+    "shell": ["弹丸", "Shell"],
+    "shells": ["弹丸", "Shells"],
+    "clip": ["桥夹", "Clip"],
+    "stripper": ["桥夹", "Stripper"],
+    "bolt": ["拉栓", "Bolt"],
+    "projectile": ["弹丸", "Projectile"],
+    "recoil": ["后坐力", "Recoil"],
+    "dispersion": ["扩散", "Dispersion"],
+    "sway": ["晃动", "Sway"],
+    "zoom": ["开镜/缩放", "Zoom"],
+    "fov": ["视野(FOV)", "FOV"],
+    "heat": ["热量", "Heat"],
+    "overheat": ["过热", "Overheat"],
+    "cool": ["冷却", "Cool"],
+    "health": ["生命值", "Health"],
+    "armor": ["装甲", "Armor"],
+    "shield": ["护盾", "Shield"],
+    "blast": ["爆炸", "Blast"],
+    "explosion": ["爆炸", "Explosion"],
+    "detonation": ["引爆", "Detonation"],
+    "fuse": ["引信", "Fuse"],
+    "trigger": ["触发", "Trigger"],
+    "impulse": ["冲击力", "Impulse"],
+    "suppression": ["压制", "Suppression"],
+    "blur": ["模糊", "Blur"],
+    "dof": ["景深", "DOF"],
+    "focus": ["对焦", "Focus"],
+    "near": ["近距", "Near"],
+    "far": ["远距", "Far"],
+    "inner": ["内圈", "Inner"],
+    "outer": ["外圈", "Outer"],
+    "scale": ["缩放/倍率", "Scale"],
+    "multiplier": ["倍率", "Multiplier"],
+    "factor": ["系数", "Factor"],
+    "offset": ["偏移", "Offset"],
+    "angle": ["角度", "Angle"],
+    "pitch": ["俯仰", "Pitch"],
+    "yaw": ["偏航", "Yaw"],
+    "roll": ["滚转", "Roll"],
+    "height": ["高度", "Height"],
+    "width": ["宽度", "Width"],
+    "length": ["长度", "Length"],
+    "count": ["数量", "Count"],
+    "size": ["尺寸", "Size"],
+    "weight": ["权重", "Weight"],
+    "mass": ["质量", "Mass"],
+    "friction": ["摩擦", "Friction"],
+    "damping": ["阻尼", "Damping"],
+    "threshold": ["阈值", "Threshold"],
+    "spawn": ["重生", "Spawn"],
+    "spawned": ["重生时", "Spawned"],
+    "respawn": ["重生", "Respawn"],
+    "added": ["增加", "Added"],
+    "add": ["增加", "Add"],
+    "deploy": ["部署", "Deploy"],
+    "deployed": ["架设", "Deployed"],
+    "live": ["存活", "Live"],
+    "lifetime": ["存活时间", "Lifetime"],
+    "enable": ["启用", "Enable"],
+    "enabled": ["启用", "Enabled"],
+    "disable": ["禁用", "Disable"],
+    "is": ["是否", "Is"],
+    "has": ["是否包含", "Has"],
+    "allow": ["允许", "Allow"],
+    "use": ["使用", "Use"],
+    "auto": ["自动", "Auto"],
+    "ignore": ["忽略", "Ignore"],
+    "check": ["校验", "Check"],
+    "fill": ["填满", "Fill"],
+    "first": ["首发", "First"],
+    "shot": ["单发", "Shot"],
+    "burst": ["点射", "Burst"],
+    "stand": ["站姿", "Stand"],
+    "crouch": ["蹲姿", "Crouch"],
+    "prone": ["趴姿", "Prone"],
+    "move": ["移动", "Move"],
+    "moving": ["移动", "Moving"],
+    "hip": ["腰射", "Hip"],
+    "ads": ["开镜", "ADS"],
+    "horizontal": ["水平", "Horizontal"],
+    "vertical": ["垂直", "Vertical"],
+    "decrease": ["恢复/衰减", "Decrease"],
+    "increase": ["增加", "Increase"],
+    "per": ["每", "Per"],
+    "second": ["秒", "Second"],
+    "cull": ["裁剪", "Cull"],
+    "shadow": ["阴影", "Shadow"],
+    "reflection": ["反射", "Reflection"],
+    "lightmap": ["光照贴图", "Lightmap"],
+    "camera": ["镜头", "Camera"],
+    "transition": ["过渡", "Transition"],
+    "crosshair": ["准星", "Crosshair"],
+    "weapon": ["武器", "Weapon"],
+    "vehicle": ["载具", "Vehicle"],
+    "soldier": ["步兵", "Soldier"],
+    "player": ["玩家", "Player"],
+    "turret": ["炮塔", "Turret"],
+    "engine": ["引擎", "Engine"],
+    "thrust": ["推力", "Thrust"],
+    "torque": ["扭矩", "Torque"],
+    "rpm": ["转速(RPM)", "RPM"],
+    "gear": ["挡位", "Gear"],
+    "brake": ["刹车", "Brake"],
+    "steer": ["转向", "Steer"],
+    "wheel": ["车轮", "Wheel"],
+    "wing": ["机翼", "Wing"],
+    "lift": ["升力", "Lift"],
+    "kickback": ["枪身后坐", "Kickback"],
+    "uniform": ["均匀", "Uniform"],
+    "sound": ["音效", "Sound"],
+    "debris": ["碎片", "Debris"],
+    "effect": ["特效", "Effect"]
+  }
+}

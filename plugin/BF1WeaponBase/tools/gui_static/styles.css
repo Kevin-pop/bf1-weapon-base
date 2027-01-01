@@ -99,7 +99,7 @@
 
   /* 2-Column App Shell */
   .app-shell {
-    max-width: 1320px;
+    max-width: 1840px;
     margin: 0 auto;
     padding: 16px 20px 132px;
     display: grid;
@@ -775,7 +775,7 @@
     font-size: 12px; font-weight: 600; color: #334155;
   }
   .log-box {
-    max-width: 1320px;
+    max-width: 1840px;
     margin: 0 auto;
     padding: 8px 20px;
     font-family: "Cascadia Mono", Consolas, monospace;
@@ -787,7 +787,7 @@
     line-height: 1.55;
   }
   .footer-log-strip {
-    max-width: 1320px;
+    max-width: 1840px;
     margin: 0 auto;
     padding: 5px 20px;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -803,7 +803,7 @@
     font-family: "Cascadia Mono", Consolas, monospace;
   }
   .footer-main {
-    max-width: 1320px;
+    max-width: 1840px;
     margin: 0 auto;
     padding: 9px 20px;
     display: flex; align-items: center; justify-content: space-between;
@@ -1369,4 +1369,64 @@
     padding-left: 10px;
     border-left: 2px solid #e2e8f0;
   }
+  /* Responsive 2-column parameter grid & Weapon Quick-Workbench Strip */
+  .tuner-param-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
+    gap: 0 20px;
+    align-items: start;
+  }
+  .tuner-param-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-top: 1px solid #f1f5f9;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .tuner-quick-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .tuner-quick-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+  }
+  .tuner-quick-card.is-dirty {
+    border-color: #60a5fa;
+    background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+  }
+  .tuner-quick-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .tuner-shared-banner {
+    margin: 6px 0 8px 0;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  @media (max-width: 1080px) {
+    .tuner-param-grid { grid-template-columns: 1fr; }
+  }
+
 

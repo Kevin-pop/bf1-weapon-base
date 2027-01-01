@@ -299,10 +299,87 @@ class ParamTunerPipelineTests(unittest.TestCase):
         b_ebx = _build_minimal_root_ebx("BulletEntityData")
         v_ebx = _build_minimal_root_ebx("VehicleEntityData")
         o_ebx = _build_minimal_root_ebx("SomeRandomAsset")
+        sfx_ebx = _build_minimal_root_ebx("SoundWaveAsset")
+        vfx_ebx = _build_minimal_root_ebx("EffectBlueprint")
+        mesh_ebx = _build_minimal_root_ebx("RigidMeshAsset")
+        unlock_ebx = _build_minimal_root_ebx("UnlockAsset")
+        w_unlock_ebx = _build_minimal_root_ebx("SoldierWeaponUnlockAsset")
         self.assertEqual(pt._classify_ebx_by_primary_class(w_ebx), "weapons")
         self.assertEqual(pt._classify_ebx_by_primary_class(b_ebx), "weapons")
         self.assertEqual(pt._classify_ebx_by_primary_class(v_ebx), "maps_vehicles")
         self.assertIsNone(pt._classify_ebx_by_primary_class(o_ebx))
+
+        # Audio/VFX/mesh/unlock/non-gameplay EBX assets must be filtered out
+        self.assertFalse(pt._is_non_tunable_ebx_primary_class(w_ebx))
+        self.assertFalse(pt._is_non_tunable_ebx_primary_class(v_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(sfx_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(vfx_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(mesh_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(unlock_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(w_unlock_ebx))
+        self.assertTrue(pt._is_non_tunable_ebx_primary_class(o_ebx))
+        self.assertFalse(
+            pt._is_experience_tunable_asset(
+                "gameplay/vehicles/halberstadt/a10_hit_dust", "maps_vehicles", is_from_mod=True
+            )
+        )
+        self.assertFalse(
+            pt._is_experience_tunable_asset(
+                "gameplay/vehicles/halberstadt/a10_jet_rpm_high", "maps_vehicles", is_from_mod=True
+            )
+        )
+        # Non-combat preview/ghost/dummy items must be filtered out
+        self.assertFalse(
+            pt._is_experience_tunable_asset(
+                "gameplay/gadgets/atmine/atmine_projectile_preview", "gadgets", is_from_mod=False
+            )
+        )
+        # Carrier-qualified & ammo-type projectiles must have distinct Chinese labels and role descriptions
+        lbl_inf = pt._friendly_weapon_name("gameplay/gadgets/atgrenade/atgrenade_projectile")
+        lbl_put = pt._friendly_weapon_name("gameplay/gadgets/atgrenade/atgrenade_projectile_putilov")
+        desc_inf = pt._describe_asset_role("gameplay/gadgets/atgrenade/atgrenade_projectile", "gadgets")
+        desc_put = pt._describe_asset_role("gameplay/gadgets/atgrenade/atgrenade_projectile_putilov", "gadgets")
+        self.assertNotEqual(lbl_inf, lbl_put)
+        self.assertIn("普梯洛夫", lbl_put)
+        self.assertNotEqual(desc_inf, desc_put)
+        self.assertIn("普梯洛夫", desc_put)
+
+        lbl_flare = pt._friendly_weapon_name("gameplay/gadgets/flaregun/flare_projectile")
+        lbl_flare_sig = pt._friendly_weapon_name("gameplay/gadgets/flaregun/flare_projectile_signal")
+        self.assertNotEqual(lbl_flare, lbl_flare_sig)
+        self.assertIn("信号", lbl_flare_sig)
+
+        # Gadgets & vehicles fold their projectiles/explosions/gunsway into their parent item
+        fold_map = {
+            "gameplay/gadgets/flaregun/flaregun": {
+                "asset": "gameplay/gadgets/flaregun/flaregun", "category": "gadgets",
+                "label": "信号枪", "source": "vanilla", "source_mod": "游戏本体",
+            },
+            "gameplay/gadgets/flaregun/flare_projectile": {
+                "asset": "gameplay/gadgets/flaregun/flare_projectile", "category": "gadgets",
+                "label": lbl_flare, "source": "vanilla", "source_mod": "游戏本体",
+            },
+            "gameplay/gadgets/flaregun/flare_projectile_signal": {
+                "asset": "gameplay/gadgets/flaregun/flare_projectile_signal", "category": "gadgets",
+                "label": lbl_flare_sig, "source": "vanilla", "source_mod": "游戏本体",
+            },
+            "gameplay/vehicles/markv/markv": {
+                "asset": "gameplay/vehicles/markv/markv", "category": "maps_vehicles",
+                "label": "Mark V 巡航坦克", "source": "vanilla", "source_mod": "游戏本体",
+            },
+            "gameplay/vehicles/markv/markv_6pounder_explosion": {
+                "asset": "gameplay/vehicles/markv/markv_6pounder_explosion", "category": "maps_vehicles",
+                "label": "Mark V · 爆炸参数", "source": "vanilla", "source_mod": "游戏本体",
+            },
+        }
+        pt._fold_weapon_companions(fold_map)
+        self.assertIn("gameplay/gadgets/flaregun/flaregun", fold_map)
+        self.assertNotIn("gameplay/gadgets/flaregun/flare_projectile", fold_map)
+        self.assertNotIn("gameplay/gadgets/flaregun/flare_projectile_signal", fold_map)
+        self.assertEqual(len(fold_map["gameplay/gadgets/flaregun/flaregun"].get("companion_assets") or []), 2)
+        self.assertIn("gameplay/vehicles/markv/markv", fold_map)
+        self.assertNotIn("gameplay/vehicles/markv/markv_6pounder_explosion", fold_map)
+        self.assertEqual(len(fold_map["gameplay/vehicles/markv/markv"].get("companion_assets") or []), 1)
 
     def test_fold_weapon_bullets_by_imports(self) -> None:
         bullet_guid = uuid.uuid4().bytes_le
@@ -400,6 +477,168 @@ class ParamTunerPipelineTests(unittest.TestCase):
             self.assertEqual(len(res["asset_patches"][auto_asset]), 1)
             self.assertEqual(res["asset_patches"][auto_asset][0]["inst_idx"], 2)
             self.assertEqual(res["asset_patches"][auto_asset][0]["value"], 650.0)
+
+    def test_replace_import_patch_and_validation(self) -> None:
+        orig_imp = bytes.fromhex("11" * 32)
+        second_imp = bytes.fromhex("22" * 32)
+        raw = _build_minimal_root_ebx("SoldierWeaponData", imports=[orig_imp, second_imp])
+        target_hex = "0c763aabaff9f045af8ca0145f05dccc2aea8516b2ef154bb191985bdd992741"
+
+        patched, cnt, warns = pt.apply_scalar_patches_to_ebx(raw, [
+            {"op": "replace_import", "import_idx": 1, "value": target_hex},
+        ])
+        self.assertEqual(cnt, 1)
+        self.assertEqual(warns, [])
+        self.assertEqual(patched[64:96], orig_imp)
+        self.assertEqual(patched[96:128], bytes.fromhex(target_hex))
+
+        # Out-of-range import_idx and bad hex produce warnings without crashing
+        patched2, cnt2, warns2 = pt.apply_scalar_patches_to_ebx(raw, [
+            {"op": "replace_import", "import_idx": 9, "value": target_hex},
+            {"op": "replace_import", "import_idx": 0, "value": "not-hex"},
+        ])
+        self.assertEqual(cnt2, 0)
+        self.assertEqual(len(warns2), 2)
+        self.assertEqual(patched2, raw)
+
+    def test_validate_tuner_patches_blocks_unsafe_values(self) -> None:
+        bad = pt.validate_tuner_patches({
+            "gameplay/weapons/smg/mp18/mp18": [
+                {"field_path": "Ammo.MagazineCapacity", "value": 0},
+                {"field_path": "FireLogic.RateOfFire", "value": -10},
+                {"field_path": "FireLogic.FireLogicType", "value": 9},
+                {"op": "replace_import", "import_idx": 0, "value": "deadbeef"},
+            ]
+        })
+        self.assertFalse(bad["ok"])
+        self.assertEqual(len(bad["errors"]), 4)
+
+        warn_only = pt.validate_tuner_patches({
+            "gameplay/weapons/smg/mp18/mp18": [
+                {"field_path": "Ammo.MagazineCapacity", "value": 300},
+                {"field_path": "FireLogic.RateOfFire", "value": 3600},
+                {"field_path": "FireLogic.FireLogicType", "value": 2},
+                {"op": "replace_import", "import_idx": 0, "value": "0c763aabaff9f045af8ca0145f05dccc2aea8516b2ef154bb191985bdd992741"},
+            ]
+        })
+        self.assertTrue(warn_only["ok"])
+        self.assertEqual(warn_only["errors"], [])
+        self.assertEqual(len(warn_only["warnings"]), 2)
+
+    def test_inspect_weapon_quick_controls_synthetic_and_real(self) -> None:
+        raw = _build_synthetic_weapon_ebx(base_rof=550.0, base_fire_logic_type=2, base_mag_cap=32)
+        qc = pt.inspect_weapon_quick_controls(raw)
+        self.assertIsNotNone(qc)
+        assert qc is not None
+        self.assertEqual(qc["inst_idx"], 2)
+        self.assertEqual(qc["fields"]["Ammo.MagazineCapacity"], 32)
+        self.assertEqual(qc["fields"]["FireLogic.FireLogicType"], 2)
+        self.assertAlmostEqual(float(qc["fields"]["FireLogic.RateOfFire"]), 550.0, places=2)
+
+        # If local BF1Resource cache is present, verify real Shot.ProjectileData import resolution
+        martini = Path(r"D:\FrostyTool\BF1Resource\gameplay\weapons\singleaction\martinihenry\martinihenry.ebx")
+        if martini.is_file():
+            mqc = pt.inspect_weapon_quick_controls(martini.read_bytes())
+            self.assertIsNotNone(mqc)
+            assert mqc is not None
+            self.assertEqual(mqc["fields"].get("Ammo.MagazineCapacity"), 1)
+            self.assertIsNotNone(mqc["projectile"])
+            self.assertEqual(len(mqc["projectile"]["current_hex"]), 64)
+
+    def test_fold_weapon_companions_marks_shared_by_across_weapons(self) -> None:
+        bullet_guid = uuid.uuid4().bytes_le
+        bullet_raw = _build_minimal_root_ebx("BulletEntityData", file_guid=bullet_guid)
+        imp = bullet_guid + uuid.uuid4().bytes_le
+        w1_raw = _build_minimal_root_ebx("SoldierWeaponData", imports=[imp])
+        w2_raw = _build_minimal_root_ebx("SoldierWeaponData", imports=[imp])
+
+        b_path = "gameplay/weapons/common/bullets/shared_792"
+        w1_path = "gameplay/weapons/lmgs/mg0815/mg0815"
+        w2_path = "gameplay/weapons/lmgs/parabellum/parabellum"
+        by_asset = {
+            b_path: {"asset": b_path, "category": "weapons", "label": "弹药 · 7.92mm", "source": "vanilla", "source_mod": "游戏本体"},
+            w1_path: {"asset": w1_path, "category": "weapons", "label": "MG 08/15", "source": "vanilla", "source_mod": "游戏本体"},
+            w2_path: {"asset": w2_path, "category": "weapons", "label": "帕拉贝伦 MG14/17", "source": "vanilla", "source_mod": "游戏本体"},
+        }
+        pt._fold_weapon_companions(by_asset, mod_ebx_raw={b_path: bullet_raw, w1_path: w1_raw, w2_path: w2_raw})
+        self.assertNotIn(b_path, by_asset)
+        for wp in (w1_path, w2_path):
+            comps = by_asset[wp].get("companion_assets") or []
+            self.assertEqual(len(comps), 1)
+            self.assertEqual(set(comps[0].get("shared_by") or []), {"MG 08/15", "帕拉贝伦 MG14/17"})
+
+    def test_trilingual_glossary_classes_fields_vectors_and_overlays(self) -> None:
+        from split_mod_core import param_glossary as pg
+
+        # Built-in class & field trilingual lookups
+        cls_info = pg.explain_class_i18n("HealthStateData")
+        self.assertTrue(cls_info["zh"])
+        self.assertTrue(cls_info["zh_tw"])
+        self.assertEqual(cls_info["en"], "Health State Data")
+        self.assertTrue(cls_info["desc_en"])
+
+        # Contextual vector axis (.z under InitialSpeed)
+        vec_z = pg.explain_field_i18n("Shot.InitialSpeed.z")
+        self.assertIn("初速", vec_z["zh"])
+        self.assertIn("velocity", (vec_z["desc_en"] + " " + vec_z["en"]).lower())
+        self.assertFalse(vec_z["is_boilerplate"])
+
+        # Engine boilerplate detection
+        bp = pg.explain_field_i18n("StreamRealm")
+        self.assertTrue(bp["is_boilerplate"])
+        self.assertTrue(bp["zh_tw"])
+
+        # BF1 Traditional Chinese terminology conversion
+        self.assertIn("後座力", pg.to_zh_tw("后坐力"))
+        self.assertIn("手榴彈", pg.to_zh_tw("手雷"))
+
+        # External *.glossary.json overlay in Mods dir
+        with tempfile.TemporaryDirectory() as td:
+            ov_path = Path(td) / "steelfront.glossary.json"
+            ov_path.write_text(json.dumps({
+                "assets": {
+                    "gameplay/vehicles/sf_custom_tank": {
+                        "zh": "钢铁前线重型坦克",
+                        "en": "SteelFront Heavy Tank",
+                        "desc_zh": "独立新增重型装甲载具",
+                        "desc_en": "Standalone heavy armored vehicle."
+                    }
+                }
+            }, ensure_ascii=False), encoding="utf-8")
+            try:
+                pg.set_extra_glossary_dirs([td])
+                ov = pg.explain_asset_i18n("gameplay/vehicles/sf_custom_tank")
+                self.assertEqual(ov["zh"], "钢铁前线重型坦克")
+                self.assertEqual(ov["en"], "SteelFront Heavy Tank")
+                self.assertIn("重型裝甲載具", ov["desc_tw"])
+            finally:
+                pg.set_extra_glossary_dirs([])
+
+    def test_inspect_ebx_tunable_params_mod_diff_and_capability_tags(self) -> None:
+        base_raw = _build_synthetic_weapon_ebx(base_rof=500.0, base_fire_logic_type=3, base_mag_cap=30)
+        mod_raw = _build_synthetic_weapon_ebx(base_rof=750.0, base_fire_logic_type=3, base_mag_cap=60)
+        info = pt.inspect_ebx_tunable_params(
+            mod_raw,
+            "gameplay/weapons/smg/custom_mod_smg/custom_mod_smg",
+            base_raw_ebx=base_raw,
+        )
+        # Vanilla vs Mod Diff detection
+        self.assertGreaterEqual(info["mod_diff_count"], 2)
+        changed_paths = {
+            f["field_path"]: f.get("base_value")
+            for inst in info["all_instances"]
+            for f in inst["fields"]
+            if f.get("mod_changed")
+        }
+        self.assertIn("FireLogic.RateOfFire", changed_paths)
+        self.assertAlmostEqual(float(changed_paths["FireLogic.RateOfFire"]), 500.0, places=1)
+        self.assertEqual(changed_paths.get("Ammo.MagazineCapacity"), 30)
+
+        # Auto-generated trilingual capability tags
+        self.assertTrue(any("750 RPM" in t for t in info["capability_tags_zh"]))
+        self.assertTrue(any("60 发" in t for t in info["capability_tags_zh"]))
+        self.assertTrue(any("60 發" in t for t in info["capability_tags_tw"]))
+        self.assertTrue(any("60 rds" in t for t in info["capability_tags_en"]))
 
 
 if __name__ == "__main__":

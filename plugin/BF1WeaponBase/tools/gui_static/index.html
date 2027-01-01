@@ -475,9 +475,9 @@
             </select>
             <input type="text" id="tuner_asset_search" placeholder="🔍 搜索道具名或英文（简繁通用，如 扫荡 / 1907 / 反坦克手榴弹 / 轻型坦克）…" style="flex:1;min-width:180px;font-size:12px;padding:4px 8px;" oninput="onTunerSearchInput()" />
           </div>
-          <div style="display:grid;grid-template-columns:minmax(230px, 300px) 1fr;gap:12px;align-items:start;">
-            <div id="tuner_asset_list" style="height:clamp(540px, 68vh, 760px);overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:#fafcff;"></div>
-            <div id="tuner_editor_pane" style="min-width:0;height:clamp(540px, 68vh, 760px);border:1px solid var(--border);border-radius:8px;padding:12px;background:#f8fafc;overflow-y:auto;overflow-anchor:none;">
+          <div style="display:grid;grid-template-columns:minmax(250px, 320px) 1fr;gap:12px;align-items:start;">
+            <div id="tuner_asset_list" style="height:clamp(540px, 72vh, 840px);overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:#fafcff;"></div>
+            <div id="tuner_editor_pane" style="min-width:0;height:clamp(540px, 72vh, 840px);border:1px solid var(--border);border-radius:8px;padding:12px;background:#f8fafc;overflow-y:auto;overflow-anchor:none;">
               <div class="empty-state">点击任意武器、配备或地图资产，即可按镜子槽位或自由模式调校参数。</div>
             </div>
           </div>
@@ -498,14 +498,41 @@
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
               <span id="tuner_pending_summary" class="muted" style="font-size:12px;">当前暂无待保存的参数修改。</span>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+                <input type="file" id="tuner_preset_file_input" accept=".json,application/json" class="hidden" onchange="importTunerPresetJson(this)" />
+                <button type="button" id="btn_tuner_review" onclick="openTunerReviewModal()" disabled title="查看全部待保存参数改动明细并可逐条撤销">📋 查看改动</button>
+                <button type="button" id="btn_tuner_export_json" onclick="exportTunerPresetJson()" disabled title="将当前待保存改动导出为 JSON 方案文件便于备份或分享">导出方案</button>
+                <button type="button" onclick="document.getElementById('tuner_preset_file_input').click()" title="从 JSON 方案文件导入参数改动">导入方案</button>
                 <button type="button" id="btn_tuner_reset_all_bot" onclick="clearTunerPending()" disabled title="将全部未保存的参数修改一键恢复为初始值">↺ 全局一键恢复</button>
                 <button type="button" id="btn_tuner_write_inplace" onclick="saveTunerPatches('inplace')" title="仅当指定了单个 .fbmod 且改动都在该包内时适用">无损写回指定 Mod (.bak)</button>
                 <button type="button" class="btn-primary" onclick="saveTunerPatches('export')">导出独立微调包 (.fbmod)</button>
               </div>
             </div>
+            <div class="muted" style="font-size:11.5px;line-height:1.45;padding-top:6px;border-top:1px dashed #e2e8f0;">
+              💡 <strong>独立微调包用法</strong>：仅导出本次改动的 EBX（几十 KB，零修改原 Mod）；同时改了本体与多个 Mod 时会按 FMM 顺序取最终底本并合并到同一包内。导入 FMM 后<strong>保持原 Mod 启用</strong>并将此微调包<strong>放到列表最底部</strong>即可生效，想还原只需取消勾选该包。
+            </div>
           </div>
           <div id="tuner_result_box" style="margin-top:8px;"></div>
+        </div>
+        <!-- Parameter Workshop Change-Review Modal -->
+        <div id="tuner_review_modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeTunerReviewModal()">
+          <div class="modal-box" style="width:min(880px, 94vw);">
+            <div class="modal-head">
+              <div class="modal-title-wrap">
+                <div class="modal-title-icon">📋</div>
+                <span>待保存参数改动明细</span>
+              </div>
+              <button type="button" class="modal-close-btn" onclick="closeTunerReviewModal()" aria-label="关闭">×</button>
+            </div>
+            <div id="tuner_review_body" class="modal-body" style="overflow-y:auto;max-height:66vh;"></div>
+            <div class="modal-foot">
+              <span id="tuner_review_foot_info" class="muted" style="font-size:12px;"></span>
+              <div style="display:flex;gap:8px;">
+                <button type="button" onclick="exportTunerPresetJson()">导出 JSON 方案</button>
+                <button type="button" class="btn-primary" onclick="closeTunerReviewModal()">关闭</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
