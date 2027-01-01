@@ -1137,55 +1137,26 @@ def fuse_mods(
         + " 请在 Frosty Mod Manager 中移除或取消勾选原始 Mod，再启用本目录内的新包。"
     )
 
+    # Always detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod)
+    tuning_suggestions: list[dict] = []
+    try:
+        all_stage_readers = [
+            rdr for st in staged_sources for rdr in st["readers_by_bucket"].values()
+        ]
+        tuning_suggestions = _collect_rof_tuning_suggestions(
+            all_stage_readers,
+            by_key,
+            base_dir,
+            merged_regular_ebx=merged_regular_ebx,
+        )
+        if tuning_suggestions:
+            _log(f"检测到 {len(tuning_suggestions)} 把武器射速相对原版有变动，已开放按镜子槽位调优。")
+    except Exception as _te:
+        _log(f"  [提示] 射速变动扫描跳过: {_te}")
+
     decisions_exported_str: str | None = None
     if decision_collector is not None and export_decisions_path is not None:
-        # Detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod for standalone weapons)
-        try:
-            unlock_gmap: dict[str, str] = {}
-            for st in staged_sources:
-                unlock_gmap.update(build_unlock_guid_map_from_reader(st["reader"]))
-            tuning_suggestions: list[dict] = []
-            for (kind, name_cf), per_src in by_key.items():
-                if kind != "ebx" or "/weapons/" not in name_cf or name_cf.endswith("_gunsway"):
-                    continue
-                src_ids = sorted(per_src.keys())
-                first_rdr, first_rec = per_src[src_ids[0]][0]
-                asset_name = first_rec["name"]
-                if (kind, name_cf) in merged_regular_ebx:
-                    try:
-                        final_raw = decode_cas(merged_regular_ebx[(kind, name_cf)]["payload_bytes"])
-                    except Exception:
-                        continue
-                else:
-                    last_rdr, last_rec = per_src[src_ids[-1]][0]
-                    try:
-                        final_raw = last_rdr.read_unpacked(last_rec)
-                    except Exception:
-                        continue
-                stock_path = find_base_ebx(base_dir, asset_name)
-                if stock_path is not None:
-                    base_raw = stock_path.read_bytes()
-                    is_standalone = False
-                elif len(src_ids) >= 2:
-                    base_raw = first_rdr.read_unpacked(first_rec)
-                    is_standalone = True
-                else:
-                    continue
-                sug = detect_rof_changed_weapon(
-                    asset_name,
-                    final_raw,
-                    base_raw,
-                    guid_to_name=unlock_gmap,
-                    is_standalone_new=is_standalone,
-                )
-                if sug is not None:
-                    tuning_suggestions.append(sug)
-            tuning_suggestions.sort(key=lambda x: (0 if x.get("needs_shake_attention") else 1, x["asset"].lower()))
-            decision_collector.tuning_suggestions = tuning_suggestions
-            if tuning_suggestions:
-                _log(f"检测到 {len(tuning_suggestions)} 把武器射速相对原版有变动，已开放按镜子槽位调优。")
-        except Exception as _te:
-            _log(f"  [提示] 射速变动扫描跳过: {_te}")
+        decision_collector.tuning_suggestions = tuning_suggestions
         prev_manifest = decision_resolver.manifest if decision_resolver is not None else None
         saved_dec = decision_collector.build_manifest(previous=prev_manifest).save(export_decisions_path)
         decisions_exported_str = str(saved_dec)
@@ -1218,6 +1189,7 @@ def fuse_mods(
         "decisions_applied_fields": len(decision_resolver.applied_fields) if decision_resolver else 0,
         "decisions_applied_records": len(decision_resolver.applied_records) if decision_resolver else 0,
         "decision_warnings": list(decision_resolver.warnings) if decision_resolver else [],
+        "tuning_suggestions": tuning_suggestions,
         "post_split_reminder": post_reminder,
         "readme_output": None,
         "internal_overlap_summary": {
@@ -1231,6 +1203,73 @@ def fuse_mods(
     if not dry_run and modules_output:
         report["readme_output"] = str(write_output_readme(out_dir, [report]))
     return report
+
+
+def _collect_rof_tuning_suggestions(
+    readers: list[FbmodReader],
+    by_key: dict,
+    base_dir: Path,
+    merged_regular_ebx: dict | None = None,
+) -> list[dict]:
+    """Detect weapons whose RateOfFire changed vs vanilla (or vs introducing base mod)."""
+    unlock_gmap: dict[str, str] = {}
+    for rdr in readers:
+        try:
+            unlock_gmap.update(build_unlock_guid_map_from_reader(rdr))
+        except Exception:
+            continue
+
+    merged_map = merged_regular_ebx or {}
+    tuning_suggestions: list[dict] = []
+    for (kind, name_cf), per_src in by_key.items():
+        if kind != "ebx" or "/weapons/" not in name_cf or name_cf.endswith("_gunsway"):
+            continue
+        src_ids = sorted(per_src.keys())
+        first_entry = per_src[src_ids[0]]
+        first_rdr, first_rec = first_entry[0] if isinstance(first_entry, list) else first_entry
+        if first_rec.get("handler", 0) != 0 or first_rec.get("index", 0) < 0:
+            continue
+        asset_name = first_rec["name"]
+        if (kind, name_cf) in merged_map:
+            try:
+                final_raw = decode_cas(merged_map[(kind, name_cf)]["payload_bytes"])
+            except Exception:
+                continue
+        else:
+            last_entry = per_src[src_ids[-1]]
+            last_rdr, last_rec = last_entry[0] if isinstance(last_entry, list) else last_entry
+            if last_rec.get("handler", 0) != 0 or last_rec.get("index", 0) < 0:
+                continue
+            try:
+                final_raw = last_rdr.read_unpacked(last_rec)
+            except Exception:
+                continue
+        stock_path = find_base_ebx(base_dir, asset_name)
+        if stock_path is not None:
+            try:
+                base_raw = stock_path.read_bytes()
+            except OSError:
+                continue
+            is_standalone = False
+        elif len(src_ids) >= 2:
+            try:
+                base_raw = first_rdr.read_unpacked(first_rec)
+            except Exception:
+                continue
+            is_standalone = True
+        else:
+            continue
+        sug = detect_rof_changed_weapon(
+            asset_name,
+            final_raw,
+            base_raw,
+            guid_to_name=unlock_gmap,
+            is_standalone_new=is_standalone,
+        )
+        if sug is not None:
+            tuning_suggestions.append(sug)
+    tuning_suggestions.sort(key=lambda x: (0 if x.get("needs_shake_attention") else 1, x["asset"].lower()))
+    return tuning_suggestions
 
 
 def scan_fuse_decisions(
@@ -1377,6 +1416,15 @@ def scan_fuse_decisions(
                     reason=mstats.get("status", "handler_incompatible"),
                     candidates=cand_names,
                 )
+
+    try:
+        collector.tuning_suggestions = _collect_rof_tuning_suggestions(
+            [rdr for _, _, rdr in readers],
+            by_key,
+            base_dir,
+        )
+    except Exception:
+        pass
 
     return collector.build_manifest(previous=prev_manifest)
 

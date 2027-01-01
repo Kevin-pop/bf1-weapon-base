@@ -3090,6 +3090,22 @@ function renderSplitResult(r) {
     `;
   }
   const hasSavedDec = !!(((document.getElementById("decisions_path") || {}).value || "").trim());
+  const tuningSugs = (isFuse && Array.isArray(r.tuning_suggestions)) ? r.tuning_suggestions : [];
+  let fuseTuningHtml = "";
+  if (tuningSugs.length) {
+    const hiCnt = tuningSugs.filter(x => x.needs_shake_attention).length;
+    const preview = tuningSugs.slice(0, 6).map(x => `${x.weapon_label} (${x.base_rof}→${x.merged_rof} RPM)`).join("、");
+    const more = tuningSugs.length > 6 ? ` 等共 ${tuningSugs.length} 把` : "";
+    fuseTuningHtml = `
+      <div class="banner banner-warn" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong>🎯 检测到 ${tuningSugs.length} 把武器射速相对原版有变动${hiCnt ? `（其中 ${hiCnt} 把高射速建议调优开镜晃动/防抖）` : ""}：</strong>
+          <div style="margin-top:3px;font-size:12px;">${esc(preview)}${esc(more)}</div>
+        </div>
+        <button type="button" class="btn-primary" onclick="openDecisionsModal(true)">🎯 按镜子槽位调优射速/晃动并重打</button>
+      </div>
+    `;
+  }
   const fuseRepickHtml = isFuse ? `
     <div class="banner banner-info" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
       <span>进游戏实测后如对某些冲突数值不满意，可随时改几个字段后一键重打融合包。</span>
@@ -3098,7 +3114,7 @@ function renderSplitResult(r) {
   ` : "";
   document.getElementById("split_reminder").innerHTML = `
     <div class="banner banner-ok"><strong>重要提醒：</strong>${esc(rem)}</div>
-    ${skip}${warn}${fuseCleanHtml}${fuseRepickHtml}${fuseConflictHtml}
+    ${skip}${warn}${fuseCleanHtml}${fuseTuningHtml}${fuseRepickHtml}${fuseConflictHtml}
   `;
   const rows = (r.modules_output || []).map(m => {
     let tag = "";
