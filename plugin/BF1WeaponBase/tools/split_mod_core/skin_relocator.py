@@ -188,6 +188,7 @@ class SkinWeaponCandidate:
             "warnings": list(self.warnings),
             "stock_weapon_ebx": self.stock_weapon_ebx,
             "customization_count": len(self.stock_customizations),
+            "has_3p_donor": bool(self.donor_ov_3p_ebx),
         }
 
 

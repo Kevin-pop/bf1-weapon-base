@@ -3539,7 +3539,7 @@ async function scanSkinMod() {
     }
     const pureBadge = res.is_pure_texture
       ? `<span class="tag-on">✓ 纯武器贴图 Mod（融合时也会自动转为新增皮肤）</span>`
-      : `<span class="tag-warn">⚠ 混合 Mod（含模型 ${res.mesh_res_count || 0} / EBX ${res.ebx_count || 0} / 其它 ${res.other_res_count || 0}，仅提取贴图，若贴图依赖自定义模型 UV 可能错位）</span>`;
+      : `<span class="tag-warn">⚠ 混合 Mod（含模型 ${res.total_mesh_res ?? res.mesh_res_count ?? 0} / EBX ${res.total_ebx ?? res.ebx_count ?? 0} / 其它 ${res.total_other_res ?? res.other_res_count ?? 0}，仅提取贴图，若贴图依赖自定义模型 UV 可能错位）</span>`;
     if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.mod_title || "无标题"}）：发现 ${cands.length} 把含贴图覆盖的武器`;
     box.innerHTML = `<div style="margin-bottom:8px;">${pureBadge}</div><div class="veh-grid">` + cands.map((c, idx) => {
       const checked = c.can_convert ? "checked" : "";
