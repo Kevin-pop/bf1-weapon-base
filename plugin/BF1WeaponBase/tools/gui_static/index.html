@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>战地 1 Mod 管理助手 · 冲突检查 / 拆分 / 融合</title>
+<link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="topbar-icon">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+        <polyline points="2 17 12 22 22 17"></polyline>
+        <polyline points="2 12 12 17 22 12"></polyline>
+      </svg>
+    </div>
+    <h1>战地 1 Mod 管理助手</h1>
+    <button type="button" class="btn-guide" onclick="openGuideModal()">📖 0~7 分类与依赖说明</button>
+    <button type="button" id="btn_global_lang" class="btn-guide" onclick="toggleGlobalLang()" title="切换全局语言：简体中文（默认）→ 繁體中文 → English（搜索框始终兼容简/繁/英）">🌐 简体中文</button>
+  </div>
+  <div class="topbar-right">
+    <div id="env_summary_chips" class="env-chips" title="点击打开环境依赖设置"></div>
+    <button type="button" class="btn-ghost" onclick="openEnvModal()">⚙ 环境依赖设置</button>
+  </div>
+</header>
+
+<div class="app-shell">
+  <!-- Left Task Navigation -->
+  <aside class="nav-rail">
+    <div class="card nav-card">
+      <div class="nav-group-title">主要功能</div>
+      <div class="nav-list">
+        <button type="button" id="nav_env" class="nav-btn nav-env-warn" onclick="openEnvModal()">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">环境依赖配置</span>
+            <span id="nav_env_sub" class="nav-sub">⚠ 必配：目录与原版资产</span>
+          </span>
+        </button>
+        <button type="button" id="nav_check" class="nav-btn" onclick="switchView('check')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">冲突检查</span>
+            <span class="nav-sub">先看新 Mod 会不会打架</span>
+          </span>
+        </button>
+        <button type="button" id="nav_split" class="nav-btn active" onclick="switchView('split')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">Mod 拆分</span>
+            <span class="nav-sub">只保留或剔除部分内容</span>
+          </span>
+        </button>
+        <button type="button" id="nav_fuse" class="nav-btn" onclick="switchView('fuse')">
+          <span class="nav-ico">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">Mod 融合</span>
+            <span class="nav-sub">多包合并 · 冲突隔离</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="nav-divider" style="margin:8px 2px;"></div>
+      <div class="nav-group-title">扩展与帮助</div>
+      <div class="nav-list">
+        <button type="button" id="nav_tools" class="nav-btn" onclick="switchView('tools')">
+          <span class="nav-ico" style="background:#ecfdf5; color:#047857;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">实用工具箱</span>
+            <span class="nav-sub">参数工坊 · 新增武器/载具 Mod</span>
+          </span>
+        </button>
+        <button type="button" id="nav_qa" class="nav-btn" onclick="openQaModal()">
+          <span class="nav-ico" style="background:#f5f3ff; color:#6d28d9;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          </span>
+          <span class="nav-meta">
+            <span class="nav-title">常见问答 (QA)</span>
+            <span class="nav-sub">冲突原因 · 拆分与融合原理</span>
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <div class="card nav-stats">
+      <div class="nav-group-title" style="padding:0 0 2px;">当前选择</div>
+      <div class="stat-row"><span>待处理 Mod</span><span id="nav_cnt_pending" class="stat-val">0</span></div>
+      <div class="stat-row"><span>已启用 Mod</span><span id="nav_cnt_enabled" class="stat-val">0</span></div>
+    </div>
+  </aside>
+
+  <!-- Right Dedicated Task Workspace -->
+  <main class="workspace">
+    <div class="view-header">
+      <div>
+        <h2 id="view_title">Mod 拆分</h2>
+        <p id="view_desc"></p>
+      </div>
+    </div>
+    <div id="dup_version_warn"></div>
+
+    <!-- Compact Picker Collapse Strip (shown on check / split / fuse) -->
+    <div id="picker_collapse_bar" class="picker-collapse-bar">
+      <span id="picker_summary_text" style="color:#334155;">正在读取 Mod 选择范围...</span>
+      <button type="button" id="btn_toggle_pickers" class="btn-ghost" onclick="togglePickersCollapsed()">▾ 收起 Mod 选择区</button>
+    </div>
+
+    <!-- Picker Panels (1-col in Split; 2-col in Check & Fuse) -->
+    <div id="picker_grid" class="picker-grid">
+      <section id="panel_pending" class="card">
+        <div class="card-head">
+          <h3>待处理 Mod</h3>
+          <span class="muted">支持文件夹批量勾选或单个 .fbmod / .fbproject</span>
+        </div>
+        <div class="field-grid-2">
+          <div class="field-col">
+            <label><span>Mod 文件夹（批量）</span><span class="badge-req">* 二选一</span></label>
+            <div class="input-group">
+              <input type="text" id="input_dir" placeholder="选择包含 .fbmod / .fbproject 的文件夹" />
+              <button type="button" onclick="browse('dir','input_dir')">选择</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或单个 Mod 文件</span><span class="badge-req">* 二选一</span></label>
+            <div class="input-group">
+              <input type="text" id="input_mod" placeholder="选择单个 .fbmod 或 .fbproject" />
+              <button type="button" onclick="browse('file','input_mod')">浏览</button>
+            </div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button type="button" onclick="refreshInputList()">扫描文件夹</button>
+          <label style="font-size:12px; display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#475569;">
+            <input type="checkbox" id="input_recursive" /> 含子目录
+          </label>
+          <button type="button" onclick="selectAllInputs(true)">全选</button>
+          <button type="button" onclick="selectAllInputs(false)">全不选</button>
+          <input type="text" id="input_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderInputList()" />
+          <select id="input_sort" title="排序方式" style="max-width:125px;" onchange="renderInputList(); savePrefs();">
+            <option value="name_asc">名称 A→Z</option>
+            <option value="name_desc">名称 Z→A</option>
+            <option value="size_desc">大小 大→小</option>
+            <option value="size_asc">大小 小→大</option>
+          </select>
+        </div>
+        <div id="input_list_info" class="muted" style="margin-top:6px;"></div>
+        <div id="input_list" class="mod-list hidden"></div>
+      </section>
+
+      <section id="panel_enabled" class="card hidden">
+        <div class="card-head">
+          <h3>已启用 Mod（Mod Manager）</h3>
+          <span class="muted" id="enabled_panel_hint">用于比对或参与融合</span>
+        </div>
+        <div class="radio-group">
+          <label><input type="radio" name="cmp_mode" value="all" checked /> 全部 Mod</label>
+          <label><input type="radio" name="cmp_mode" value="default" /> Default 已启用</label>
+          <label><input type="radio" name="cmp_mode" value="custom" /> 其它预设</label>
+          <label><input type="radio" name="cmp_mode" value="selected" /> 手动勾选</label>
+        </div>
+        <div id="custom_dir_row" class="hidden" style="margin-top:8px;">
+          <div class="field-grid-2">
+            <div class="field-col">
+              <label>快速选择预设（Pack）</label>
+              <div class="input-group">
+                <select id="moddata_pack_select" onchange="onPackSelectChange()">
+                  <option value="">（点击刷新或手动选择）</option>
+                </select>
+                <button type="button" onclick="refreshPacks()">刷新</button>
+              </div>
+            </div>
+            <div class="field-col">
+              <label>ModData 子目录 / 其它目录</label>
+              <div class="input-group">
+                <input type="text" id="compare_dir" placeholder="...\ModData\Editor 或 .fbmod 目录" />
+                <button type="button" onclick="browse('dir','compare_dir')">浏览</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button type="button" onclick="refreshModList()">刷新列表</button>
+          <button type="button" onclick="selectAllCompareMods(true)">全选</button>
+          <button type="button" onclick="selectAllCompareMods(false)">全不选</button>
+          <input type="text" id="mod_filter" placeholder="筛选..." style="max-width:160px;" oninput="renderModList()" />
+          <select id="mod_sort" title="排序方式" style="max-width:125px;" onchange="renderModList(); savePrefs();">
+            <option value="name_asc">名称 A→Z</option>
+            <option value="name_desc">名称 Z→A</option>
+            <option value="size_desc">大小 大→小</option>
+            <option value="size_asc">大小 小→大</option>
+          </select>
+        </div>
+        <div id="mod_list_info" class="muted" style="margin-top:6px;"></div>
+        <div id="mod_list" class="mod-list hidden"></div>
+      </section>
+    </div>
+
+    <!-- Conflict Check Result Panel (check view only) -->
+    <section id="panel_conflict_result" class="card hidden">
+      <div class="card-head">
+        <h3>检查结果</h3>
+        <span class="muted">无冲突可直接放入 Mod Manager；有冲突可切去「Mod 拆分」或「Mod 融合」</span>
+      </div>
+      <div id="conflict_result">
+        <div class="empty-state">
+          点击右下角 <strong>「检查是否冲突」</strong>，工具会比对左侧「待处理 Mod」与右侧「已启用 Mod」之间有没有互相覆盖的游戏资源。<br>
+          （这一步只读检查，<strong>不会修改</strong>任何原文件。）
+        </div>
+      </div>
+    </section>
+
+    <!-- Fuse Options Panel (fuse view only) -->
+    <section id="panel_fuse_opts" class="card hidden">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <h3>融合输出设置</h3>
+          <button type="button" class="btn-primary" style="min-width:112px;" onclick="quickInspectInFuse()">分析包含内容</button>
+        </div>
+        <span id="fuse_scope_badge" class="fuse-scope-pill"></span>
+      </div>
+      <!-- Row 1: Basic Output Naming & Size -->
+      <div class="field-grid-2">
+        <div class="field-col">
+          <label><span>融合包名称前缀</span><span class="badge-opt">可选</span></label>
+          <input type="text" id="fuse_name" value="Fused" placeholder="例如 Fused（默认输出 Fused.fbmod）" />
+        </div>
+        <div class="field-col">
+          <label><span>单包体积上限（超限自动分片 _1 / _2）</span><span class="badge-opt">可选</span></label>
+          <select id="max_part_mb">
+            <option value="0">不限制（单文件）</option>
+            <option value="1024">1 GB（超出拆 _1 / _2 ...）</option>
+            <option value="2048">2 GB（超出拆 _1 / _2 ...）</option>
+            <option value="3072">3 GB（超出拆 _1 / _2 ...）</option>
+            <option value="4096">4 GB（超出拆 _1 / _2 ...）</option>
+            <option value="5120">5 GB（超出拆 _1 / _2 ...）</option>
+            <option value="6144">6 GB（超出拆 _1 / _2 ...）</option>
+            <option value="7168">7 GB（超出拆 _1 / _2 ...）</option>
+            <option value="8192">8 GB（超出拆 _1 / _2 ...）</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Step 1: Primary Conflict Resolution (Interactive Decisions) -->
+      <div class="sub-panel">
+        <div class="sub-panel-row">
+          <div style="min-width:0; flex:1;">
+            <strong style="color:var(--text-strong);">第 1 步 · 冲突裁决（交互式决策表）</strong> <span class="badge-opt">有冲突时优先用</span>
+            <div id="decisions_status_hint" class="muted" style="margin-top:2px;">
+              未加载决策表：遇到同字段不同数值时，先点右侧扫描并选定保留项——已裁决的冲突会直接合进总包，不产生冲突独立包。
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; flex-shrink:0;">
+            <button type="button" class="btn-primary" onclick="openDecisionsModal(true)">扫描冲突并选择</button>
+            <button type="button" onclick="openDecisionsModal(false)">打开/重选已有表</button>
+          </div>
+        </div>
+        <div class="field-col" style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border);">
+          <label><span>决策表路径（decisions.json）</span><span class="badge-opt">可手填或浏览选择，留空使用默认路径</span></label>
+          <div class="input-group">
+            <input id="decisions_path" type="text" placeholder="留空自动使用：<输出目录>\\<前缀>\\<前缀>_decisions.json" onchange="savePrefs(); updateDecisionsHint();" />
+            <button type="button" onclick="browse('json','decisions_path')">浏览</button>
+            <button type="button" onclick="clearDecisionsPath()">恢复默认</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2: Unresolved Hard-Conflict Fallback + Optional 7-Category Output -->
+      <div style="margin-top:12px; padding-top:12px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:8px;">
+        <div class="field-grid-2">
+          <div class="field-col">
+            <label><span>第 2 步 · 未决硬冲突兜底</span><span class="badge-opt">仅对未裁决冲突生效</span></label>
+            <select id="fuse_conflict_policy">
+              <option value="asset">仅隔离未决冲突资产（尝试强行融合，不冲突部分并入总包）</option>
+              <option value="whole_mod">整包隔离（最稳妥，有未决硬冲突的 Mod 整包不进总包）</option>
+            </select>
+          </div>
+          <div class="field-col" style="justify-content:center; gap:4px;">
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin:0;">
+              <input type="checkbox" id="fuse_split_categories" />
+              <span>按 7 类分包输出（<code>1_Weapons</code> ~ <code>7_Features</code>）</span>
+            </label>
+            <span class="muted" style="font-size:11.5px;">默认关闭直合总包；勾选后自动展开下方 0~7 分类勾选。</span>
+            <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin:4px 0 0 0;">
+              <input type="checkbox" id="fuse_auto_convert_skins" checked />
+              <span>纯武器贴图 Mod 自动转为新增皮肤（实验性，免贴图冲突）</span>
+            </label>
+            <span class="muted" style="font-size:11.5px;">仅对纯改武器贴图、不含自定义模型的 Mod 生效，多套皮肤自动在「外观」下拉菜单共存。</span>
+          </div>
+        </div>
+        <div id="fuse_conflict_policy_hint" class="muted" style="font-size:12px;">
+          <strong>仅隔离未决冲突资产：</strong>若跳过决策表或仍有未裁决冲突，不冲突部分全部并入总包，仅将剩余硬冲突资产单独输出为「冲突独立包」；若已在上方决策表全部裁决，此项不会触发。
+        </div>
+      </div>
+    </section>
+
+    <!-- Content Analysis & Module Selection Panel (split view, or on-demand in fuse view) -->
+    <section id="panel_modules" class="card">
+      <div class="card-head" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h3 id="modules_panel_title">包含内容与模块勾选（0~7 分类）</h3>
+          <span id="fuse_modules_badge" class="badge-opt hidden">按 7 类分包模式</span>
+        </div>
+        <button id="btn_toggle_fuse_modules" type="button" class="btn-ghost hidden" style="font-size:12px;padding:3px 10px;" onclick="toggleFuseModulesPanel(false)">收起分类明细</button>
+      </div>
+      <div id="modules_selector_body">
+        <div id="modules_hint_line" class="hint-line">
+          先点「分析包含内容」查看分类：勾选大项（如 [3]）导出合并包（-3_Characters）；改勾下方子项（如 3a / 3b）则单独拆出 -3a_CharactersNew / -3b_CharactersModified，其余内容自动归入 -7_Features。
+        </div>
+        <div class="toolbar" style="align-items:flex-start;">
+          <button id="btn_inspect" type="button" class="btn-primary" style="min-width:112px;" onclick="inspectMod()">分析包含内容</button>
+          <button type="button" onclick="selectAllPrimary(true)">全选 1~6</button>
+          <button type="button" onclick="selectAllPrimary(false)">清空</button>
+          <span id="inspect_summary" class="muted" style="flex:1; min-width:200px; padding-top:4px; line-height:1.45;"></span>
+        </div>
+        <div id="footer_split_opts" class="inline-toggle-bar">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <label class="shared-box-main" style="font-size:12.5px;">
+              <input type="checkbox" id="use_shared_base" />
+              <strong>启用 0_Shared 共享底座</strong>
+            </label>
+            <span class="badge-opt">可选 · 省体积</span>
+            <button type="button" class="btn-help" title="查看 0_Shared 说明" onclick="openGuideModal()">?</button>
+            <span class="muted" style="font-size:11.5px;">不勾选则各子包独立内置、可任意单勾</span>
+          </div>
+          <span id="shared_policy_hint" class="footer-shared-note hidden"></span>
+        </div>
+        <div id="coupling_warn"></div>
+        <div id="modules_grid" class="grid-mods">
+          <div class="empty-state" style="grid-column:1 / -1;">
+            点击上方 <strong>「分析包含内容」</strong>，此处会列出每个分类包含的记录数与体积，供你自由勾选。
+          </div>
+        </div>
+        <div id="split_preview_line" class="split-preview hidden"></div>
+      </div>
+    </section>
+
+    <!-- Split / Fuse Execution Output Results (always visible when populated, independent of module selector collapse) -->
+    <div id="panel_split_results" style="display:flex;flex-direction:column;gap:8px;">
+      <div id="split_reminder"></div>
+      <div id="split_outputs"></div>
+    </div>
+
+    <!-- Dedicated Toolbox View (tools view only) -->
+    <div id="panel_toolbox" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="tool-tabs" role="tablist">
+        <button type="button" id="tool_tab_tuner" class="tool-tab" onclick="switchTool('tuner')">🎛 参数调校工坊</button>
+        <button type="button" id="tool_tab_weapon" class="tool-tab" onclick="switchTool('weapon')">🔫 转为新增武器 Mod</button>
+        <button type="button" id="tool_tab_vehicle" class="tool-tab active" onclick="switchTool('vehicle')">✈ 转为新增载具 Mod</button>
+        <button type="button" id="tool_tab_skin" class="tool-tab" onclick="switchTool('skin')">🎨 转为新增皮肤 Mod</button>
+        <button type="button" id="tool_tab_decisions" class="tool-tab" onclick="switchTool('decisions')">⚖ 冲突决策表管理</button>
+        <button type="button" id="tool_tab_env" class="tool-tab" onclick="switchTool('env')">⚙ 资产缓存与目录</button>
+      </div>
+
+      <!-- Tool 0: Universal BF1 Parameter Workshop (Game Base + Selected Mods) -->
+      <section id="tool_pane_tuner" class="card hidden" style="margin-bottom:72px;">
+        <div class="card-head">
+          <h3>BF1 参数调校工坊 · 影响体验的核心参数简单调节</h3>
+          <span class="tag-on">本体 + 已勾选 Mod · 只保留玩法资产</span>
+        </div>
+        <div class="hint-line">
+          自动过滤贴图/模型/音频等非玩法文件，只列出真正影响体验的<strong>武器（镜子晃动/视角、射速、弹药、后坐与扩散）、配备爆炸物与载具地图</strong>；调完选好导出路径即可<strong>一键生成轻量独立微调包 (.fbmod)</strong>。
+        </div>
+        <div class="field-grid-2" style="margin-top:10px;">
+          <div class="field-col">
+            <label><span>调校数据源</span><span class="badge-opt">默认：游戏本体 + 选中 Mod</span></label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <label style="display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;">
+                <input type="checkbox" id="tuner_include_base" checked style="width:auto;margin:0;" />
+                <span>包含游戏本体原版资产</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;">
+                <input type="checkbox" id="tuner_include_checked" checked style="width:auto;margin:0;" />
+                <span>叠加已勾选的 Mod</span>
+              </label>
+            </div>
+          </div>
+          <div class="field-col is-optional">
+            <label><span>额外指定单个 .fbmod（可选）</span><span class="badge-opt">可留空或快选</span></label>
+            <div class="input-group">
+              <input type="text" id="tuner_mod_path" placeholder="留空则直接用本体+已勾选 Mod，或指定单个 .fbmod" />
+              <button type="button" onclick="browse('file','tuner_mod_path')">浏览</button>
+              <select id="tuner_quick_pick" style="max-width:170px;" onchange="onTunerQuickPick()">
+                <option value="">快选 Mod…</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="toolbar" style="margin-top:8px;">
+          <button type="button" id="btn_tuner_scan" class="btn-primary" onclick="scanTunerMod()">加载可调资产（本体 + Mod）</button>
+          <button type="button" id="btn_tuner_batch_toggle" onclick="toggleTunerBatchPanel()" title="按射速/来源/关键词一键筛选符合条件的武器，并批量修改指定参数">⚡ 批量筛选与改参</button>
+          <button type="button" id="btn_tuner_reset_all_top" onclick="clearTunerPending()" disabled title="将所有已修改的武器、载具、配备参数一键恢复为初始值">↺ 全局一键恢复</button>
+          <span id="tuner_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+        <div id="tuner_batch_panel" class="hidden" style="margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13px;color:#0f172a;">⚡ 批量筛选武器 &amp; 一键更改特定参数</strong>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="dec-pill" style="font-size:11px;padding:2px 8px;" onclick="applyTunerBatchPreset('high_rof')">高射速 (≥600 RPM)</button>
+              <button type="button" class="dec-pill" style="font-size:11px;padding:2px 8px;" onclick="applyTunerBatchPreset('mod_only')">仅 Mod 覆盖武器</button>
+              <button type="button" class="dec-pill" style="font-size:11px;padding:2px 8px;" onclick="applyTunerBatchPreset('all_weapons')">全部主武器</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px dashed #cbd5e1;">
+            <span class="muted" style="font-size:12px;">① 筛选条件：</span>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;margin:0;">射速 ≥ <input type="number" id="tuner_bf_min_rof" value="600" placeholder="不限" style="width:72px;font-size:12px;padding:3px 6px;" /></label>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;margin:0;">≤ <input type="number" id="tuner_bf_max_rof" value="" placeholder="不限" style="width:72px;font-size:12px;padding:3px 6px;" /> RPM</label>
+            <select id="tuner_bf_source" style="width:auto;font-size:12px;padding:3px 7px;">
+              <option value="all">全部来源（本体+Mod）</option>
+              <option value="mod">仅 Mod 覆盖/新增</option>
+              <option value="vanilla">仅游戏本体</option>
+            </select>
+            <input type="text" id="tuner_bf_kw" placeholder="关键词（可选，如 冲锋 / 机枪 / 1907）" style="flex:1;min-width:150px;font-size:12px;padding:3px 8px;" />
+            <button type="button" id="btn_tuner_bf_run" class="btn-primary" style="font-size:12px;padding:4px 12px;" onclick="runTunerBatchFilter()">🔍 一键筛选到左侧列表</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+            <span class="muted" style="font-size:12px;">② 批量改参：</span>
+            <select id="tuner_bp_field" style="width:auto;font-size:12px;padding:3px 7px;" onchange="onTunerBatchFieldChange()">
+              <option value="AnimationSettings.ShakeAmount">开镜晃动幅度 (ShakeAmount)</option>
+              <option value="AnimationSettings.CenterofShaking">晃动支点前后位置 (CenterofShaking)</option>
+              <option value="FireLogic.RateOfFire">射速 RPM (RateOfFire)</option>
+              <option value="Ammo.MagazineCapacity">弹匣容量 (MagazineCapacity)</option>
+              <option value="Ammo.NumberOfMagazines">备弹弹匣数 (NumberOfMagazines)</option>
+              <option value="OverHeat.HeatPerBullet">单发过热量 (HeatPerBullet)</option>
+              <option value="OverHeat.HeatDropPerSecond">每秒散热速度 (HeatDropPerSecond)</option>
+              <option value="Shot.InitialSpeed.z">弹体初速 (InitialSpeed.z)</option>
+              <option value="__custom__">自定义字段路径…</option>
+            </select>
+            <input type="text" id="tuner_bp_custom_field" class="hidden" placeholder="输入字段名（如 ReloadTime）" style="width:160px;font-size:12px;padding:3px 7px;" />
+            <select id="tuner_bp_op" style="width:auto;font-size:12px;padding:3px 7px;">
+              <option value="set">设为固定值</option>
+              <option value="mul">按倍率缩放 (×)</option>
+            </select>
+            <input type="number" step="any" id="tuner_bp_val" value="0.5" style="width:82px;font-size:12px;padding:3px 6px;" />
+            <button type="button" id="btn_tuner_bp_apply" class="btn-primary" style="font-size:12px;padding:4px 12px;" onclick="runTunerBatchApplyParam()">⚡ 一键更改特定参数</button>
+            <span id="tuner_bp_msg" class="muted" style="font-size:12px;"></span>
+          </div>
+        </div>
+        <div id="tuner_progress_box" class="hidden" style="margin-top:8px;padding:10px 12px;border-radius:8px;border:1px solid #bae6fd;background:#f0f9ff;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;font-size:12.5px;">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <span class="dec-spinner" style="width:16px;height:16px;border-width:2.5px;flex-shrink:0;"></span>
+              <span id="tuner_progress_msg" style="color:#0369a1;font-weight:600;word-break:break-all;">正在准备加载…</span>
+            </div>
+            <span id="tuner_progress_meta" class="muted" style="font-size:12px;white-space:nowrap;">0% · 0.0s</span>
+          </div>
+          <div style="width:100%;height:7px;border-radius:999px;background:#e0f2fe;overflow:hidden;">
+            <div id="tuner_progress_bar" style="width:0%;height:100%;border-radius:999px;background:linear-gradient(90deg,#38bdf8,#0284c7);transition:width 0.18s ease;"></div>
+          </div>
+        </div>
+
+        <div id="tuner_workbench" class="hidden" style="margin-top:12px;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+            <button type="button" class="dec-pill active" id="tuner_cat_weapons" onclick="setTunerCategory('weapons')">武器与手感 (<span id="tuner_cnt_weapons">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_cat_gadgets" onclick="setTunerCategory('gadgets')">配备与爆炸物 (<span id="tuner_cnt_gadgets">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_cat_maps_vehicles" onclick="setTunerCategory('maps_vehicles')">地图与载具 (<span id="tuner_cnt_maps_vehicles">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_cat_all" onclick="setTunerCategory('all')">全部玩法 (<span id="tuner_cnt_all">0</span>)</button>
+            <span class="muted" style="margin-left:4px;">来源：</span>
+            <select id="tuner_source_filter" style="width:auto;font-size:12px;padding:3px 7px;" onchange="exitTunerBatchFilter(true);renderTunerAssetList()">
+              <option value="all">全部来源（本体+Mod）</option>
+              <option value="mod">仅 Mod 覆盖/新增</option>
+              <option value="vanilla">仅游戏本体</option>
+            </select>
+            <span class="muted" style="margin-left:2px;">排序：</span>
+            <select id="tuner_sort_by" style="width:auto;font-size:12px;padding:3px 7px;" onchange="exitTunerBatchFilter(true);renderTunerAssetList()">
+              <option value="mod_first">默认（Mod 优先）</option>
+              <option value="name_asc">名称 A → Z</option>
+              <option value="name_desc">名称 Z → A</option>
+              <option value="role">按类型分组（主武器/后座/弹药）</option>
+              <option value="mod_name">按所属 Mod 分组</option>
+            </select>
+            <input type="text" id="tuner_asset_search" placeholder="🔍 搜索道具名或英文（简繁通用，如 扫荡 / 1907 / 反坦克手榴弹 / 轻型坦克）…" style="flex:1;min-width:180px;font-size:12px;padding:4px 8px;" oninput="onTunerSearchInput()" />
+          </div>
+          <div id="tuner_mv_subbar" class="hidden" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:#f1f5f9;font-size:12px;">
+            <span class="muted">载具/地图细分：</span>
+            <button type="button" class="dec-pill active" id="tuner_sub_all" onclick="setTunerSubGroup('all')">全部 (<span id="tuner_sub_cnt_all">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_land" onclick="setTunerSubGroup('land')">🚜 坦克与陆战 (<span id="tuner_sub_cnt_land">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_air" onclick="setTunerSubGroup('air')">✈️ 飞机 (<span id="tuner_sub_cnt_air">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_behemoth_static" onclick="setTunerSubGroup('behemoth_static')">🚂 巨兽与定点 (<span id="tuner_sub_cnt_behemoth_static">0</span>)</button>
+            <button type="button" class="dec-pill" id="tuner_sub_map" onclick="setTunerSubGroup('map')">🗺️ 地图与模式 (<span id="tuner_sub_cnt_map">0</span>)</button>
+          </div>
+          <div style="display:grid;grid-template-columns:minmax(250px, 320px) 1fr;gap:12px;align-items:start;">
+            <div id="tuner_asset_list" style="height:clamp(540px, 72vh, 840px);overflow-y:auto;border:1px solid var(--border);border-radius:8px;background:#fafcff;"></div>
+            <div id="tuner_editor_pane" style="min-width:0;height:clamp(540px, 72vh, 840px);border:1px solid var(--border);border-radius:8px;padding:12px;background:#f8fafc;overflow-y:auto;overflow-anchor:none;">
+              <div class="empty-state">点击任意武器、配备或地图资产，即可按镜子槽位或自由模式调校参数。</div>
+            </div>
+          </div>
+          <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+            <div class="field-grid-2" style="gap:8px;">
+              <div class="field-col" style="margin:0;">
+                <label style="margin-bottom:4px;"><span>导出目录（独立微调包 .fbmod）</span><span class="badge-opt">默认跟随输出目录</span></label>
+                <div class="input-group">
+                  <input type="text" id="tuner_export_dir" placeholder="选择导出文件夹（如 FMM 的 Mods 目录或输出目录）" />
+                  <button type="button" onclick="browse('dir','tuner_export_dir')">浏览</button>
+                  <button type="button" onclick="fillTunerExportDirFromMods()" title="填入已配置的 FMM Mods 目录">用 Mod 目录</button>
+                </div>
+              </div>
+              <div class="field-col" style="margin:0;">
+                <label style="margin-bottom:4px;"><span>导出文件名</span><span class="badge-opt">自动补 .fbmod</span></label>
+                <input type="text" id="tuner_export_name" value="BF1_ParamTune.fbmod" placeholder="例如：BF1_1907防晃微调.fbmod" />
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span id="tuner_pending_summary" class="muted" style="font-size:12px;">当前暂无待保存的参数修改。</span>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+                <input type="file" id="tuner_preset_file_input" accept=".json,application/json" class="hidden" onchange="importTunerPresetJson(this)" />
+                <button type="button" id="btn_tuner_review" onclick="openTunerReviewModal()" disabled title="查看全部待保存参数改动明细并可逐条撤销">📋 查看改动</button>
+                <button type="button" id="btn_tuner_export_json" onclick="exportTunerPresetJson()" disabled title="将当前待保存改动导出为 JSON 方案文件便于备份或分享">导出方案</button>
+                <button type="button" onclick="document.getElementById('tuner_preset_file_input').click()" title="从 JSON 方案文件导入参数改动">导入方案</button>
+                <button type="button" id="btn_tuner_reset_all_bot" onclick="clearTunerPending()" disabled title="将全部未保存的参数修改一键恢复为初始值">↺ 全局一键恢复</button>
+                <button type="button" id="btn_tuner_write_inplace" onclick="saveTunerPatches('inplace')" title="仅当指定了单个 .fbmod 且改动都在该包内时适用">无损写回指定 Mod (.bak)</button>
+                <button type="button" class="btn-primary" onclick="saveTunerPatches('export')">导出独立微调包 (.fbmod)</button>
+              </div>
+            </div>
+            <div class="muted" style="font-size:11.5px;line-height:1.45;padding-top:6px;border-top:1px dashed #e2e8f0;">
+              💡 <strong>独立微调包用法</strong>：仅导出本次改动的 EBX（几十 KB，零修改原 Mod）；导入 FMM 后<strong>保持原 Mod 启用</strong>并将此微调包<strong>放到列表最底部</strong>即可生效。<span style="margin-left:8px;">致谢：换弹修复、弹丸目录参考自 <strong>B站 UP主 @BlueVitriol</strong>（BF1-WeaponEditor-Beta2.9）。</span>
+            </div>
+          </div>
+          <div id="tuner_result_box" style="margin-top:8px;"></div>
+        </div>
+        <!-- Parameter Workshop Change-Review Modal -->
+        <div id="tuner_review_modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeTunerReviewModal()">
+          <div class="modal-box" style="width:min(880px, 94vw);">
+            <div class="modal-head">
+              <div class="modal-title-wrap">
+                <div class="modal-title-icon">📋</div>
+                <span>待保存参数改动明细</span>
+              </div>
+              <button type="button" class="modal-close-btn" onclick="closeTunerReviewModal()" aria-label="关闭">×</button>
+            </div>
+            <div id="tuner_review_body" class="modal-body" style="overflow-y:auto;max-height:66vh;"></div>
+            <div class="modal-foot">
+              <span id="tuner_review_foot_info" class="muted" style="font-size:12px;"></span>
+              <div style="display:flex;gap:8px;">
+                <button type="button" onclick="exportTunerPresetJson()">导出 JSON 方案</button>
+                <button type="button" class="btn-primary" onclick="closeTunerReviewModal()">关闭</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tool 1: Weapon Standalone Relocation -->
+      <section id="tool_pane_weapon" class="card hidden">
+        <div class="card-head">
+          <h3>武器“修改转新增” · 转为新增武器 Mod</h3>
+          <span class="tag-on">只追加 · 零原版覆盖</span>
+        </div>
+        <div class="hint-line">
+          自动将覆盖原版武器（如 <code>gameplay/weapons/smg/mp18/...</code> 或 DLC 武器）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 与内部引用，产出零覆盖原版的<strong>新增武器 Mod</strong>（全局共享表自动隔离；默认按原 Mod 自动挂载原版阵营与兵种，若有其他 Mod 新增阵营或兵种，可自行将对应 Mod 交给 AI 识别并调整；实验性功能，不保证所有复杂 Mod 均能一键成功）。
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <div class="field-col">
+            <label><span>从已扫描 Mod 中搜索或快选</span><span class="badge-opt">推荐</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="weapon_quick_search" placeholder="🔍 搜索 Mod 名称/关键词…" style="flex:0 0 220px;min-width:150px;" oninput="refreshWeaponQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstWeaponQuickMatch();}" />
+              <select id="weapon_quick_pick" style="flex:1;min-width:200px;" onchange="onWeaponQuickPick()">
+                <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
+              </select>
+              <button type="button" onclick="refreshWeaponQuickPick()">刷新</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或直接选择武器 .fbmod 文件路径</span></label>
+            <div class="input-group">
+              <input type="text" id="weapon_mod_path" placeholder="选择需要转为新增武器 Mod 的 .fbmod 文件" />
+              <button type="button" onclick="browse('file','weapon_mod_path')">浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="btn_weapon_scan" class="btn-primary" onclick="scanWeaponMod()">1. 扫描可搬迁武器</button>
+          <button type="button" onclick="selectAllWeapons(true)">全选</button>
+          <button type="button" onclick="selectAllWeapons(false)">全不选</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;margin-left:6px;" title="勾选多项时自动合并导出为单个 .fbmod，取消勾选则逐个单独导出">
+            <input type="checkbox" id="weapon_combine_pack" checked />
+            <span>合并导出为单个 .fbmod</span>
+          </label>
+          <input type="text" id="weapon_pack_name" placeholder="合并包名称（可选，默认按源 Mod 自动命名）" style="flex:0 1 240px;min-width:160px;font-size:12px;" />
+          <span id="weapon_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+
+        <div id="weapon_list_container" style="margin-top:10px;">
+          <div class="empty-state">
+            选择武器 <code>.fbmod</code> 后点击 <strong>「1. 扫描可搬迁武器」</strong>，工具会自动识别包内所有覆盖原版的武器及其完整依赖（蓝图、1P/3P 模型、手感、弹药、贴图、Chunk）。
+          </div>
+        </div>
+
+        <div id="weapon_output_container" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Tool 2: Vehicle Standalone Relocation -->
+      <section id="tool_pane_vehicle" class="card">
+        <div class="card-head">
+          <h3>载具“修改转新增” · 转为新增载具 Mod</h3>
+          <span class="tag-on">只追加 · 零原版覆盖</span>
+        </div>
+        <div class="hint-line">
+          自动将覆盖原版载具（如 A-10 覆盖德军攻击机、T34 卡秋莎覆盖 FT-17）的 <code>.fbmod</code> 重定位到独立命名空间，重映射全部 EBX / RES / Chunk GUID 并合成独立 <code>BlueprintBundle</code>，产出可与原版及其他载具 Mod 共存的<strong>新增载具 Mod</strong>（默认按原挂靠载具自动挂载原版载具集合，若有其他 Mod 新增阵营，可自行将对应 Mod 交给 AI 识别并调整；实验性功能，不保证所有复杂 Mod 均能一键成功）。
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <div class="field-col">
+            <label><span>从已扫描 Mod 中搜索或快选</span><span class="badge-opt">推荐</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="vehicle_quick_search" placeholder="🔍 搜索 Mod 名称/关键词（如 A10 / T34）…" style="flex:0 0 220px;min-width:150px;" oninput="refreshVehicleQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstVehicleQuickMatch();}" />
+              <select id="vehicle_quick_pick" style="flex:1;min-width:200px;" onchange="onVehicleQuickPick()">
+                <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
+              </select>
+              <button type="button" onclick="refreshVehicleQuickPick()">刷新</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或直接选择载具 .fbmod 文件路径</span></label>
+            <div class="input-group">
+              <input type="text" id="vehicle_mod_path" placeholder="选择需要转为新增载具 Mod 的 .fbmod 文件" />
+              <button type="button" onclick="browse('file','vehicle_mod_path')">浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="btn_vehicle_scan" class="btn-primary" onclick="scanVehicleMod()">1. 扫描可搬迁载具</button>
+          <button type="button" onclick="selectAllVehicles(true)">全选</button>
+          <button type="button" onclick="selectAllVehicles(false)">全不选</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;margin-left:6px;" title="勾选多项时自动合并导出为单个 .fbmod，取消勾选则逐个单独导出">
+            <input type="checkbox" id="vehicle_combine_pack" checked />
+            <span>合并导出为单个 .fbmod</span>
+          </label>
+          <input type="text" id="vehicle_pack_name" placeholder="合并包名称（可选，默认按源 Mod 自动命名）" style="flex:0 1 240px;min-width:160px;font-size:12px;" />
+          <span id="vehicle_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+
+        <div id="vehicle_list_container" style="margin-top:10px;">
+          <div class="empty-state">
+            选择载具 <code>.fbmod</code> 后点击 <strong>「1. 扫描可搬迁载具」</strong>，工具会自动识别包内所有覆盖原版的载具及其完整依赖（模型、武器、特效、音频、Chunk）。
+          </div>
+        </div>
+
+        <div id="vehicle_output_container" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Tool 3: Weapon Texture to Additive Skin -->
+      <section id="tool_pane_skin" class="card hidden">
+        <div class="card-head">
+          <h3>武器贴图“覆盖转新增” · 转为新增皮肤 Mod</h3>
+          <span class="tag-on">实验性 · 原版武器外观菜单可选</span>
+        </div>
+        <div class="hint-line">
+          将直接覆盖原版武器贴图的 <code>.fbmod</code> 转为原版武器「外观（Skins）」菜单下可自由切换的<strong>独立新增皮肤 Mod</strong>，避免与原版皮肤或其他皮肤包冲突。若源包还改了武器 3D 模型（Mesh），自动仅提取贴图并跳过模型——若新贴图依赖自定义模型 UV，请改用「转为新增武器 Mod」。
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <div class="field-col">
+            <label><span>从已扫描 Mod 中搜索或快选</span><span class="badge-opt">推荐</span></label>
+            <div class="input-group" style="gap:6px;">
+              <input type="text" id="skin_quick_search" placeholder="🔍 搜索皮肤/贴图 Mod 名称…" style="flex:0 0 220px;min-width:150px;" oninput="refreshSkinQuickPick()" onkeydown="if(event.key==='Enter'){event.preventDefault();pickFirstSkinQuickMatch();}" />
+              <select id="skin_quick_pick" style="flex:1;min-width:200px;" onchange="onSkinQuickPick()">
+                <option value="">（从待处理 / Mod Manager 列表中快选...）</option>
+              </select>
+              <button type="button" onclick="refreshSkinQuickPick()">刷新</button>
+            </div>
+          </div>
+          <div class="field-col">
+            <label><span>或直接选择武器贴图 .fbmod 文件路径</span></label>
+            <div class="input-group">
+              <input type="text" id="skin_mod_path" placeholder="选择需要转为新增皮肤 Mod 的 .fbmod 文件" />
+              <button type="button" onclick="browse('file','skin_mod_path')">浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="btn_skin_scan" class="btn-primary" onclick="scanSkinMod()">1. 扫描可转皮肤武器</button>
+          <button type="button" onclick="selectAllSkins(true)">全选</button>
+          <button type="button" onclick="selectAllSkins(false)">全不选</button>
+          <span id="skin_scan_summary" class="muted" style="flex:1;"></span>
+        </div>
+
+        <div id="skin_list_container" style="margin-top:10px;">
+          <div class="empty-state">
+            选择包含武器贴图覆盖的 <code>.fbmod</code> 后点击 <strong>「1. 扫描可转皮肤武器」</strong>（需先在「环境依赖设置」中配置原版资产对照缓存 <code>BF1Resource</code>）。
+          </div>
+        </div>
+
+        <div id="skin_output_container" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- Tool 2: Standalone Conflict Decisions Manager -->
+      <section id="tool_pane_decisions" class="card hidden">
+        <div class="card-head">
+          <h3>交互式冲突决策表管理</h3>
+          <span class="badge-opt">JSON 持久化 · 支持增量重选</span>
+        </div>
+        <div class="hint-line">
+          导出融合包后如果对某些冲突字段（如精英兵护甲、伤害、射速、装备解锁）的取值不满意，可在这里直接打开已有 <code>decisions.json</code> 修改数值或添加批量规则，然后回「Mod 融合」重新出包，已选决策全部保留。
+        </div>
+        <div class="sub-panel">
+          <div class="sub-panel-row">
+            <div style="min-width:0; flex:1;">
+              <strong style="color:var(--text-strong);">当前绑定决策表</strong>
+              <div id="tool_decisions_hint" class="muted" style="margin-top:2px;">尚未指定决策表文件。</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn-primary" onclick="openDecisionsModal(false)">打开 / 编辑当前决策表</button>
+              <button type="button" onclick="switchView('fuse'); openDecisionsModal(true);">去 Mod 融合扫描新冲突</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tool 3: Base Cache & Directories Quick Panel -->
+      <section id="tool_pane_env" class="card hidden">
+        <div class="card-head">
+          <h3>原版资产缓存与常用目录</h3>
+          <button type="button" class="btn-primary" onclick="openEnvModal()">编辑完整环境设置</button>
+        </div>
+        <div id="tool_env_cards" class="concept-grid" style="margin-bottom:0;"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- Fixed Bottom Action Dock + Collapsible Log Drawer -->
+<footer id="footer_dock" class="footer-dock">
+  <div id="log_drawer" class="log-drawer hidden">
+    <div class="log-drawer-head">
+      <span>运行日志</span>
+      <div style="display:flex; gap:6px;">
+        <button type="button" class="btn-ghost" style="padding:2px 8px; font-size:11px;" onclick="clearLogBox()">清空</button>
+        <button type="button" class="btn-ghost" style="padding:2px 8px; font-size:11px;" onclick="toggleLogDrawer(false)">收起</button>
+      </div>
+    </div>
+    <div id="log_box" class="log-box">就绪。</div>
+  </div>
+  <div class="footer-log-strip" onclick="toggleLogDrawer()">
+    <span style="display:inline-flex; align-items:center; gap:6px; min-width:0; flex:1;">
+      <span id="log_toggle_icon">▸</span>
+      <span class="footer-live-dot" aria-hidden="true"></span>
+      <strong>日志</strong>
+      <span id="log_latest_line" class="log-latest">就绪。</span>
+    </span>
+    <span>展开 / 收起</span>
+  </div>
+  <div class="footer-main">
+    <input type="hidden" id="output_mode" value="split" />
+    <div class="footer-left">
+      <span id="footer_scope_text" class="footer-scope"></span>
+    </div>
+    <div class="footer-right">
+      <button type="button" onclick="openOutDir()">打开保存目录</button>
+      <button type="button" onclick="openModsDir()">打开 Mod 目录</button>
+      <button type="button" class="btn-danger hidden" id="btn_stop_action" onclick="stopActiveJob()">停止</button>
+      <button type="button" class="btn-primary" id="btn_primary_action" onclick="runPrimaryAction()">开始 Mod 拆分</button>
+    </div>
+  </div>
+</footer>
+
+<!-- Environment Paths & Base Asset Export Modal -->
+<div id="env_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeEnvModal()">
+  <div class="modal-box" style="width:min(760px, 95vw);">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+        </span>
+        <span>环境依赖设置（路径与原版资产）</span>
+      </div>
+      <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeEnvModal()">×</button>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div class="field-legend">
+        <span class="field-legend-item"><span class="badge-req">* 必填</span> 完整流程必填</span>
+        <span class="field-legend-item"><span class="badge-opt">可选</span> 可留空、自动填充或保持默认</span>
+        <span class="muted">所有路径自动记住，下次打开无需重填。</span>
+      </div>
+      <div class="field-grid-2">
+        <div class="field-col">
+          <label><span>Mod Manager 安装目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="manager_dir" placeholder="D:\FrostyTool\FrostyModManager" />
+            <button type="button" onclick="browse('dir','manager_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>Mod Manager .fbmod 目录</span><span class="badge-opt">可选 · 自动填充</span></label>
+          <div class="input-group">
+            <input type="text" id="mods_dir" placeholder="默认自动填充 <Mod Manager>\Mods\bf1" />
+            <button type="button" onclick="browse('dir','mods_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>战地 1 ModData 目录</span><span class="badge-opt">可选 · 预设比对</span></label>
+          <div class="input-group">
+            <input type="text" id="moddata_dir" placeholder="...\Battlefield 1\ModData" />
+            <button type="button" onclick="browse('dir','moddata_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col">
+          <label><span>《战地 1》游戏目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="game_dir" placeholder="导出原版资产或自动导出 .fbproject 时需要" />
+            <button type="button" onclick="browse('dir','game_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col is-optional">
+          <label><span>Frosty Editor 目录</span><span class="badge-opt">可选 · 自动检测</span></label>
+          <div class="input-group">
+            <input type="text" id="frosty_dir" placeholder="同级 FrostyEditor 自动识别，也可手动选择" />
+            <button type="button" onclick="browse('dir','frosty_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col">
+          <label><span>输出保存目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="out_dir" placeholder="保存拆分/融合后的 .fbmod 和 README" />
+            <button type="button" onclick="browse('dir','out_dir')">浏览</button>
+          </div>
+        </div>
+        <div class="field-col field-span-2">
+          <label><span>原版资产对照缓存目录</span><span class="badge-req">* 必填</span></label>
+          <div class="input-group">
+            <input type="text" id="base_dir" placeholder="由「一键导出原版资产」生成（含 ebx/loc/ant/tex，导出一次可永久复用）" />
+            <button type="button" onclick="browse('dir','base_dir')">浏览</button>
+            <button type="button" class="btn-danger hidden" id="btn_stop_export" onclick="stopActiveJob()">停止</button>
+            <button type="button" class="btn-primary" id="btn_export_base" onclick="exportBaseAssets()">一键导出原版资产</button>
+          </div>
+          <div id="export_base_status"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted">若仅做「冲突检查」，只需配置 Mod Manager 目录即可。</span>
+      <button type="button" class="btn-primary" onclick="closeEnvModal()">完成</button>
+    </div>
+  </div>
+</div>
+
+<!-- Interactive Field & Record Conflict Decisions Modal -->
+<div id="decisions_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeDecisionsModal()">
+  <div class="modal-box" style="width:min(1020px, 96vw); max-height:90vh;">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span>冲突决策表（按项选择保留数值）</span>
+      </div>
+      <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeDecisionsModal()">×</button>
+    </div>
+    <div class="modal-body" style="display:block;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <div id="dec_summary_bar" class="muted">准备中...</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="dec_btn_rescan" type="button" onclick="scanDecisionsIntoModal()">增量重扫（保留已选）</button>
+          <button id="dec_btn_reload" type="button" onclick="loadDecisionsIntoModal()">重载文件</button>
+        </div>
+      </div>
+
+      <!-- Prominent Scanning / Loading State -->
+      <div id="dec_loading_banner" class="dec-loading-card hidden">
+        <div class="dec-spinner" aria-hidden="true"></div>
+        <div id="dec_loading_title" style="font-size:14.5px;font-weight:650;color:var(--text-strong);">正在扫描所选 Mod 的字段冲突…</div>
+        <div id="dec_loading_timer" style="font-size:12.5px;font-weight:600;color:var(--accent-2);">已耗时 0.0 秒</div>
+        <div class="dec-progress-track"><div class="dec-progress-indeterminate"></div></div>
+        <div id="dec_loading_sub" class="muted" style="font-size:12px;">正在比对原版资产与各 Mod 的 EBX 字段差异，通常需要 3~10 秒，请稍候…</div>
+      </div>
+
+      <!-- Lightweight 1-Row Quick Action Bar + Single Entry for Advanced Rules -->
+      <div id="dec_quick_bar" class="dec-quick-bar hidden">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+          <span style="font-weight:600;color:var(--text-strong);white-space:nowrap;">快捷统一：</span>
+          <select id="dec_quick_all_sel" style="width:auto;min-width:160px;max-width:260px;font-size:12.5px;padding:3px 8px;"></select>
+          <button type="button" style="font-size:12.5px;padding:3px 10px;white-space:nowrap;" onclick="applyAllConflictsChoice()">应用到全部</button>
+          <button id="dec_btn_adv_rules" type="button" style="font-size:12px;padding:3px 9px;white-space:nowrap;color:#475569;" onclick="toggleAdvRulesPanel()">⚙ 高级规则 ▾</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button type="button" style="font-size:12px;padding:2px 8px;" onclick="toggleAllDecisionGroups(true)">展开全部</button>
+          <button type="button" style="font-size:12px;padding:2px 8px;" onclick="toggleAllDecisionGroups(false)">折叠全部</button>
+        </div>
+      </div>
+
+      <!-- Collapsible Advanced Wildcard Batch Rules Panel (Opens directly under Quick Bar) -->
+      <div id="dec_adv_rules_panel" class="adv-drawer hidden" style="margin-top:0;margin-bottom:10px;">
+        <div class="adv-drawer-body" style="border-top:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="muted" style="font-size:12px;">
+              按路径/字段通配一次匹配整批冲突（优先级：下方单条选择 &gt; 批量规则 &gt; 默认策略）
+            </span>
+            <button type="button" style="font-size:11.5px;padding:2px 8px;" onclick="toggleAdvRulesPanel(false)">收起</button>
+          </div>
+          <div id="dec_batch_rules_list"></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <input id="dec_rule_asset" type="text" placeholder="路径通配，如 gameplay/soldiers/*" style="flex:1;min-width:150px;width:auto;" />
+            <input id="dec_rule_field" type="text" placeholder="字段通配，如 *Health*|*Armor*" style="flex:1;min-width:140px;width:auto;" />
+            <select id="dec_rule_choice" style="width:auto;min-width:150px;max-width:220px;"></select>
+            <button type="button" style="white-space:nowrap;" onclick="addBatchRuleFromUi()">+ 添加规则</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Search & Filter Bar -->
+      <div id="dec_filter_bar" class="dec-filter-bar hidden">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1;min-width:220px;">
+          <input id="dec_filter_input" type="text" placeholder="🔍 搜索武器、路径、中文或英文字段（如 射速 / flare / Magazine）…"
+                 style="width:min(380px, 100%);font-size:12px;padding:4px 9px;"
+                 oninput="onDecFilterChange()" />
+          <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;white-space:nowrap;user-select:none;">
+            <input id="dec_filter_new_only" type="checkbox" style="width:auto;margin:0;" onchange="onDecFilterChange()" />
+            <span>仅看新增</span>
+          </label>
+        </div>
+        <span id="dec_filter_count" class="muted" style="font-size:11.5px;white-space:nowrap;"></span>
+      </div>
+
+      <!-- Primary Visual Focus: Actual Conflict List -->
+      <div id="dec_groups_container"></div>
+      <div id="dec_records_container" style="margin-top:12px;"></div>
+      <div id="dec_tuning_container" style="margin-top:12px;"></div>
+    </div>
+    <div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span id="dec_save_path_label" class="muted" style="font-size:12px;"></span>
+      <div style="display:flex;gap:8px;">
+        <button type="button" onclick="closeDecisionsModal()">取消</button>
+        <button id="dec_btn_save_only" type="button" onclick="saveDecisionsFromModal(false)">仅保存决策表</button>
+        <button id="dec_btn_save_fuse" type="button" class="btn-primary" onclick="saveDecisionsFromModal(true)">保存并立即融合</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 0~7 Module Guide & Concept Explanation Modal -->
+<div id="guide_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeGuideModal()">
+  <div class="modal-box" style="width:min(860px, 95vw); max-height:86vh;">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        </span>
+        <span>功能名词与 0~7 分类说明</span>
+      </div>
+      <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeGuideModal()">×</button>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div class="concept-grid">
+        <div class="concept-card">
+          <strong>冲突检查（只看会不会打架）</strong>
+          把「待处理 Mod」和「已启用 Mod」做对比，告诉你哪些 Mod 改到了同一份游戏文件、能不能自动合并。<strong>无冲突</strong>可直接放进 Mod Manager；<strong>有冲突</strong>再去「Mod 拆分」或「Mod 融合」。
+        </div>
+        <div class="concept-card">
+          <strong>分析包含内容（只看里面装了啥）</strong>
+          不改任何文件，拆开目录统计所选 Mod 里分别有多少武器、地图、角色、语音、载具、UI 内容，方便你按需勾选要保留或剔除的分类。
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>编号与模块</th><th>包含内容</th><th>使用与举例说明</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>[0] 共享底座</strong><br><span class="muted">0_Shared（可选）</span></td>
+            <td>多个拆出模块共同依赖的新增资产（共用贴图、声音、模型、数据表等）。</td>
+            <td><strong>可选：</strong>勾选「启用 0_Shared 共享底座」后，共用新增资产会统一抽离到 <code>0_Shared.fbmod</code>，可以减少单个模块体积，但启用任意子包时<strong>必须同时勾选</strong> <code>0_Shared.fbmod</code>。默认不勾选（各子包独立内置，可任意单勾）。</td>
+          </tr>
+          <tr>
+            <td><strong>[1] 武器与配备相关</strong><br><span class="muted">1_Weapons</span></td>
+            <td>新增武器、兵种配备（医疗箱/弹药箱/榴弹/火箭筒等）、配件与反射镜、槽位、皮肤、枪声/武器动画及专属 UI 图标，以及对已有武器与配备模型/逻辑的改造。</td>
+            <td>可按「新增 / 已有改造」细分；兵种表、菜单元数据、材质变体、本地化自动转为增量合并补丁，不会整表覆盖其他 Mod。</td>
+          </tr>
+          <tr>
+            <td><strong>[2] 地图资源相关</strong><br><span class="muted">2_Maps</span></td>
+            <td>地图地形、建筑、环境光照、场景资源与关卡加载配置。</td>
+            <td>可按「场景资源 / 关卡配置」细分。举例：若地图里直接摆了该 Mod 新建的英雄箱或固定武器，只勾 2 时会自动把那几个必需的新建资源带进 2 防进图闪退（不会把其他武器/兵种混进来）；若只改天气、光照或原版建筑，则什么都不会多带。</td>
+          </tr>
+          <tr>
+            <td><strong>[3] 兵种与角色相关</strong><br><span class="muted">3_Characters</span></td>
+            <td>只管「外观与兵种」：新增士兵/英雄/阵营模型、新建兵种槽位与英雄单位、兵种天赋/专长、外观贴图及原版角色改造（不含原版语音替换；但新建角色强绑定的新建语音会自动随角色带入 3 防静音/报错）。</td>
+            <td>可按「新增 / 已有改造」细分。与 [4] 语音分开：想「要新角色外观、保留原版语音」时，只勾 3、不勾 4。若该 Mod 给新建角色强绑定了新建语音，只勾 3 时会自动带入这些绑定语音（同时勾 3 和 4 且启用 0_Shared 时则抽入 0_Shared）。</td>
+          </tr>
+          <tr>
+            <td><strong>[4] 角色语音相关</strong><br><span class="muted">4_Voices</span></td>
+            <td>只管「声音台词」：士兵战场喊话、角色配音、旁白与播报员语音（不含角色模型）。</td>
+            <td>与 [3] 模型分开：想「只换语音、保留原版模型」或「保留模型、去掉外语/二次元语音」时可单独开关。替换原版士兵喊话的语音永远只归 4，不会被 3 带走。</td>
+          </tr>
+          <tr>
+            <td><strong>[5] 载具与重装备相关</strong><br><span class="muted">5_Vehicles</span></td>
+            <td>新增或改造的坦克、飞机、船只、固定重武器及其专属音效与物理数据。</td>
+            <td>可按「新增 / 已有改造」细分；涉及关卡动画库与队伍注册表时会转为增量合并。</td>
+          </tr>
+          <tr>
+            <td><strong>[6] 背景音与图标/UI</strong><br><span class="muted">6_AudioUI</span></td>
+            <td>背景音乐、全局 UI 音效、字体、加载图与图标贴图。</td>
+            <td>可按「背景音 / 图标/UI」细分；共享 UI 贴图块自动转为块级差量补丁。</td>
+          </tr>
+          <tr>
+            <td><strong>[7] 其它功能（兜底）</strong><br><span class="muted">7_Features</span></td>
+            <td>① 不属于 1~6 的全局玩法、平衡修改、HUD 控件、按键绑定、镜头/模式逻辑等；② 你在 1~6 中<strong>未勾选</strong>的模块。</td>
+            <td><strong>自动生成，无需手动勾选。</strong>其余未勾选的分类与不属于 1~6 的全局功能会自动归入此包；导出后按需在 Mod Manager 决定是否启用。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="concept-card" style="margin-top:10px;">
+        <strong>拆分的两种常见用法</strong>
+        · <strong>只要某几项：</strong>只勾想要的 1~6 分类导出后，在 Frosty Mod Manager 只启用这几个带后缀的包即可。<br>
+        · <strong>只想去掉某几项：</strong>只勾想剔除的分类导出后，在 Frosty Mod Manager 只启用 <code>7_Features</code> 即可（不启用拆出的那几个包）。
+      </div>
+      <div class="concept-card" style="margin-top:8px;">
+        <strong>跨模块依赖会分到哪？（举例说明）</strong>
+        · <strong>替换原版内容</strong>（如替换原版士兵喊话、改原版角色外观）：永远只留在各自模块（例如语音替换只归 <code>4</code>），绝对不会被其他模块拉走。<br>
+        · <strong>一个模块直接用到了另一个模块「新建」的资源</strong>（例如：新建角色直接绑定了新建语音，或地图里摆了新建英雄箱/新建机枪）：<br>
+        　① 只勾其中一个模块 → 被用到的那几个新建资源自动跟进该包（防进图闪退/静音，不带无关内容）；<br>
+        　② 两个模块都勾且不启用 <code>0_Shared</code>（默认）→ 两边各存一份（同时启用不冲突，单独开一个也能进游戏）；<br>
+        　③ 两个模块都勾且启用 <code>0_Shared</code> → 统一抽进 <code>0_Shared.fbmod</code> 省体积（启用任意子包时必须同时勾 <code>0_Shared.fbmod</code>）。
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="muted">按 Esc 可随时关闭此说明</span>
+      <button type="button" class="btn-primary" onclick="closeGuideModal()">我知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- Principle & FAQ (QA) Modal (hot-loaded from QA.md) -->
+<div id="qa_modal" class="modal-backdrop hidden" onclick="if (event.target === this) closeQaModal()">
+  <div class="modal-box" style="width:min(880px, 95vw); max-height:86vh;">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon" style="background:#f5f3ff; color:#6d28d9; border-color:#ddd6fe;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        </span>
+        <span>常见问答 (QA) · Mod 冲突原因与拆分/融合原理</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button id="btn_refresh_qa" type="button" class="btn-ghost" style="padding:4px 10px; font-size:12px;" onclick="refreshQaDoc(true)">🔄 热刷新</button>
+        <button type="button" class="modal-close-btn" aria-label="关闭" onclick="closeQaModal()">×</button>
+      </div>
+    </div>
+    <div class="modal-body" style="overflow-y:auto;">
+      <div id="qa_meta_bar" class="hint-line" style="margin-bottom:10px;">正在读取 QA.md ...</div>
+      <div id="qa_list" class="qa-list"></div>
+    </div>
+    <div class="modal-foot">
+      <span id="qa_path_hint" class="muted" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:72%;">来源：QA.md（支持修改后热刷新）</span>
+      <button type="button" class="btn-primary" onclick="closeQaModal()">我知道了</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pure-Chinese built-in file/folder picker modal -->
+<div id="fs_modal" class="modal-backdrop hidden" style="z-index:1100;" onclick="if (event.target === this) closeFsPicker('')">
+  <div class="modal-box">
+    <div class="modal-head">
+      <div class="modal-title-wrap">
+        <span class="modal-title-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </span>
+        <span id="fs_modal_title">选择目录</span>
+      </div>
+      <button class="modal-close-btn" aria-label="关闭" onclick="closeFsPicker('')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="fs-toolbar-top">
+        <div id="fs_drives" class="fs-drives"></div>
+        <div id="fs_breadcrumbs" class="fs-breadcrumbs"></div>
+      </div>
+      <div class="fs-nav">
+        <button id="fs_btn_up" class="fs-nav-btn" onclick="fsGoUp()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          上一级
+        </button>
+        <input type="text" id="fs_path_input" placeholder="可直接粘贴路径并按回车前往..." onkeydown="if (event.key === 'Enter') fsGoTyped()" />
+        <button class="fs-nav-btn" onclick="fsGoTyped()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+          前往
+        </button>
+        <button id="fs_btn_mkdir" class="fs-nav-btn" onclick="fsMakeDir()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
+          新建文件夹
+        </button>
+      </div>
+      <div class="fs-search-wrap">
+        <span class="fs-search-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        </span>
+        <input type="text" id="fs_filter" placeholder="过滤当前目录..." oninput="fsRenderList()" />
+        <span id="fs_count_badge" class="fs-count-badge">0 个文件夹</span>
+      </div>
+      <div id="fs_list" class="fs-list"></div>
+    </div>
+    <div class="modal-foot">
+      <div class="fs-foot-path">
+        <span class="muted" style="flex-shrink:0;">当前选择</span>
+        <span id="fs_selected_label" class="fs-foot-pill"></span>
+      </div>
+      <div style="display:flex; gap:8px; flex-shrink:0;">
+        <button onclick="closeFsPicker('')">取消</button>
+        <button id="fs_btn_ok" class="btn-primary" onclick="fsConfirm()">选择当前目录</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+<script src="/static/tuner.js"></script>
+</body>
+</html>

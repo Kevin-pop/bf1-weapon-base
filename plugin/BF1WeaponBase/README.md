@@ -1,6 +1,6 @@
 # bf1 weapon base · 0.7.1-lab1
 
-[返回项目首页](../../README.md) · [下载与安装](../../README.md#玩家安装) · [武器包登记格式](REGISTRATION.md) · [更新记录](CHANGELOG.md)
+[返回项目首页](../../README.md) · [下载与安装](../../README.md#玩家安装) · [武器包登记格式](REGISTRATION.md) · [整包 Mod 共存](COEXISTENCE.md) · [更新记录](CHANGELOG.md)
 
 插件供 BF1Offline 和 Frosty Mod Manager 1.0.6.3 使用。它在 Frosty 应用 Mod 时处理武器包的登记记录。当前核对的数据版本为 1386013。
 

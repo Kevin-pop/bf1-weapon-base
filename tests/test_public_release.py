@@ -19,7 +19,7 @@ class PublicReleaseTest(unittest.TestCase):
                            ("Version", release.VERSION)):
             self.assertEqual(re.findall(r'Plugin'+key+r'\("([^"]+)"\)', text), [value])
         self.assertIn(release.DLL, (PLUGIN / "build.ps1").read_text("utf-8-sig"))
-        self.assertEqual(text.count("RegisterCustomHandler("), 3)
+        self.assertEqual(text.count("RegisterCustomHandler("), 5)
 
     def test_release_names(self):
         root = (ROOT / "README.md").read_text("utf-8")
