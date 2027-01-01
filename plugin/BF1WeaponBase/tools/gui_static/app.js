@@ -1241,17 +1241,14 @@ function formatModCounts(mapObj) {
 }
 
 function _detectStandaloneHint(r) {
-  const mods = r.direct_by_module || {};
   const list = r.direct_overlaps || [];
-  let hasVeh = Object.keys(mods).some(k => k.includes("载具"));
-  let hasWep = Object.keys(mods).some(k => k.includes("武器"));
-  if (!hasVeh || !hasWep) {
-    for (const it of list) {
-      const p = String(it.name || "").toLowerCase();
-      if (!hasVeh && p.includes("gameplay/vehicles/")) hasVeh = true;
-      if (!hasWep && p.includes("gameplay/weapons/")) hasWep = true;
-      if (hasVeh && hasWep) break;
-    }
+  let hasVeh = false;
+  let hasWep = false;
+  for (const it of list) {
+    const p = String(it.name || "").toLowerCase();
+    if (!hasVeh && p.includes("gameplay/vehicles/")) hasVeh = true;
+    if (!hasWep && p.includes("gameplay/weapons/")) hasWep = true;
+    if (hasVeh && hasWep) break;
   }
   return { hasVeh, hasWep };
 }
@@ -1280,8 +1277,15 @@ function renderConflictBrief(r) {
   const moreMods = (r.conflicting_mods || []).length > 2 ? ` 等 ${r.conflicting_mods.length} 个` : "";
   if (mods.length) parts.push(`涉及：${esc(mods.join("、"))}${moreMods}`);
   if ((r.direct_overlap_count || 0) > 0) {
+    const impact = r.conflict_impact || {};
+    const da = formatModCounts(r.direct_by_aspect);
     const dm = formatModCounts(r.direct_by_module);
-    parts.push(`直接冲突 ${r.direct_overlap_count} 处${dm ? "（" + esc(dm) + "）" : ""}`);
+    const detailTxt = da || dm;
+    if (impact.badge) {
+      const cls = impact.level === "cosmetic" ? "tag-warn" : "tag-err";
+      parts.push(`<span class="${cls}" style="font-size:10.5px;">${esc(impact.badge)}</span>`);
+    }
+    parts.push(`${detailTxt ? esc(detailTxt) : `直接冲突 ${r.direct_overlap_count} 处`}`);
   }
   if ((r.ebx_needs_base_count || 0) > 0) {
     parts.push(`缺原版 EBX ${r.ebx_needs_base_count} 处`);
@@ -1313,8 +1317,14 @@ function renderConflictDetailHtml(r) {
   const cm = formatModCounts(r.convertible_by_module);
   const explains = [];
   if (directCnt > 0) {
+    const impact = r.conflict_impact || {};
+    const da = formatModCounts(r.direct_by_aspect);
+    const isCosmetic = impact.level === "cosmetic";
+    const tagCls = isCosmetic ? "tag-warn" : "tag-err";
+    const badgeTxt = impact.badge || "真冲突";
+    const summaryTxt = impact.summary || "双方改到了同一份目前无法自动合并的文件，同时开启会互相覆盖，需自行二选一、拆掉冲突模块，或先导出原版基准后走融合。";
     explains.push(
-      `<div><span class="tag-err">真冲突</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${dm ? `（主要在：${esc(dm)}）` : ""}：双方改到了同一份目前无法自动合并的文件，同时开启会互相覆盖，需自行二选一、拆掉冲突模块，或先导出原版基准后走融合。</div>`
+      `<div><span class="${tagCls}">${esc(badgeTxt)}</span> <strong>直接覆盖冲突 ${directCnt} 处</strong>${da ? `（${esc(da)}）` : (dm ? `（主要在：${esc(dm)}）` : "")}：${esc(summaryTxt)}</div>`
     );
     const { hasVeh, hasWep } = _detectStandaloneHint(r);
     if (hasVeh || hasWep) {
@@ -1368,12 +1378,12 @@ function renderConflictDetailHtml(r) {
 
   const directList = r.direct_overlaps || [];
   const directRows = directList.slice(0, 30).map(it =>
-    `<tr><td>${esc(it.module_label || "其它")}</td><td><code>${esc(it.kind)}</code></td><td><code>${esc(it.name)}</code></td><td>${esc(it.other_display || it.other_mod || "")}</td></tr>`
+    `<tr><td>${esc(it.aspect_label || it.module_label || "其它")}</td><td><code>${esc(it.kind)}</code></td><td><code>${esc(it.name)}</code></td><td>${esc(it.other_display || it.other_mod || "")}</td></tr>`
   ).join("");
   const directTableHtml = directList.length ? `
     <div class="conflict-subhead">直接覆盖冲突明细（${directCnt > directList.slice(0, 30).length ? `显示前 30 条，共 ${directCnt} 条` : `共 ${directList.length} 条`}）</div>
     <table>
-      <thead><tr><th>所属分类</th><th>类型</th><th>冲突资源路径</th><th>冲突对象 Mod</th></tr></thead>
+      <thead><tr><th>冲突类型</th><th>格式</th><th>冲突资源路径</th><th>冲突对象 Mod</th></tr></thead>
       <tbody>${directRows}</tbody>
     </table>
   ` : "";

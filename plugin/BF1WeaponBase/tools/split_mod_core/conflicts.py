@@ -549,6 +549,118 @@ def detect_mod_version_duplicates(pending_items: list[dict], existing_items: lis
     return out
 
 
+def _classify_conflict_aspect(kind: str, name: str) -> tuple[str, str]:
+    """Classify a conflicting record into an intuitive human-readable aspect."""
+    k = (kind or "").lower()
+    p = (name or "").lower()
+    leaf = p.rsplit("/", 1)[-1]
+    if k == "chunk":
+        return "chunk", "📎 关联数据块"
+    if (
+        p.startswith("sound/")
+        or "/sound/" in p
+        or "/audio/" in p
+        or leaf.endswith("_wave")
+        or leaf.endswith("_sound")
+        or "_sound_" in leaf
+    ):
+        return "audio", "🔊 音效/语音"
+    if p.startswith("ui/") or "/ui/" in p or "localization" in p:
+        return "ui", "🖼️ 界面/图标"
+    if k == "res":
+        if (
+            "_mesh" in leaf
+            or "mesh1p" in leaf
+            or "mesh3p" in leaf
+            or "/meshes/" in p
+            or leaf.endswith("_lod")
+        ):
+            return "mesh", "📦 模型"
+        if (
+            leaf.startswith("t_")
+            or "texture" in p
+            or any(leaf.endswith(s) for s in ("_cs", "_nrm", "_nma", "_d", "_s", "_m", "_tex", "_col", "_alb", "_msk", "_mask"))
+        ):
+            return "texture", "🎨 贴图/皮肤"
+        return "res_other", "🎨 资源/材质"
+    # ebx
+    if leaf.startswith("t_") or "texture" in p:
+        return "texture", "🎨 贴图/皮肤"
+    if "_mesh" in leaf or "mesh1p" in leaf or "mesh3p" in leaf:
+        return "mesh", "📦 模型"
+    return "gameplay", "⚙️ 数值/逻辑"
+
+
+def _summarize_conflict_impact(direct_overlaps: list[dict]) -> tuple[dict[str, int], dict]:
+    """Compute intuitive aspect counts and plain-language impact guidance for direct overlaps."""
+    if not direct_overlaps:
+        return {}, {"level": "none", "badge": "", "summary": ""}
+    counts: collections.Counter[str] = collections.Counter()
+    key_counts: collections.Counter[str] = collections.Counter()
+    for it in direct_overlaps:
+        ak = it.get("aspect")
+        al = it.get("aspect_label")
+        if not ak or not al:
+            ak, al = _classify_conflict_aspect(it.get("kind", ""), it.get("name", ""))
+            it["aspect"] = ak
+            it["aspect_label"] = al
+        key_counts[ak] += 1
+        counts[al] += 1
+
+    # Display order: gameplay -> mesh -> texture -> audio -> ui -> res_other (omit raw chunk if paired assets exist)
+    has_non_chunk = any(k != "chunk" for k in key_counts)
+    ordered_labels = [
+        "⚙️ 数值/逻辑",
+        "📦 模型",
+        "🎨 贴图/皮肤",
+        "🔊 音效/语音",
+        "🖼️ 界面/图标",
+        "🎨 资源/材质",
+    ]
+    if not has_non_chunk:
+        ordered_labels.append("📎 关联数据块")
+    direct_by_aspect = {lbl: counts[lbl] for lbl in ordered_labels if counts.get(lbl, 0) > 0}
+
+    has_gp = key_counts.get("gameplay", 0) > 0
+    has_mesh = key_counts.get("mesh", 0) > 0
+    has_tex = key_counts.get("texture", 0) > 0 or key_counts.get("res_other", 0) > 0
+    has_audio = key_counts.get("audio", 0) > 0
+    has_ui = key_counts.get("ui", 0) > 0
+    has_cosmetic = has_mesh or has_tex or has_audio or has_ui
+
+    if has_gp and has_cosmetic:
+        impact = {
+            "level": "mixed",
+            "badge": "逻辑+外观冲突",
+            "summary": "同时涉及数值/逻辑与外观资源：建议先走「Mod 融合」自动合并逻辑文件，外观部分按加载顺序保留靠后者，或将其中一方转为新增武器/载具 Mod。",
+        }
+    elif has_gp:
+        impact = {
+            "level": "gameplay",
+            "badge": "数值/逻辑冲突",
+            "summary": "双方改到了同一份数值/逻辑文件：同时开启会被后加载者整份覆盖，建议走「Mod 融合」或将其中一方转为新增武器/载具 Mod。",
+        }
+    elif has_mesh:
+        impact = {
+            "level": "cosmetic",
+            "badge": "模型/皮肤替换",
+            "summary": "属于同一武器/道具的模型与贴图替换（通常不会闪退）：建议二选一，或把想要的外观排在加载顺序后面。",
+        }
+    elif has_audio and not has_tex and not has_ui:
+        impact = {
+            "level": "cosmetic",
+            "badge": "音效覆盖",
+            "summary": "仅涉及音频/音效覆盖（不会闪退）：加载顺序靠后的 Mod 生效，按喜好调整先后顺序即可，无需拆包或转新增 Mod。",
+        }
+    else:
+        impact = {
+            "level": "cosmetic",
+            "badge": "贴图/外观覆盖",
+            "summary": "仅涉及贴图/界面外观覆盖（不会闪退）：加载顺序靠后的 Mod 生效，按喜好排在后面或二选一即可。",
+        }
+    return direct_by_aspect, impact
+
+
 def check_mod_conflicts(
     input_path: Path,
     target_mod_paths: list[Path],
@@ -645,6 +757,7 @@ def check_mod_conflicts(
             in_rec = in_index[key]
             mod_key = _tag_to_parent(classify_record_tag(in_rec))
             mod_label = MODULE_DEFS.get(mod_key, MODULE_DEFS["features"])["label"]
+            aspect_key, aspect_label = _classify_conflict_aspect(key[0], key[1])
             item = {
                 "kind": key[0],
                 "name": key[1],
@@ -654,6 +767,8 @@ def check_mod_conflicts(
                 "other_handler": f"0x{rec['handler']:08x}" if rec["handler"] else "0x0",
                 "module_key": mod_key,
                 "module_label": mod_label,
+                "aspect": aspect_key,
+                "aspect_label": aspect_label,
             }
             if in_rec["handler"] != 0 and rec["handler"] != 0:
                 handler_overlaps.append(item)
@@ -727,6 +842,7 @@ def check_mod_conflicts(
     conflicting_mods.sort(key=lambda s: (-(s["direct_count"] + s["convertible_count"]), s["filename"].casefold()))
     is_clean = len(convertible_overlaps) == 0 and len(direct_overlaps) == 0
     auto_resolvable = len(direct_overlaps) == 0 and len(convertible_overlaps) > 0
+    direct_by_aspect, conflict_impact = _summarize_conflict_impact(direct_overlaps)
     return {
         "input": str(in_path),
         "input_filename": in_path.name,
@@ -745,6 +861,8 @@ def check_mod_conflicts(
         "ebx_mergeable_count": ebx_mergeable_count,
         "ebx_needs_base_count": ebx_needs_base_count,
         "direct_by_module": dict(direct_by_module.most_common()),
+        "direct_by_aspect": direct_by_aspect,
+        "conflict_impact": conflict_impact,
         "convertible_by_module": dict(convertible_by_module.most_common()),
         "conflicting_mods": conflicting_mods,
         "convertible_overlaps": convertible_overlaps[:200],
