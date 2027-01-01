@@ -1782,7 +1782,7 @@ def make_handler(job: JobState):
                         return
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.VehicleRelocator()
-                    subgraphs = rel.analyze(reader)
+                    subgraphs = rel.analyze(reader, fast_scan=True)
                     faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
                     arch_factions: dict[str, list[dict[str, object]]] = {}
                     for sg in subgraphs:
@@ -1875,7 +1875,12 @@ def make_handler(job: JobState):
                             reader = split_mod.FbmodReader(mod_p)
                             rel = split_mod.VehicleRelocator()
                             mounter = split_mod.VehicleRegistryMounter()
-                            subgraphs = rel.analyze(reader)
+                            req_vkeys = {
+                                str(t.get("vehicle_key") or "").strip().lower()
+                                for t in targets
+                                if str(t.get("vehicle_key") or "").strip()
+                            }
+                            subgraphs = rel.analyze(reader, target_keys=req_vkeys or None)
                             sg_by_key = {sg.vehicle_key.lower(): sg for sg in subgraphs}
                             mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
                             fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]

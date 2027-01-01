@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
-from .ebx_codec import parse_ebx, walk_ebx_instances
+from .ebx_codec import _djb2, parse_ebx, walk_ebx_instances
 
 
 # ---------------------------------------------------------------------------
@@ -566,29 +566,68 @@ class VehicleRelocator:
         self._parse = parse_fn or parse_ebx
         self._walk = walk_fn or walk_ebx_instances
 
-    def analyze(self, reader: ModRecordReader) -> list[VehicleSubgraph]:
-        """Discover all stock-overriding vehicles inside ``reader`` and extract closed subgraphs."""
+    def analyze(
+        self,
+        reader: ModRecordReader,
+        *,
+        fast_scan: bool = False,
+        target_keys: set[str] | None = None,
+    ) -> list[VehicleSubgraph]:
+        """Discover all stock-overriding vehicles inside ``reader`` and extract closed subgraphs.
+
+        When ``fast_scan=True``, skips full cross-folder EBX import parsing and RES/Chunk
+        decompression for instant GUI previews. When ``target_keys`` is provided, only
+        those vehicle keys undergo full RES/Chunk extraction.
+        """
         ebx_recs = [r for r in reader.records if r["kind"] == "ebx"]
         res_recs = [r for r in reader.records if r["kind"] == "res"]
         chunk_recs = [r for r in reader.records if r["kind"] == "chunk"]
 
+        use_fast_hdr = (self._parse is parse_ebx and self._walk is walk_ebx_instances)
+        veh_bp_hash = _djb2("VehicleBlueprint")
+        unpacked_ebx_cache: dict[str, bytes] = {}
+
         roots: list[tuple[str, str, VehicleArchetypeStrategy]] = []
         for rec in ebx_recs:
+            if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
+                continue
             name_low = rec["name"].lower()
             parts = name_low.split("/")
             if len(parts) == 4 and parts[0] == "gameplay" and parts[1] == "vehicles":
                 vkey = parts[2]
-                raw = reader.read_unpacked(rec)
-                if len(raw) < 64:
-                    continue
                 try:
-                    p = self._parse(raw)
-                    _, insts = self._walk(p)
+                    raw = reader.read_unpacked(rec)
                 except Exception:
                     continue
-                if insts and insts[0][2] == "VehicleBlueprint":
+                if len(raw) < 64:
+                    continue
+                unpacked_ebx_cache[name_low] = raw
+                is_veh_bp = False
+                if use_fast_hdr:
+                    if struct.unpack_from("<I", raw, 0)[0] == EBX_MAGIC_V2:
+                        imp = struct.unpack_from("<I", raw, 12)[0]
+                        rep, _, _, nc, nf, ns = struct.unpack_from("<6H", raw, 16)
+                        if rep > 0 and nc > 0:
+                            d0 = 64 + 32 * imp
+                            class_at = d0 + ns + 16 * nf
+                            inst_at = class_at + 16 * nc
+                            if inst_at + 2 <= len(raw):
+                                cidx = struct.unpack_from("<H", raw, inst_at)[0]
+                                if cidx < nc and struct.unpack_from("<I", raw, class_at + 16 * cidx)[0] == veh_bp_hash:
+                                    is_veh_bp = True
+                else:
+                    try:
+                        p = self._parse(raw)
+                        _, insts = self._walk(p)
+                        is_veh_bp = bool(insts and insts[0][2] == "VehicleBlueprint")
+                    except Exception:
+                        continue
+                if is_veh_bp:
                     strat = self.registry.resolve(vkey, name_low)
                     roots.append((vkey, name_low, strat))
+
+        if not roots:
+            return []
 
         subgraphs: list[VehicleSubgraph] = []
         shared_global = tuple(
@@ -606,27 +645,54 @@ class VehicleRelocator:
         all_root_vkeys = {vk for vk, _, _ in roots}
         relocatable_ebx_by_fg: dict[bytes, dict[str, Any]] = {}
         ebx_imports_by_name: dict[str, list[bytes]] = {}
-        for rec in ebx_recs:
-            if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
-                continue
-            try:
-                raw = reader.read_unpacked(rec)
-            except Exception:
-                continue
-            if len(raw) < 64:
-                continue
-            try:
-                p_rec = self._parse(raw)
-            except Exception:
-                continue
-            nl = rec["name"].lower()
-            ebx_imports_by_name[nl] = [imp[:16] for imp in p_rec["imports"]]
-            is_added = bool(rec.get("flags", 0) & 0x08)
-            is_shared = (not is_added) and nl.startswith(self._SHARED_SKIP_PREFIXES)
-            if not is_shared:
+        if not fast_scan:
+            for rec in ebx_recs:
+                if rec.get("handler", 0) != 0 or rec.get("index", 0) < 0:
+                    continue
+                nl = rec["name"].lower()
+                is_added = bool(rec.get("flags", 0) & 0x08)
+                is_shared = (not is_added) and nl.startswith(self._SHARED_SKIP_PREFIXES)
+                if is_shared:
+                    continue
+                raw = unpacked_ebx_cache.get(nl)
+                if raw is None:
+                    try:
+                        raw = reader.read_unpacked(rec)
+                    except Exception:
+                        continue
+                    unpacked_ebx_cache[nl] = raw
+                if len(raw) < 64:
+                    continue
+                if use_fast_hdr:
+                    if struct.unpack_from("<I", raw, 0)[0] != EBX_MAGIC_V2:
+                        continue
+                    imp = struct.unpack_from("<I", raw, 12)[0]
+                    ebx_imports_by_name[nl] = [
+                        raw[64 + 32 * i : 80 + 32 * i] for i in range(imp)
+                    ]
+                else:
+                    try:
+                        p_rec = self._parse(raw)
+                    except Exception:
+                        continue
+                    ebx_imports_by_name[nl] = [imp[:16] for imp in p_rec["imports"]]
                 relocatable_ebx_by_fg[raw[40:56]] = rec
 
+        # Pre-parse chunk GUIDs once outside the vehicle loop
+        parsed_chunks: list[tuple[bytes, dict[str, Any]]] = []
+        if not fast_scan:
+            for crec in chunk_recs:
+                try:
+                    cguid_le = uuid.UUID(crec["name"]).bytes_le
+                except ValueError:
+                    continue
+                parsed_chunks.append((cguid_le, crec))
+
+        norm_targets = {k.lower() for k in target_keys} if target_keys else None
+
         for vkey, bp_name, strat in roots:
+            if norm_targets is not None and vkey.lower() not in norm_targets:
+                continue
             veh_prefix = f"gameplay/vehicles/{vkey}/"
             other_veh_prefixes = tuple(f"gameplay/vehicles/{ok}/" for ok in all_root_vkeys if ok != vkey)
             bundle_name = strat.stock_bundle_name(vkey)
@@ -651,18 +717,19 @@ class VehicleRelocator:
                         queue.append(nl)
 
             # BFS transitive closure over imports to pull in cross-folder added & subsystem EBX dependencies
-            while queue:
-                cur_nl = queue.popleft()
-                for imp_fg in ebx_imports_by_name.get(cur_nl, ()):
-                    dep = relocatable_ebx_by_fg.get(imp_fg)
-                    if dep is not None:
-                        dnl = dep["name"].lower()
-                        if other_veh_prefixes and dnl.startswith(other_veh_prefixes):
-                            continue
-                        if dnl not in seen_ebx:
-                            seen_ebx.add(dnl)
-                            sub_ebx.append(dep)
-                            queue.append(dnl)
+            if not fast_scan:
+                while queue:
+                    cur_nl = queue.popleft()
+                    for imp_fg in ebx_imports_by_name.get(cur_nl, ()):
+                        dep = relocatable_ebx_by_fg.get(imp_fg)
+                        if dep is not None:
+                            dnl = dep["name"].lower()
+                            if other_veh_prefixes and dnl.startswith(other_veh_prefixes):
+                                continue
+                            if dnl not in seen_ebx:
+                                seen_ebx.add(dnl)
+                                sub_ebx.append(dep)
+                                queue.append(dnl)
 
             for rec in res_recs:
                 nl = rec["name"].lower()
@@ -671,19 +738,17 @@ class VehicleRelocator:
                         seen_res.add(nl)
                         sub_res.append(rec)
 
-            rel_blobs = (
-                [reader.read_unpacked(r) for r in sub_res]
-                + [r.get("extra_bytes", b"") for r in sub_res]
-                + [reader.read_unpacked(r) for r in sub_ebx]
-            )
             sub_chunks: list[dict[str, Any]] = []
-            for crec in chunk_recs:
-                try:
-                    cguid_le = uuid.UUID(crec["name"]).bytes_le
-                except ValueError:
-                    continue
-                if any(cguid_le in blob for blob in rel_blobs):
-                    sub_chunks.append(crec)
+            if not fast_scan and parsed_chunks:
+                rel_blobs = (
+                    [reader.read_unpacked(r) for r in sub_res]
+                    + [r.get("extra_bytes", b"") for r in sub_res]
+                    + [unpacked_ebx_cache.get(r["name"].lower()) or reader.read_unpacked(r) for r in sub_ebx]
+                )
+                joined_rel = b"\x00".join(b for b in rel_blobs if b)
+                for cguid_le, crec in parsed_chunks:
+                    if cguid_le in joined_rel:
+                        sub_chunks.append(crec)
 
             if shared_global:
                 warnings.append(
