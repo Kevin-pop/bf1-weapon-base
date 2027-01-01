@@ -12,6 +12,7 @@ from split_mod_core.relocator_mounter import (
     build_vehicle_mount_specs,
     build_weapon_kit_mount_specs,
     make_table_handler_spec,
+    merge_table_handler_specs,
 )
 from split_mod_core.vehicle_relocator import RelocatedRecord
 
@@ -81,6 +82,39 @@ class TestRelocatorMounter(unittest.TestCase):
         for s in specs:
             self.assertEqual(s["handler"], H_TABLE)
             self.assertIn("refs=", s["payload_bytes"].decode("utf-8"))
+
+    def test_merge_table_handler_specs_combines_same_ebx_and_dedups_bundles(self):
+        s1 = make_table_handler_spec("gameplay/kits/gerassault", "wep1", ["refs=13,39,aaaa"])
+        s2 = make_table_handler_spec("gameplay/kits/gerassault", "wep2", ["refs=13,39,bbbb"])
+        s3 = make_table_handler_spec("gameplay/kits/ukassault", "wep2", ["refs=12,30,bbbb"])
+        asset_a = {"kind": "ebx", "name": "shared/a", "handler": 0, "bundles": (101,)}
+        asset_a_dup = {"kind": "ebx", "name": "shared/a", "handler": 0, "bundles": (202,)}
+        merged = merge_table_handler_specs([asset_a, s1, asset_a_dup, s2, s3], owner="my_pack")
+        self.assertEqual(len(merged), 3)
+        self.assertEqual(merged[0]["bundles"], (101, 202))
+        ger = next(x for x in merged if x["name"] == "gameplay/kits/gerassault")
+        txt = ger["payload_bytes"].decode("utf-8")
+        self.assertIn("name=my_pack\n", txt)
+        self.assertIn("refs=13,39,aaaa", txt)
+        self.assertIn("refs=13,39,bbbb", txt)
+
+    def test_build_suggested_slugs_preserves_distinctive_suffix_and_unique(self):
+        import split_mod_gui
+        slugs = split_mod_gui._build_suggested_slugs(
+            "SteelFront-1.1.0",
+            ["ger_a7v_tigere", "ger_a7v_3485", "ger_a7v_3457", "ger_a7v_if1"],
+            "standalone_veh",
+        )
+        self.assertEqual(
+            slugs,
+            [
+                "steelfront_ger_a7v_tigere",
+                "steelfront_ger_a7v_3485",
+                "steelfront_ger_a7v_3457",
+                "steelfront_ger_a7v_if1",
+            ],
+        )
+        self.assertEqual(len(set(slugs)), 4)
 
 
 if __name__ == "__main__":

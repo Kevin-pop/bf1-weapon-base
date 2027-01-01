@@ -82,6 +82,57 @@ def make_table_handler_spec(ebx_name: str, owner: str, ops: list[str]) -> dict[s
     }
 
 
+def merge_table_handler_specs(specs: list[dict[str, Any]], owner: str) -> list[dict[str, Any]]:
+    """Merge duplicate H_TABLE specs targeting the same EBX name into one combined spec.
+
+    Non-H_TABLE specs are preserved in order; duplicate (kind, lower_name) records are
+    deduplicated while merging their bundle hash tuples.
+    """
+    non_table: list[dict[str, Any]] = []
+    non_table_idx: dict[tuple[str, str], int] = {}
+    table_ops_by_ebx: dict[str, list[str]] = {}
+    table_order: list[str] = []
+
+    for sp in specs:
+        kind = str(sp.get("kind") or "")
+        name_low = str(sp.get("name") or "").lower()
+        if kind == "ebx" and sp.get("handler") == H_TABLE:
+            raw = sp.get("payload_bytes") or b""
+            lines = raw.decode("utf-8", errors="ignore").splitlines()
+            if name_low not in table_ops_by_ebx:
+                table_ops_by_ebx[name_low] = []
+                table_order.append(name_low)
+            bucket = table_ops_by_ebx[name_low]
+            for ln in lines:
+                s = ln.strip()
+                if not s or s.startswith("format=") or s.startswith("name="):
+                    continue
+                if s not in bucket:
+                    bucket.append(s)
+            continue
+
+        key = (kind, name_low)
+        if key in non_table_idx:
+            existing = non_table[non_table_idx[key]]
+            old_b = tuple(existing.get("bundles") or ())
+            new_b = tuple(sp.get("bundles") or ())
+            if new_b:
+                merged_b = list(old_b)
+                for bh in new_b:
+                    if bh not in merged_b:
+                        merged_b.append(bh)
+                existing["bundles"] = tuple(merged_b)
+            continue
+        non_table_idx[key] = len(non_table)
+        non_table.append(dict(sp))
+
+    for ebx_low in table_order:
+        ops = table_ops_by_ebx[ebx_low]
+        if ops:
+            non_table.append(make_table_handler_spec(ebx_low, owner, ops))
+    return non_table
+
+
 def extract_ebx_root_ref(ebx_bytes: bytes) -> tuple[bytes, str] | None:
     """Return ``(file_guid + root_inst_guid, root_class_name)`` for an EBX payload."""
     if len(ebx_bytes) < 64:

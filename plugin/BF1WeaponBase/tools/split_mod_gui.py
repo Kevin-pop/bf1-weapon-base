@@ -202,6 +202,40 @@ def _detect_weapon_classes(reader: object, weapon_class: str) -> dict[str, objec
     }
 
 
+def _build_suggested_slugs(mod_stem: str, keys: list[str], fallback_prefix: str) -> list[str]:
+    """Generate readable, guaranteed-unique default standalone slugs for all scanned keys."""
+    stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_stem.lower()).strip("_")
+    stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or fallback_prefix
+    if len(stem_slug) > 20:
+        stem_slug = stem_slug[:20].rstrip("_") or fallback_prefix
+
+    used: set[str] = set()
+    out: list[str] = []
+    for raw_key in keys:
+        k_clean = re.sub(r"[^a-z0-9_]+", "_", str(raw_key or "").lower()).strip("_") or fallback_prefix
+        if len(keys) == 1:
+            base = stem_slug if stem_slug != k_clean else f"{stem_slug}_standalone"
+        else:
+            if k_clean == stem_slug or k_clean.startswith(stem_slug + "_"):
+                base = k_clean
+            else:
+                base = f"{stem_slug}_{k_clean}"
+            if len(base) > 48:
+                # Preserve trailing distinctive segment of k_clean instead of truncating the suffix
+                tail = k_clean[-28:].lstrip("_") or k_clean[-28:]
+                head = stem_slug[:16].rstrip("_") or stem_slug[:16]
+                base = f"{head}_{tail}"
+        base = re.sub(r"[^a-z0-9_]+", "_", base).strip("_") or f"{k_clean}_standalone"
+        cand = base
+        seq = 2
+        while cand in used:
+            cand = f"{base}_{seq}"
+            seq += 1
+        used.add(cand)
+        out.append(cand)
+    return out
+
+
 def _write_spawn_hook_sidecar(out_file: Path, payload: dict[str, object]) -> Path:
     sidecar = out_file.with_suffix(".spawn_hook.json")
     sidecar.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1736,18 +1770,9 @@ def make_handler(job: JobState):
                             if not any(x["code"] == pref for x in lst):
                                 lst.append(_faction_entry(pref))
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
-                    stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_p.stem.lower()).strip("_")
-                    stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or "standalone_veh"
-                    if len(stem_slug) > 28:
-                        stem_slug = stem_slug[:28].rstrip("_")
+                    slugs = _build_suggested_slugs(mod_p.stem, [sg.vehicle_key for sg in subgraphs], "standalone_veh")
                     vehicles = []
-                    for sg in subgraphs:
-                        if len(subgraphs) == 1:
-                            s_slug = stem_slug if stem_slug != sg.vehicle_key.lower() else f"{stem_slug}_standalone"
-                        else:
-                            vk_short = sg.vehicle_key.lower().split("_")[0]
-                            s_slug = f"{stem_slug}_{vk_short}"
-                        s_slug = re.sub(r"[^a-z0-9_]+", "_", s_slug).strip("_") or f"{sg.vehicle_key}_standalone"
+                    for sg, s_slug in zip(subgraphs, slugs):
                         s_title = f"{raw_title} ({sg.vehicle_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
                         sg_factions = list(arch_factions.get(sg.archetype or "generic_vehicle", []))
                         for fe in faction_info["detected_factions"]:
@@ -1795,7 +1820,19 @@ def make_handler(job: JobState):
                     base_dir = Path(raw_base_dir)
                     veh_out_dir = Path(raw_out_dir) / "StandaloneVehicles"
                     namespace = str(body.get("namespace") or "gameplay/vehicles/standalone").strip() or "gameplay/vehicles/standalone"
-                    if not job.start(f"开始载具转独立包：{mod_p.name}（共 {len(targets)} 辆）"):
+                    combine_pack = bool(body.get("combine_pack", True))
+                    pack_name_raw = str(body.get("pack_name") or "").strip()
+                    seen_slugs: set[str] = set()
+                    dup_slugs: list[str] = []
+                    for t in targets:
+                        sl = re.sub(r"[^a-z0-9_]+", "_", str(t.get("new_slug") or f"{t.get('vehicle_key')}_standalone").strip().lower()).strip("_")
+                        if sl in seen_slugs and sl not in dup_slugs:
+                            dup_slugs.append(sl)
+                        seen_slugs.add(sl)
+                    if dup_slugs:
+                        self._send_json(400, {"error": f"存在重复的新独立代号：{', '.join(dup_slugs)}，请修改为互不相同的代号后再导出"})
+                        return
+                    if not job.start(f"开始载具转新增 Mod：{mod_p.name}（共 {len(targets)} 辆{'，合并单包' if combine_pack and len(targets) > 1 else ''}）"):
                         self._send_json(409, {"error": "已有任务正在运行"})
                         return
                     run_id, cancel_ev = job.current_run()
@@ -1816,8 +1853,11 @@ def make_handler(job: JobState):
                             mounter = split_mod.VehicleRegistryMounter()
                             subgraphs = rel.analyze(reader)
                             sg_by_key = {sg.vehicle_key.lower(): sg for sg in subgraphs}
+                            mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
+                            fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
                             veh_out_dir.mkdir(parents=True, exist_ok=True)
                             outputs = []
+                            relocated_batch = []
                             for idx, t in enumerate(targets, 1):
                                 _check_cancel()
                                 vkey = str(t.get("vehicle_key") or "").strip().lower()
@@ -1827,8 +1867,6 @@ def make_handler(job: JobState):
                                     continue
                                 new_slug = str(t.get("new_slug") or f"{vkey}_standalone").strip()
                                 title = str(t.get("title") or "").strip()
-                                mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="vehicle")
-                                fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
                                 fac_mode, fac_targets = _normalize_target_factions(
                                     str(t.get("faction_mode") or "follow_mod"),
                                     t.get("target_factions"),
@@ -1838,14 +1876,27 @@ def make_handler(job: JobState):
                                 plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
                                 res = rel.relocate(reader, sg, plan)
                                 _check_cancel()
-                                out_file = veh_out_dir / f"{plan.new_slug}.fbmod"
-                                info = mounter.write_standalone_fbmod(
-                                    res,
+                                relocated_batch.append({
+                                    "sg": sg,
+                                    "plan": plan,
+                                    "result": res,
+                                    "title": title,
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                })
+
+                            if combine_pack and len(relocated_batch) > 1:
+                                raw_mod_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
+                                pack_slug = re.sub(r"[^a-z0-9_]+", "_", (pack_name_raw or f"{mod_p.stem}_vehicles_pack").lower()).strip("_") or "combined_vehicles"
+                                out_file = veh_out_dir / f"{pack_slug}.fbmod"
+                                pack_title = pack_name_raw or f"{raw_mod_title} (Standalone Pack x{len(relocated_batch)})"
+                                _emit(f"正在合并 {len(relocated_batch)} 辆新增载具到单个 Mod：{out_file.name} ...")
+                                info = mounter.write_combined_fbmod(
+                                    relocated_batch,
                                     out_file,
                                     base_dir=base_dir,
-                                    faction_mode=fac_mode,
-                                    target_factions=fac_targets,
-                                    title=title or f"Standalone Vehicle - {plan.new_slug}",
+                                    pack_slug=pack_slug,
+                                    title=pack_title,
                                     version="1.0",
                                 )
                                 mounted_cols = info.get("mounted_collections") or []
@@ -1853,27 +1904,31 @@ def make_handler(job: JobState):
                                 hook_name = ""
                                 if custom_unm:
                                     hook_path = _write_spawn_hook_sidecar(out_file, {
-                                        "kind": "vehicle",
+                                        "kind": "vehicle_pack",
                                         "source_mod": mod_p.name,
-                                        "vehicle_key": sg.vehicle_key,
-                                        "new_slug": plan.new_slug,
-                                        "bundle_name": info["bundle_name"],
-                                        "faction_mode": fac_mode,
-                                        "target_factions": fac_targets,
+                                        "items": [
+                                            {
+                                                "vehicle_key": it["sg"].vehicle_key,
+                                                "new_slug": it["plan"].new_slug,
+                                                "faction_mode": it["faction_mode"],
+                                                "target_factions": it["target_factions"],
+                                            }
+                                            for it in relocated_batch
+                                        ],
                                         "mounted_collections": mounted_cols,
                                         "unmounted_custom_factions": custom_unm,
                                         "note": "原版载具池已通过 TableHandler 自动追加；以下第三方自定义阵营请交给 AI 识别对应 Mod 后补充挂载。",
                                     })
                                     hook_name = hook_path.name
                                 _emit(
-                                    f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
-                                    f"BlueprintBundle={'已合成' if info['blueprint_bundle_synthesized'] else '未合成'}，"
-                                    f"自动挂载集合={len(mounted_cols)} 处，"
-                                    f"审计={'通过' if info['audit_passed'] else '异常'}）"
+                                    f"  已生成合并包：{out_file.name}（含 {len(relocated_batch)} 辆载具，{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                    f"自动挂载集合={len(mounted_cols)} 处，审计={'通过' if info['audit_passed'] else '异常'}）"
                                 )
                                 outputs.append({
-                                    "vehicle_key": sg.vehicle_key,
-                                    "new_slug": plan.new_slug,
+                                    "combined": True,
+                                    "item_count": len(relocated_batch),
+                                    "vehicle_key": ", ".join(it["sg"].vehicle_key for it in relocated_batch),
+                                    "new_slug": ", ".join(it["plan"].new_slug for it in relocated_batch),
                                     "filename": out_file.name,
                                     "output": str(out_file),
                                     "records": info["records"],
@@ -1882,12 +1937,68 @@ def make_handler(job: JobState):
                                     "blueprint_bundle_synthesized": info["blueprint_bundle_synthesized"],
                                     "audit_passed": info["audit_passed"],
                                     "shuffled_ebx": info["shuffled_ebx"],
-                                    "faction_mode": fac_mode,
-                                    "target_factions": fac_targets,
                                     "mounted_collections": mounted_cols,
                                     "unmounted_custom_factions": custom_unm,
                                     "spawn_hook_file": hook_name,
                                 })
+                            else:
+                                for it in relocated_batch:
+                                    sg = it["sg"]
+                                    plan = it["plan"]
+                                    res = it["result"]
+                                    title = it["title"]
+                                    fac_mode = it["faction_mode"]
+                                    fac_targets = it["target_factions"]
+                                    out_file = veh_out_dir / f"{plan.new_slug}.fbmod"
+                                    info = mounter.write_standalone_fbmod(
+                                        res,
+                                        out_file,
+                                        base_dir=base_dir,
+                                        faction_mode=fac_mode,
+                                        target_factions=fac_targets,
+                                        title=title or f"Standalone Vehicle - {plan.new_slug}",
+                                        version="1.0",
+                                    )
+                                    mounted_cols = info.get("mounted_collections") or []
+                                    custom_unm = info.get("unmounted_custom_factions") or []
+                                    hook_name = ""
+                                    if custom_unm:
+                                        hook_path = _write_spawn_hook_sidecar(out_file, {
+                                            "kind": "vehicle",
+                                            "source_mod": mod_p.name,
+                                            "vehicle_key": sg.vehicle_key,
+                                            "new_slug": plan.new_slug,
+                                            "bundle_name": info["bundle_name"],
+                                            "faction_mode": fac_mode,
+                                            "target_factions": fac_targets,
+                                            "mounted_collections": mounted_cols,
+                                            "unmounted_custom_factions": custom_unm,
+                                            "note": "原版载具池已通过 TableHandler 自动追加；以下第三方自定义阵营请交给 AI 识别对应 Mod 后补充挂载。",
+                                        })
+                                        hook_name = hook_path.name
+                                    _emit(
+                                        f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                        f"BlueprintBundle={'已合成' if info['blueprint_bundle_synthesized'] else '未合成'}，"
+                                        f"自动挂载集合={len(mounted_cols)} 处，"
+                                        f"审计={'通过' if info['audit_passed'] else '异常'}）"
+                                    )
+                                    outputs.append({
+                                        "vehicle_key": sg.vehicle_key,
+                                        "new_slug": plan.new_slug,
+                                        "filename": out_file.name,
+                                        "output": str(out_file),
+                                        "records": info["records"],
+                                        "bytes": info["bytes"],
+                                        "bundle_name": info["bundle_name"],
+                                        "blueprint_bundle_synthesized": info["blueprint_bundle_synthesized"],
+                                        "audit_passed": info["audit_passed"],
+                                        "shuffled_ebx": info["shuffled_ebx"],
+                                        "faction_mode": fac_mode,
+                                        "target_factions": fac_targets,
+                                        "mounted_collections": mounted_cols,
+                                        "unmounted_custom_factions": custom_unm,
+                                        "spawn_hook_file": hook_name,
+                                    })
                             job.finish({
                                 "action": "vehicle_relocate",
                                 "out_dir": str(veh_out_dir),
@@ -1919,18 +2030,9 @@ def make_handler(job: JobState):
                     subgraphs = rel.analyze(reader)
                     faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
-                    stem_slug = re.sub(r"[^a-z0-9_]+", "_", mod_p.stem.lower()).strip("_")
-                    stem_slug = re.sub(r"_v?\d+(?:_\d+)*$", "", stem_slug).strip("_") or "standalone_wep"
-                    if len(stem_slug) > 28:
-                        stem_slug = stem_slug[:28].rstrip("_")
+                    slugs = _build_suggested_slugs(mod_p.stem, [sg.weapon_key for sg in subgraphs], "standalone_wep")
                     weapons = []
-                    for sg in subgraphs:
-                        if len(subgraphs) == 1:
-                            s_slug = stem_slug if stem_slug != sg.weapon_key.lower() else f"{stem_slug}_standalone"
-                        else:
-                            wk_short = sg.weapon_key.lower().split("_")[0]
-                            s_slug = f"{stem_slug}_{wk_short}"
-                        s_slug = re.sub(r"[^a-z0-9_]+", "_", s_slug).strip("_") or f"{sg.weapon_key}_standalone"
+                    for sg, s_slug in zip(subgraphs, slugs):
                         s_title = f"{raw_title} ({sg.weapon_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
                         w_cls_info = _detect_weapon_classes(reader, sg.weapon_class)
                         weapons.append({
@@ -1978,7 +2080,19 @@ def make_handler(job: JobState):
                     wep_base_dir = Path(raw_base_dir) if raw_base_dir and Path(raw_base_dir).is_dir() else None
                     wep_out_dir = Path(raw_out_dir) / "StandaloneWeapons"
                     namespace = str(body.get("namespace") or "gameplay/weapons/standalone").strip() or "gameplay/weapons/standalone"
-                    if not job.start(f"开始武器转独立包：{mod_p.name}（共 {len(targets)} 把）"):
+                    combine_pack = bool(body.get("combine_pack", True))
+                    pack_name_raw = str(body.get("pack_name") or "").strip()
+                    seen_slugs: set[str] = set()
+                    dup_slugs: list[str] = []
+                    for t in targets:
+                        sl = re.sub(r"[^a-z0-9_]+", "_", str(t.get("new_slug") or f"{t.get('weapon_key')}_standalone").strip().lower()).strip("_")
+                        if sl in seen_slugs and sl not in dup_slugs:
+                            dup_slugs.append(sl)
+                        seen_slugs.add(sl)
+                    if dup_slugs:
+                        self._send_json(400, {"error": f"存在重复的新独立代号：{', '.join(dup_slugs)}，请修改为互不相同的代号后再导出"})
+                        return
+                    if not job.start(f"开始武器转新增 Mod：{mod_p.name}（共 {len(targets)} 把{'，合并单包' if combine_pack and len(targets) > 1 else ''}）"):
                         self._send_json(409, {"error": "已有任务正在运行"})
                         return
                     run_id, cancel_ev = job.current_run()
@@ -2000,8 +2114,11 @@ def make_handler(job: JobState):
                             subgraphs = rel.analyze(reader)
                             sg_by_prefix = {sg.root_prefix.lower(): sg for sg in subgraphs}
                             sg_by_key = {sg.weapon_key.lower(): sg for sg in subgraphs}
+                            mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
+                            fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
                             wep_out_dir.mkdir(parents=True, exist_ok=True)
                             outputs = []
+                            relocated_batch = []
                             for idx, t in enumerate(targets, 1):
                                 _check_cancel()
                                 rpref = str(t.get("root_prefix") or "").strip().lower()
@@ -2012,8 +2129,6 @@ def make_handler(job: JobState):
                                     continue
                                 new_slug = str(t.get("new_slug") or f"{sg.weapon_key}_standalone").strip()
                                 title = str(t.get("title") or "").strip()
-                                mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
-                                fallback_f = [x["code"] for x in mod_finfo["detected_factions"]]
                                 fac_mode, fac_targets = _normalize_target_factions(
                                     str(t.get("faction_mode") or "follow_mod"),
                                     t.get("target_factions"),
@@ -2030,16 +2145,29 @@ def make_handler(job: JobState):
                                 plan = rel.build_plan(reader, sg, new_slug, namespace=namespace)
                                 res = rel.relocate(reader, sg, plan)
                                 _check_cancel()
-                                out_file = wep_out_dir / f"{plan.new_slug}.fbmod"
-                                info = mounter.write_standalone_fbmod(
-                                    res,
+                                relocated_batch.append({
+                                    "sg": sg,
+                                    "plan": plan,
+                                    "result": res,
+                                    "title": title,
+                                    "faction_mode": fac_mode,
+                                    "target_factions": fac_targets,
+                                    "class_mode": cls_mode,
+                                    "target_classes": cls_targets,
+                                })
+
+                            if combine_pack and len(relocated_batch) > 1:
+                                raw_mod_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
+                                pack_slug = re.sub(r"[^a-z0-9_]+", "_", (pack_name_raw or f"{mod_p.stem}_weapons_pack").lower()).strip("_") or "combined_weapons"
+                                out_file = wep_out_dir / f"{pack_slug}.fbmod"
+                                pack_title = pack_name_raw or f"{raw_mod_title} (Standalone Pack x{len(relocated_batch)})"
+                                _emit(f"正在合并 {len(relocated_batch)} 把新增武器到单个 Mod：{out_file.name} ...")
+                                info = mounter.write_combined_fbmod(
+                                    relocated_batch,
                                     out_file,
                                     base_dir=wep_base_dir,
-                                    faction_mode=fac_mode,
-                                    target_factions=fac_targets,
-                                    class_mode=cls_mode,
-                                    target_classes=cls_targets,
-                                    title=title or f"Standalone Weapon - {plan.new_slug}",
+                                    pack_slug=pack_slug,
+                                    title=pack_title,
                                     version="1.0",
                                 )
                                 mounted_kits = info.get("mounted_kits") or []
@@ -2048,16 +2176,20 @@ def make_handler(job: JobState):
                                 hook_name = ""
                                 if custom_unm_f or custom_unm_c:
                                     hook_path = _write_spawn_hook_sidecar(out_file, {
-                                        "kind": "weapon",
+                                        "kind": "weapon_pack",
                                         "source_mod": mod_p.name,
-                                        "weapon_key": sg.weapon_key,
-                                        "weapon_class": sg.weapon_class,
-                                        "new_slug": plan.new_slug,
-                                        "bundle_name": info["bundle_name"],
-                                        "faction_mode": fac_mode,
-                                        "target_factions": fac_targets,
-                                        "class_mode": cls_mode,
-                                        "target_classes": cls_targets,
+                                        "items": [
+                                            {
+                                                "weapon_key": it["sg"].weapon_key,
+                                                "weapon_class": it["sg"].weapon_class,
+                                                "new_slug": it["plan"].new_slug,
+                                                "faction_mode": it["faction_mode"],
+                                                "target_factions": it["target_factions"],
+                                                "class_mode": it["class_mode"],
+                                                "target_classes": it["target_classes"],
+                                            }
+                                            for it in relocated_batch
+                                        ],
                                         "mounted_kits": mounted_kits,
                                         "unmounted_custom_factions": custom_unm_f,
                                         "unmounted_custom_classes": custom_unm_c,
@@ -2065,15 +2197,14 @@ def make_handler(job: JobState):
                                     })
                                     hook_name = hook_path.name
                                 _emit(
-                                    f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
-                                    f"自动挂载兵种表={len(mounted_kits)} 个，"
-                                    f"审计={'通过' if info['audit_passed'] else '异常'}，"
-                                    f"音频Chunk注册={info.get('audio_chunks_registered', 0)}）"
+                                    f"  已生成合并包：{out_file.name}（含 {len(relocated_batch)} 把武器，{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                    f"自动挂载兵种表={len(mounted_kits)} 个，审计={'通过' if info['audit_passed'] else '异常'}）"
                                 )
                                 outputs.append({
-                                    "weapon_key": sg.weapon_key,
-                                    "weapon_class": sg.weapon_class,
-                                    "new_slug": plan.new_slug,
+                                    "combined": True,
+                                    "item_count": len(relocated_batch),
+                                    "weapon_key": ", ".join(it["sg"].weapon_key for it in relocated_batch),
+                                    "new_slug": ", ".join(it["plan"].new_slug for it in relocated_batch),
                                     "mod_title": info.get("mod_title", ""),
                                     "filename": out_file.name,
                                     "output": str(out_file),
@@ -2085,16 +2216,87 @@ def make_handler(job: JobState):
                                     "audio_chunks_registered": info.get("audio_chunks_registered", 0),
                                     "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
                                     "shuffled_ebx": info["shuffled_ebx"],
-                                    "faction_mode": fac_mode,
-                                    "target_factions": fac_targets,
-                                    "class_mode": cls_mode,
-                                    "target_classes": cls_targets,
                                     "mounted_kits": mounted_kits,
                                     "unmounted_custom_factions": custom_unm_f,
                                     "unmounted_custom_classes": custom_unm_c,
                                     "mount_skipped_reason": info.get("mount_skipped_reason", ""),
                                     "spawn_hook_file": hook_name,
                                 })
+                            else:
+                                for it in relocated_batch:
+                                    sg = it["sg"]
+                                    plan = it["plan"]
+                                    res = it["result"]
+                                    title = it["title"]
+                                    fac_mode = it["faction_mode"]
+                                    fac_targets = it["target_factions"]
+                                    cls_mode = it["class_mode"]
+                                    cls_targets = it["target_classes"]
+                                    out_file = wep_out_dir / f"{plan.new_slug}.fbmod"
+                                    info = mounter.write_standalone_fbmod(
+                                        res,
+                                        out_file,
+                                        base_dir=wep_base_dir,
+                                        faction_mode=fac_mode,
+                                        target_factions=fac_targets,
+                                        class_mode=cls_mode,
+                                        target_classes=cls_targets,
+                                        title=title or f"Standalone Weapon - {plan.new_slug}",
+                                        version="1.0",
+                                    )
+                                    mounted_kits = info.get("mounted_kits") or []
+                                    custom_unm_f = info.get("unmounted_custom_factions") or []
+                                    custom_unm_c = info.get("unmounted_custom_classes") or []
+                                    hook_name = ""
+                                    if custom_unm_f or custom_unm_c:
+                                        hook_path = _write_spawn_hook_sidecar(out_file, {
+                                            "kind": "weapon",
+                                            "source_mod": mod_p.name,
+                                            "weapon_key": sg.weapon_key,
+                                            "weapon_class": sg.weapon_class,
+                                            "new_slug": plan.new_slug,
+                                            "bundle_name": info["bundle_name"],
+                                            "faction_mode": fac_mode,
+                                            "target_factions": fac_targets,
+                                            "class_mode": cls_mode,
+                                            "target_classes": cls_targets,
+                                            "mounted_kits": mounted_kits,
+                                            "unmounted_custom_factions": custom_unm_f,
+                                            "unmounted_custom_classes": custom_unm_c,
+                                            "note": "原版阵营/兵种配装池已通过 TableHandler 自动挂载；以下第三方自定义阵营或兵种请交给 AI 识别对应 Mod 后补充挂载。",
+                                        })
+                                        hook_name = hook_path.name
+                                    _emit(
+                                        f"  已生成：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                        f"自动挂载兵种表={len(mounted_kits)} 个，"
+                                        f"审计={'通过' if info['audit_passed'] else '异常'}，"
+                                        f"音频Chunk注册={info.get('audio_chunks_registered', 0)}）"
+                                    )
+                                    outputs.append({
+                                        "weapon_key": sg.weapon_key,
+                                        "weapon_class": sg.weapon_class,
+                                        "new_slug": plan.new_slug,
+                                        "mod_title": info.get("mod_title", ""),
+                                        "filename": out_file.name,
+                                        "output": str(out_file),
+                                        "records": info["records"],
+                                        "bytes": info["bytes"],
+                                        "bundle_name": info["bundle_name"],
+                                        "audit_passed": info["audit_passed"],
+                                        "rid_odd_ok": info.get("rid_odd_ok", True),
+                                        "audio_chunks_registered": info.get("audio_chunks_registered", 0),
+                                        "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
+                                        "shuffled_ebx": info["shuffled_ebx"],
+                                        "faction_mode": fac_mode,
+                                        "target_factions": fac_targets,
+                                        "class_mode": cls_mode,
+                                        "target_classes": cls_targets,
+                                        "mounted_kits": mounted_kits,
+                                        "unmounted_custom_factions": custom_unm_f,
+                                        "unmounted_custom_classes": custom_unm_c,
+                                        "mount_skipped_reason": info.get("mount_skipped_reason", ""),
+                                        "spawn_hook_file": hook_name,
+                                    })
                             job.finish({
                                 "action": "weapon_relocate",
                                 "out_dir": str(wep_out_dir),

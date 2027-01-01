@@ -1176,3 +1176,132 @@ class VehicleRegistryMounter:
             "unmounted_custom_factions": mount_report["unmounted_custom_factions"],
             "mount_skipped_reason": mount_report["skipped_reason"],
         }
+
+    def write_combined_fbmod(
+        self,
+        items: list[dict[str, Any]],
+        dest_path: str | Path,
+        *,
+        base_dir: str | Path | None = None,
+        pack_slug: str = "combined_vehicles",
+        title: str = "",
+        author: str = "BF1WeaponBase VehicleRelocator",
+        version: str = "1.0",
+        superbundle: str = "win32/globals",
+        bundle_type: int = 2,
+    ) -> dict[str, Any]:
+        """Materialize multiple relocated standalone vehicles into one additive Frosty v5 .fbmod."""
+        from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+        from .ebx_codec import check_ebx_layout
+        from .relocator_mounter import build_vehicle_mount_specs, merge_table_handler_specs
+
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        bundle_extra = superbundle.encode("ascii") + b"\x00" + struct.pack("<I", int(bundle_type))
+
+        raw_specs: list[dict[str, Any]] = []
+        bundle_names: list[str] = []
+        shuffled_ebx: list[str] = []
+        mounted_collections: list[str] = []
+        unmounted_custom_factions: list[str] = []
+        all_bb_synthesized = True
+        any_bb_synthesized = False
+        all_audit_passed = True
+        total_assets = 0
+
+        for it in items:
+            result: RelocationResult = it["result"]
+            fac_mode = str(it.get("faction_mode") or "follow_mod")
+            fac_targets = it.get("target_factions")
+            plan = result.plan
+
+            all_recs = list(result.records)
+            bb_synthesized = False
+            has_bb = any(r.kind == "ebx" and r.new_name.lower() == plan.new_bundle_name.lower() for r in all_recs)
+            if not has_bb and base_dir is not None:
+                bb_rec = self.synthesize_blueprint_bundle(Path(base_dir), plan, all_recs)
+                if bb_rec is not None:
+                    all_recs.append(bb_rec)
+                    bb_synthesized = True
+            any_bb_synthesized = any_bb_synthesized or bb_synthesized or has_bb
+            all_bb_synthesized = all_bb_synthesized and (bb_synthesized or has_bb)
+            all_audit_passed = all_audit_passed and bool(result.audit.passed)
+
+            full_bundle_name = f"win32/{plan.new_bundle_name.lower()}"
+            bundle_hash = _fnv1_i32(full_bundle_name)
+            bundle_names.append(full_bundle_name)
+            raw_specs.append({
+                "kind": "bundle",
+                "name": full_bundle_name,
+                "size": 0,
+                "flags": 0x08,
+                "handler": 0,
+                "user_data": "",
+                "bundles": (),
+                "extra_bytes": bundle_extra,
+                "payload_slice": None,
+            })
+
+            for rec in all_recs:
+                if rec.kind == "ebx" and len(rec.payload) >= 64:
+                    shuf = check_ebx_layout(rec.payload)
+                    if shuf:
+                        shuffled_ebx.append(rec.new_name)
+                stored = encode_cas(rec.payload)
+                raw_specs.append({
+                    "kind": rec.kind,
+                    "name": rec.new_name.lower(),
+                    "size": len(rec.payload),
+                    "flags": rec.flags | 0x08,
+                    "handler": 0,
+                    "user_data": "",
+                    "bundles": rec.bundles if rec.bundles else (bundle_hash,),
+                    "extra_bytes": rec.extra_bytes,
+                    "payload_bytes": stored,
+                })
+            total_assets += len(all_recs)
+
+            strat = self.registry.resolve(plan.vehicle_key, plan.new_blueprint_name)
+            stock_bundle_name = strat.stock_bundle_name(plan.vehicle_key)
+            mount_specs, mount_report = build_vehicle_mount_specs(
+                Path(base_dir) if base_dir is not None else None,
+                new_slug=plan.new_slug,
+                stock_bundle_name=stock_bundle_name,
+                new_bundle_name=plan.new_bundle_name,
+                faction_mode=fac_mode,
+                target_factions=fac_targets,
+            )
+            raw_specs.extend(mount_specs)
+            for mc in mount_report["mounted_collections"]:
+                if mc not in mounted_collections:
+                    mounted_collections.append(mc)
+            for uf in mount_report["unmounted_custom_factions"]:
+                if uf not in unmounted_custom_factions:
+                    unmounted_custom_factions.append(uf)
+
+        specs = merge_table_handler_specs(raw_specs, owner=pack_slug)
+        slugs = [it["result"].plan.new_slug for it in items]
+        mod_title = title.strip() or f"Standalone Vehicles Pack - {pack_slug}"
+        mod_desc = (
+            f"Combined additive standalone vehicles ({len(items)}): {', '.join(slugs)}. "
+            f"{total_assets} assets across {len(bundle_names)} bundle(s), "
+            f"{len(mounted_collections)} collection mount(s)."
+        )
+        details = [mod_title, author, "Vehicles", version, mod_desc, ""]
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
+
+        verify_reader = FbmodReader(dest)
+        return {
+            "output": str(dest),
+            "records": len(verify_reader.records),
+            "slots": slots,
+            "bytes": nbytes,
+            "bundle_name": ", ".join(bundle_names),
+            "bundle_names": bundle_names,
+            "blueprint_bundle_synthesized": any_bb_synthesized and all_bb_synthesized,
+            "shuffled_ebx": shuffled_ebx,
+            "audit_passed": all_audit_passed,
+            "mounted_collections": mounted_collections,
+            "unmounted_custom_factions": unmounted_custom_factions,
+            "mount_skipped_reason": "" if mounted_collections else "未匹配到可挂载的原版载具集合",
+        }

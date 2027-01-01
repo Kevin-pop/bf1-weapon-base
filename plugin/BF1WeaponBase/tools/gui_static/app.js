@@ -3302,16 +3302,32 @@ async function runWeaponRelocate() {
     alert("请至少勾选 1 把要转为新增武器 Mod 的武器。");
     return;
   }
+  const seenWepSlugs = new Set();
+  const dupWepSlugs = [];
+  targets.forEach(t => {
+    const k = String(t.new_slug || "").trim().toLowerCase();
+    if (seenWepSlugs.has(k) && !dupWepSlugs.includes(k)) dupWepSlugs.push(k);
+    seenWepSlugs.add(k);
+  });
+  if (dupWepSlugs.length) {
+    alert(`存在重复的新独立代号：${dupWepSlugs.join(", ")}，请修改为互不相同的代号后再导出。`);
+    return;
+  }
+  const combine_pack = !!document.getElementById("weapon_combine_pack")?.checked;
+  const pack_name = (document.getElementById("weapon_pack_name")?.value || "").trim();
   await savePrefs();
   setJobRunningUi(true, "weapon_relocate");
-  document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-info">正在重映射 EBX/RES/Chunk GUID 并打包 ${targets.length} 把新增武器 Mod...</div>`;
-  document.getElementById("log_box").textContent = `开始转为新增武器 Mod（共 ${targets.length} 把）...`;
-  updateLogLatest(`开始转为新增武器 Mod（共 ${targets.length} 把）...`);
+  const modeHint = (combine_pack && targets.length > 1) ? `并合并为 1 个新增武器 Mod（含 ${targets.length} 把）` : `并打包 ${targets.length} 把新增武器 Mod`;
+  document.getElementById("weapon_output_container").innerHTML = `<div class="banner banner-info">正在重映射 EBX/RES/Chunk GUID ${modeHint}...</div>`;
+  document.getElementById("log_box").textContent = `开始转为新增武器 Mod（共 ${targets.length} 把${combine_pack && targets.length > 1 ? "，合并导出" : ""}）...`;
+  updateLogLatest(`开始转为新增武器 Mod（共 ${targets.length} 把${combine_pack && targets.length > 1 ? "，合并导出" : ""}）...`);
   try {
     await api("/api/weapon/relocate", "POST", {
       path: weaponScanData.path,
       base_dir,
       out_dir,
+      combine_pack,
+      pack_name,
       targets,
     });
     if (pollTimer) clearInterval(pollTimer);
@@ -3329,7 +3345,7 @@ function renderWeaponRelocateResult(rep) {
   lastWeaponOutputs = outs.map(o => o.output).filter(Boolean);
   const rows = outs.map(o => `
     <tr>
-      <td><span class="tag-on">新增武器</span> <code>${esc(o.filename)}</code>${o.mod_title ? `<div class="muted" style="font-size:11px;">ASCII 标题：${esc(o.mod_title)}</div>` : ""}</td>
+      <td><span class="tag-on">${o.combined ? `合并包 · ${o.item_count} 把` : "新增武器"}</span> <code>${esc(o.filename)}</code>${o.mod_title ? `<div class="muted" style="font-size:11px;">ASCII 标题：${esc(o.mod_title)}</div>` : ""}</td>
       <td>${esc(o.weapon_key)} → <strong>${esc(o.new_slug)}</strong></td>
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>
@@ -3632,16 +3648,32 @@ async function runVehicleRelocate() {
     alert("请至少勾选 1 辆要转为新增载具 Mod 的载具。");
     return;
   }
+  const seenVehSlugs = new Set();
+  const dupVehSlugs = [];
+  targets.forEach(t => {
+    const k = String(t.new_slug || "").trim().toLowerCase();
+    if (seenVehSlugs.has(k) && !dupVehSlugs.includes(k)) dupVehSlugs.push(k);
+    seenVehSlugs.add(k);
+  });
+  if (dupVehSlugs.length) {
+    alert(`存在重复的新独立代号：${dupVehSlugs.join(", ")}，请修改为互不相同的代号后再导出。`);
+    return;
+  }
+  const combine_pack = !!document.getElementById("vehicle_combine_pack")?.checked;
+  const pack_name = (document.getElementById("vehicle_pack_name")?.value || "").trim();
   await savePrefs();
   setJobRunningUi(true, "vehicle_relocate");
-  document.getElementById("vehicle_output_container").innerHTML = `<div class="banner banner-info">正在重映射 GUID、合成 BlueprintBundle 并打包 ${targets.length} 辆新增载具 Mod...</div>`;
-  document.getElementById("log_box").textContent = `开始转为新增载具 Mod（共 ${targets.length} 辆）...`;
-  updateLogLatest(`开始转为新增载具 Mod（共 ${targets.length} 辆）...`);
+  const modeHint = (combine_pack && targets.length > 1) ? `并合并为 1 个新增载具 Mod（含 ${targets.length} 辆）` : `并打包 ${targets.length} 辆新增载具 Mod`;
+  document.getElementById("vehicle_output_container").innerHTML = `<div class="banner banner-info">正在重映射 GUID、合成 BlueprintBundle ${modeHint}...</div>`;
+  document.getElementById("log_box").textContent = `开始转为新增载具 Mod（共 ${targets.length} 辆${combine_pack && targets.length > 1 ? "，合并导出" : ""}）...`;
+  updateLogLatest(`开始转为新增载具 Mod（共 ${targets.length} 辆${combine_pack && targets.length > 1 ? "，合并导出" : ""}）...`);
   try {
     await api("/api/vehicle/relocate", "POST", {
       path: vehicleScanData.path,
       base_dir,
       out_dir,
+      combine_pack,
+      pack_name,
       targets,
     });
     if (pollTimer) clearInterval(pollTimer);
@@ -3659,7 +3691,7 @@ function renderVehicleRelocateResult(rep) {
   lastVehicleOutputs = outs.map(o => o.output).filter(Boolean);
   const rows = outs.map(o => `
     <tr>
-      <td><span class="tag-on">新增载具</span> <code>${esc(o.filename)}</code></td>
+      <td><span class="tag-on">${o.combined ? `合并包 · ${o.item_count} 辆` : "新增载具"}</span> <code>${esc(o.filename)}</code></td>
       <td>${esc(o.vehicle_key)} → <strong>${esc(o.new_slug)}</strong></td>
       <td>${o.records} 条（${fmtMB(o.bytes)}）</td>
       <td>

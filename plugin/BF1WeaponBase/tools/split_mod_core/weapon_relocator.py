@@ -731,3 +731,143 @@ class WeaponRegistryMounter:
             "unmounted_custom_classes": mount_report["unmounted_custom_classes"],
             "mount_skipped_reason": mount_report["skipped_reason"],
         }
+
+    def write_combined_fbmod(
+        self,
+        items: list[dict[str, Any]],
+        dest_path: str | Path,
+        *,
+        base_dir: str | Path | None = None,
+        pack_slug: str = "combined_weapons",
+        title: str = "",
+        author: str = "BF1WeaponBase WeaponRelocator",
+        version: str = "1.0",
+        superbundle: str = "win32/globals",
+        bundle_type: int = 2,
+    ) -> dict[str, Any]:
+        """Materialize multiple relocated standalone weapons into one additive Frosty v5 .fbmod."""
+        from .binary_io import FbmodReader, encode_cas, write_fbmod_streaming
+        from .ebx_codec import check_ebx_layout
+        from .relocator_mounter import build_weapon_kit_mount_specs, merge_table_handler_specs
+
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        bundle_extra = superbundle.encode("ascii") + b"\x00" + struct.pack("<I", int(bundle_type))
+
+        raw_specs: list[dict[str, Any]] = []
+        bundle_names: list[str] = []
+        shuffled_ebx: list[str] = []
+        mounted_kits: list[str] = []
+        mounted_unlocks: list[str] = []
+        unmounted_custom_factions: list[str] = []
+        unmounted_custom_classes: list[str] = []
+        all_audit_passed = True
+        rid_odd_ok = True
+        audio_chunks_registered = 0
+        streaming_chunks_preserved = 0
+        total_assets = 0
+
+        for it in items:
+            result: WeaponRelocationResult = it["result"]
+            fac_mode = str(it.get("faction_mode") or "all")
+            fac_targets = it.get("target_factions")
+            cls_mode = str(it.get("class_mode") or "follow_mod")
+            cls_targets = it.get("target_classes")
+            plan = result.plan
+
+            all_recs = list(result.records)
+            all_audit_passed = all_audit_passed and bool(result.audit.passed)
+            audio_chunks_registered += int(result.stats.get("audio_chunks_registered", 0))
+            streaming_chunks_preserved += int(result.stats.get("streaming_chunks_preserved", 0))
+            if not all((r.res_rid & 1) == 1 for r in all_recs if r.kind == "res" and r.res_rid):
+                rid_odd_ok = False
+
+            full_bundle_name = f"win32/{plan.new_bundle_name.lower()}"
+            bundle_hash = _fnv1_i32(full_bundle_name)
+            bundle_names.append(full_bundle_name)
+            raw_specs.append({
+                "kind": "bundle",
+                "name": full_bundle_name,
+                "size": 0,
+                "flags": 0x08,
+                "handler": 0,
+                "user_data": "",
+                "bundles": (),
+                "extra_bytes": bundle_extra,
+                "payload_slice": None,
+            })
+
+            for rec in all_recs:
+                if rec.kind == "ebx" and len(rec.payload) >= 64:
+                    shuf = check_ebx_layout(rec.payload)
+                    if shuf:
+                        shuffled_ebx.append(rec.new_name)
+                stored = encode_cas(rec.payload)
+                raw_specs.append({
+                    "kind": rec.kind,
+                    "name": rec.new_name.lower(),
+                    "size": len(rec.payload),
+                    "flags": rec.flags | 0x08,
+                    "handler": 0,
+                    "user_data": "",
+                    "bundles": rec.bundles if rec.bundles else (bundle_hash,),
+                    "extra_bytes": rec.extra_bytes,
+                    "payload_bytes": stored,
+                })
+            total_assets += len(all_recs)
+
+            mount_specs, mount_report = build_weapon_kit_mount_specs(
+                Path(base_dir) if base_dir is not None else None,
+                new_slug=plan.new_slug,
+                weapon_class=plan.weapon_class,
+                relocated_records=all_recs,
+                faction_mode=fac_mode,
+                target_factions=fac_targets,
+                class_mode=cls_mode,
+                target_classes=cls_targets,
+            )
+            raw_specs.extend(mount_specs)
+            for mk in mount_report["mounted_kits"]:
+                if mk not in mounted_kits:
+                    mounted_kits.append(mk)
+            for mu in mount_report["mounted_unlocks"]:
+                if mu not in mounted_unlocks:
+                    mounted_unlocks.append(mu)
+            for uf in mount_report["unmounted_custom_factions"]:
+                if uf not in unmounted_custom_factions:
+                    unmounted_custom_factions.append(uf)
+            for uc in mount_report["unmounted_custom_classes"]:
+                if uc not in unmounted_custom_classes:
+                    unmounted_custom_classes.append(uc)
+
+        specs = merge_table_handler_specs(raw_specs, owner=pack_slug)
+        slugs = [it["result"].plan.new_slug for it in items]
+        mod_title = _sanitize_fbmod_title(title, pack_slug)
+        mod_desc = (
+            f"Combined additive standalone weapons ({len(items)}): {', '.join(slugs)}. "
+            f"{total_assets} assets across {len(bundle_names)} bundle(s), "
+            f"{len(mounted_kits)} kit table mount(s)."
+        )
+        details = [mod_title, author, "Weapons", version, mod_desc, ""]
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", 0, details, specs)
+
+        verify_reader = FbmodReader(dest)
+        return {
+            "output": str(dest),
+            "mod_title": mod_title,
+            "records": len(verify_reader.records),
+            "slots": slots,
+            "bytes": nbytes,
+            "bundle_name": ", ".join(bundle_names),
+            "bundle_names": bundle_names,
+            "audit_passed": all_audit_passed,
+            "rid_odd_ok": rid_odd_ok,
+            "audio_chunks_registered": audio_chunks_registered,
+            "streaming_chunks_preserved": streaming_chunks_preserved,
+            "shuffled_ebx": shuffled_ebx,
+            "mounted_kits": mounted_kits,
+            "mounted_unlocks": mounted_unlocks,
+            "unmounted_custom_factions": unmounted_custom_factions,
+            "unmounted_custom_classes": unmounted_custom_classes,
+            "mount_skipped_reason": "" if mounted_kits else "未配置原版缓存或无解锁资产",
+        }

@@ -579,6 +579,11 @@
           <button type="button" id="btn_weapon_scan" class="btn-primary" onclick="scanWeaponMod()">1. 扫描可搬迁武器</button>
           <button type="button" onclick="selectAllWeapons(true)">全选</button>
           <button type="button" onclick="selectAllWeapons(false)">全不选</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;margin-left:6px;" title="勾选多项时自动合并导出为单个 .fbmod，取消勾选则逐个单独导出">
+            <input type="checkbox" id="weapon_combine_pack" checked />
+            <span>合并导出为单个 .fbmod</span>
+          </label>
+          <input type="text" id="weapon_pack_name" placeholder="合并包名称（可选，默认按源 Mod 自动命名）" style="flex:0 1 240px;min-width:160px;font-size:12px;" />
           <span id="weapon_scan_summary" class="muted" style="flex:1;"></span>
         </div>
 
@@ -625,6 +630,11 @@
           <button type="button" id="btn_vehicle_scan" class="btn-primary" onclick="scanVehicleMod()">1. 扫描可搬迁载具</button>
           <button type="button" onclick="selectAllVehicles(true)">全选</button>
           <button type="button" onclick="selectAllVehicles(false)">全不选</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;margin-left:6px;" title="勾选多项时自动合并导出为单个 .fbmod，取消勾选则逐个单独导出">
+            <input type="checkbox" id="vehicle_combine_pack" checked />
+            <span>合并导出为单个 .fbmod</span>
+          </label>
+          <input type="text" id="vehicle_pack_name" placeholder="合并包名称（可选，默认按源 Mod 自动命名）" style="flex:0 1 240px;min-width:160px;font-size:12px;" />
           <span id="vehicle_scan_summary" class="muted" style="flex:1;"></span>
         </div>
 
