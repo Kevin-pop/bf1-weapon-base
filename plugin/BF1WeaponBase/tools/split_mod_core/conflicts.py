@@ -49,7 +49,11 @@ def inspect_mod(input_path: Path, scan_deps: bool = True) -> dict:
     dropped_loc_chunks: set[str] = set()
     tags: dict[int, str] = {}
     convertible = {"kits_netreg": 0, "uiweaponmetadata": 0, "mvdb": 0, "level": 0, "loc": 0, "ant": 0, "tex_candidates": 0}
-    total_bytes = input_path.stat().st_size
+    total_bytes = (
+        sum(int(r.get("stored_size", 0) or 0) for r in reader.records)
+        if input_path.is_dir()
+        else input_path.stat().st_size
+    )
 
     for i, r in enumerate(reader.records):
         kind = r["kind"]

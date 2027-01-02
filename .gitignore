@@ -39,6 +39,7 @@
 !/tests/test_split_multi.py
 !/tests/test_split_fuse.py
 !/tests/test_split_classify.py
+!/tests/test_moddata.py
 !/tests/split_mod_helpers.py
 !/tests/test_ant_diff.py
 !/tests/test_vehicle_relocator.py

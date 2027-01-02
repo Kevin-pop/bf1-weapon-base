@@ -51,10 +51,14 @@ class ModReaderFactory:
     @classmethod
     def open(cls, path: Path | str) -> ModArchiveReader:
         p = Path(path)
+        if p.is_dir():
+            from .moddata_reader import ModDataReader, is_moddata_dir
+            if is_moddata_dir(p):
+                return ModDataReader(p)
         reader_cls = cls._registry.get(p.suffix.lower())
         if reader_cls is None:
             supported = ", ".join(sorted(cls._registry))
-            raise ValueError(f"Unsupported mod container extension {p.suffix!r} (supported: {supported})")
+            raise ValueError(f"Unsupported mod container extension {p.suffix!r} (supported: {supported}, or ModData profile dir)")
         return reader_cls(p)
 
     @classmethod
@@ -581,28 +585,46 @@ class FbprojectReader:
 
 
 def list_input_files(folder: Path, recursive: bool = False) -> list[dict]:
-    """List .fbmod and .fbproject files inside folder with title and file type metadata."""
+    """List .fbmod, .fbproject, and compiled ModData profile directories inside folder."""
+    from .moddata_reader import is_moddata_dir
     root = Path(folder)
     if not root.exists():
         return []
-    it = root.rglob("*") if recursive else root.glob("*")
-    matches = [p for p in it if p.is_file() and p.suffix.casefold() in (".fbmod", ".fbproject")]
-    matches.sort(key=lambda p: str(p.relative_to(root)).casefold())
+    matches: list[Path] = []
+    if is_moddata_dir(root):
+        matches.append(root)
+    else:
+        for child in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+            if child.is_dir() and is_moddata_dir(child):
+                matches.append(child)
+        it = root.rglob("*") if recursive else root.glob("*")
+        for p in it:
+            if p.is_file() and p.suffix.casefold() in (".fbmod", ".fbproject"):
+                matches.append(p)
+    matches.sort(key=lambda p: (str(p.relative_to(root)) if p != root else p.name).casefold())
     out: list[dict] = []
     for p in matches:
+        is_md = p.is_dir()
         ext = p.suffix.casefold()
-        ftype = "fbproject" if ext == ".fbproject" else "fbmod"
-        rel = str(p.relative_to(root))
+        ftype = "moddata" if is_md else ("fbproject" if ext == ".fbproject" else "fbmod")
+        rel = p.name if p == root else str(p.relative_to(root))
         title = ""
         version = ""
         size = 0
         try:
-            size = p.stat().st_size
             rdr = _open_input_reader(p)
             title = (rdr.details[0] or "").strip()
             version = (rdr.details[3] or "").strip()
+            if is_md:
+                size = sum(int(r.get("stored_size", 0) or 0) for r in rdr.records)
+            else:
+                size = p.stat().st_size
         except Exception:
-            pass
+            if not is_md:
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    pass
         display = f"{rel} ({title})" if title else rel
         out.append({
             "filename": p.name,
@@ -680,6 +702,11 @@ def export_fbproject_to_fbmod(
 
 ModReaderFactory.register(".fbmod", FbmodReader)
 ModReaderFactory.register(".fbproject", FbprojectReader)
+
+
+def record_source_path(rdr: ModArchiveReader, rec: dict) -> str:
+    """Return the backing file path for a record payload (supports ModData per-CAS paths)."""
+    return str(rec.get("cas_path") or rdr.path)
 
 
 def _open_input_reader(path: Path) -> ModArchiveReader:
