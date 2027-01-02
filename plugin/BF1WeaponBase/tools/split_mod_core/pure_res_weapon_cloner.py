@@ -391,12 +391,16 @@ def _build_cloned_weapon_unlock_ebx(
                 for pos in range(0, len(buf) - 3, 4):
                     if buf[pos : pos + 4] == old_pat:
                         buf[pos : pos + 4] = new_pat
-        # Clear Weapon1pBlueprintBundleReference.Parents to avoid BF1 dereferencing a null SharedBundleReference
-        # at bf1_no_drm.exe+0xccb84e (observed rcx=0x0000000100000000 in crash dump).
-        if insts and e["arrays"] and e["arrays"][0][1] == 0:
-            fo_1p_bpb = _find_field_offset_by_name(classes, insts[0][1], "Weapon1pBlueprintBundleReference")
-            if fo_1p_bpb is not None and insts[0][3] + fo_1p_bpb + 28 <= len(objs):
-                struct.pack_into("<I", objs, insts[0][3] + fo_1p_bpb + 24, 0)
+    # Replace Name=-1 in SharedBundleReference parent arrays with a real empty CString ""
+    # so BF1 does not dereference a sentinel value at bf1_no_drm.exe+0xccb84e.
+    empty_str_off: int | None = None
+    for aoff, acnt, _acid in e["arrays"]:
+        if acnt == 1 and aoff + 16 <= len(body):
+            cur_name = struct.unpack_from("<I", body, aoff)[0]
+            if cur_name == 0xFFFFFFFF and struct.unpack_from("<III", body, aoff + 4) == (3, 0, 1):
+                if empty_str_off is None:
+                    empty_str_off = _append_cstring(strs, "")
+                struct.pack_into("<I", body, aoff, empty_str_off)
 
     return _rebuild_ebx(e, file_guid=new_file_guid, imports=imports, strs=strs, objs=objs, body=body)
 
@@ -1146,7 +1150,9 @@ def clone_pure_res_weapon(
         old_1p_bpb_str=f"weapons/{wk}_1p_bpb" if use_new_1p_bpb else None,
         new_1p_bpb_str=new_1p_bpb_ref_str if use_new_1p_bpb else None,
     )
-    unlock_bundles = tuple(dict.fromkeys(b_3p_hashes + b_pers_hashes))
+    # Keep UnlockAsset only in 3P/weapon bundles (weaponsbundlecommon & soldierpresentationsublevel),
+    # NOT in persistence bundles where NonStreamedBlueprint/Customization/Extra are absent and resolve to NULL.
+    unlock_bundles = tuple(dict.fromkeys(b_3p_hashes))
     relocated.append(
         RelocatedRecord(
             kind="ebx",
@@ -1327,8 +1333,8 @@ def write_pure_res_standalone_fbmod(
     title: str = "",
     author: str = "BF1WeaponBase PureResCloner",
     version: str = "1.0",
-    superbundle: str = "win32/globals",
-    bundle_type: int = 2,
+    superbundle: str = "",
+    bundle_type: int = 0x1173736B,
 ) -> dict[str, Any]:
     """Write one or more PureResCloneResult items into a single additive Frosty v5 .fbmod.
 
@@ -1352,11 +1358,13 @@ def write_pure_res_standalone_fbmod(
 
     for it in items:
         res: PureResCloneResult = it["result"]
-        b_extra = superbundle.encode("ascii") + b"\x00" + struct.pack("<I", int(bundle_type))
+        b_name = res.new_1p_bpb_name.lower()
+        b_sb = (superbundle or b_name).encode("ascii")
+        b_extra = b_sb + b"\x00" + struct.pack("<I", int(bundle_type))
         bundle_specs.append(
             {
                 "kind": "bundle",
-                "name": res.new_1p_bpb_name.lower(),
+                "name": b_name,
                 "size": 0,
                 "flags": 0x08,
                 "handler": 0,
