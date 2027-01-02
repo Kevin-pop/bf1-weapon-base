@@ -1532,7 +1532,7 @@ def write_standalone_skin_fbmod(
     }
 
 
-def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]], *, owner: str = "skin_pack") -> list[dict[str, Any]]:
     """Deduplicate/merge H_MVDB specs targeting the same MVDB EBX and H_FROSTY_LOC specs."""
     out: list[dict[str, Any]] = []
     mvdb_lines: dict[str, list[str]] = collections.defaultdict(list)
@@ -1556,7 +1556,7 @@ def _merge_mvdb_and_loc_specs(specs: list[dict[str, Any]]) -> list[dict[str, Any
     for nm in mvdb_order:
         lines = mvdb_lines[nm]
         if lines:
-            payload = ("format=1\nname=skin_pack\n" + "\n".join(lines) + "\n").encode("utf-8")
+            payload = (f"format=1\nname={owner}\n" + "\n".join(lines) + "\n").encode("utf-8")
             out.append(
                 {
                     "kind": "ebx",

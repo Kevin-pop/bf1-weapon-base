@@ -144,13 +144,19 @@ _KIT_PATH_RE = re.compile(r"^gameplay/kits/([a-z0-9_-]+)", re.IGNORECASE)
 _WEAPON_CLASS_TO_KITS: dict[str, list[str]] = {
     "smg": ["assault"],
     "shotgun": ["assault"],
+    "shotguns": ["assault"],
     "slr": ["medic"],
+    "semiauto": ["medic"],
     "lmg": ["support"],
+    "lmgs": ["support"],
     "sniper": ["scout"],
     "ba": ["scout"],
+    "singleaction": ["scout"],
     "carbine": ["pilot", "tanker"],
+    "vehiclekits": ["pilot", "tanker"],
     "pistol": ["assault", "medic", "support", "scout", "pilot", "tanker"],
     "sidearm": ["assault", "medic", "support", "scout", "pilot", "tanker"],
+    "sidearms": ["assault", "medic", "support", "scout", "pilot", "tanker"],
     "melee": ["assault", "medic", "support", "scout", "pilot", "tanker"],
 }
 
@@ -2245,6 +2251,7 @@ def make_handler(job: JobState):
 
                 if path == "/api/weapon/analyze":
                     raw_p = str(body.get("path") or "").strip()
+                    raw_base_dir = str(body.get("base_dir") or "").strip()
                     if not raw_p or not Path(raw_p).is_file():
                         self._send_json(404, {"error": f"未找到武器 Mod 文件：{raw_p}"})
                         return
@@ -2252,6 +2259,7 @@ def make_handler(job: JobState):
                     if mod_p.suffix.casefold() != ".fbmod":
                         self._send_json(400, {"error": "武器转独立包目前仅支持 .fbmod 文件"})
                         return
+                    base_d = Path(raw_base_dir) if raw_base_dir and Path(raw_base_dir).is_dir() else None
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.WeaponRelocator()
                     subgraphs = rel.analyze(reader, fast_scan=True)
@@ -2261,12 +2269,16 @@ def make_handler(job: JobState):
                     )
                     faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
-                    slugs = _build_suggested_slugs(mod_p.stem, [sg.weapon_key for sg in subgraphs], "standalone_wep")
+                    all_keys = [sg.weapon_key for sg in subgraphs] + [rw["weapon_key"] for rw in res_only_weapons]
+                    all_slugs = _build_suggested_slugs(mod_p.stem, all_keys, "standalone_wep")
+                    slugs = all_slugs[: len(subgraphs)]
+                    res_slugs = all_slugs[len(subgraphs) :]
                     weapons = []
                     for sg, s_slug in zip(subgraphs, slugs):
-                        s_title = f"{raw_title} ({sg.weapon_key} Standalone)" if len(subgraphs) > 1 else f"{raw_title} (Standalone)"
+                        s_title = f"{raw_title} ({sg.weapon_key} Standalone)" if len(all_keys) > 1 else f"{raw_title} (Standalone)"
                         w_cls_info = _detect_weapon_classes(reader, sg.weapon_class)
                         weapons.append({
+                            "mode": "relocate",
                             "weapon_key": sg.weapon_key,
                             "weapon_class": sg.weapon_class,
                             "root_prefix": sg.root_prefix,
@@ -2283,6 +2295,52 @@ def make_handler(job: JobState):
                             "detected_classes": list(w_cls_info["detected_classes"]),
                             "known_classes": list(w_cls_info["known_classes"]),
                         })
+                    if res_only_weapons:
+                        from split_mod_core.pure_res_weapon_cloner import (
+                            detect_donor_weapon_kits,
+                            list_donor_weapon_variants,
+                        )
+                        for rw, s_slug in zip(res_only_weapons, res_slugs):
+                            wk = rw["weapon_key"]
+                            wc = rw["weapon_class"]
+                            rpref = rw["root_prefix"]
+                            s_title = f"{raw_title} ({wk} Standalone)" if len(all_keys) > 1 else f"{raw_title} (Standalone)"
+                            w_cls_info = _detect_weapon_classes(reader, wc)
+                            variants = list_donor_weapon_variants(base_d, rpref, wk) if base_d is not None else []
+                            def_var = next((v for v in variants if v["label"] != "DEFAULT"), None) or (variants[0] if variants else None)
+                            donor_fac_entries = list(faction_info["detected_factions"])
+                            donor_cls_entries = list(w_cls_info["detected_classes"])
+                            if base_d is not None and def_var is not None:
+                                d_facs, d_clss = detect_donor_weapon_kits(base_d, def_var["unlock_ebx"])
+                                if d_facs:
+                                    donor_fac_entries = [_faction_entry(c) for c in d_facs]
+                                if d_clss:
+                                    donor_cls_entries = [_class_entry(c) for c in d_clss]
+                            weapons.append({
+                                "mode": "pure_res_clone",
+                                "requires_base_dir": base_d is None,
+                                "can_convert": (base_d is not None) and bool(variants),
+                                "weapon_key": wk,
+                                "weapon_class": wc,
+                                "root_prefix": rpref,
+                                "blueprint_name": f"{rpref.rstrip('/')}/{wk}",
+                                "unlock_count": len(variants),
+                                "ebx_count": 0,
+                                "res_count": int(rw.get("res_count", 0)),
+                                "mesh_res_count": int(rw.get("mesh_res_count", 0)),
+                                "texture_res_count": int(rw.get("texture_res_count", 0)),
+                                "chunk_count": sum(1 for r_rec in reader.records if r_rec.get("kind") == "chunk"),
+                                "shared_non_relocated": [],
+                                "warnings": [] if base_d is not None else ["请先在「环境依赖设置」配置原版资产对照缓存目录，用于克隆原枪蓝图。"],
+                                "variants": variants,
+                                "default_donor_unlock_ebx": def_var["unlock_ebx"] if def_var else "",
+                                "suggested_slug": s_slug,
+                                "suggested_title": s_title,
+                                "suggested_display_name": (raw_title or mod_p.stem).strip(),
+                                "detected_factions": donor_fac_entries,
+                                "detected_classes": donor_cls_entries,
+                                "known_classes": list(w_cls_info["known_classes"]),
+                            })
                     self._send_json(200, {
                         "ok": True,
                         "path": str(mod_p),
@@ -2310,6 +2368,10 @@ def make_handler(job: JobState):
                         return
                     mod_p = Path(raw_p)
                     wep_base_dir = Path(raw_base_dir) if raw_base_dir and Path(raw_base_dir).is_dir() else None
+                    has_pure_res_target = any(str(t.get("mode") or "").strip().lower() == "pure_res_clone" for t in targets)
+                    if has_pure_res_target and wep_base_dir is None:
+                        self._send_json(400, {"error": "纯 RES 改模转新增武器需要先在「环境依赖设置」配置原版资产对照缓存目录"})
+                        return
                     wep_out_dir = Path(raw_out_dir) / "StandaloneWeapons"
                     namespace = str(body.get("namespace") or "gameplay/weapons/standalone").strip() or "gameplay/weapons/standalone"
                     combine_pack = bool(body.get("combine_pack", True))
@@ -2343,12 +2405,14 @@ def make_handler(job: JobState):
                             reader = split_mod.FbmodReader(mod_p)
                             rel = split_mod.WeaponRelocator()
                             mounter = split_mod.WeaponRegistryMounter()
+                            standard_targets = [t for t in targets if str(t.get("mode") or "").strip().lower() != "pure_res_clone"]
+                            pure_res_targets = [t for t in targets if str(t.get("mode") or "").strip().lower() == "pure_res_clone"]
                             req_prefixes = {
                                 str(t.get("root_prefix") or "").strip().lower()
-                                for t in targets
+                                for t in standard_targets
                                 if str(t.get("root_prefix") or "").strip()
                             }
-                            subgraphs = rel.analyze(reader, target_prefixes=req_prefixes or None)
+                            subgraphs = rel.analyze(reader, target_prefixes=req_prefixes or None) if standard_targets else []
                             sg_by_prefix = {sg.root_prefix.lower(): sg for sg in subgraphs}
                             sg_by_key = {sg.weapon_key.lower(): sg for sg in subgraphs}
                             mod_finfo = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
@@ -2357,7 +2421,7 @@ def make_handler(job: JobState):
                             outputs = []
                             relocated_batch = []
                             prepared_wep: list[dict] = []
-                            for idx, t in enumerate(targets, 1):
+                            for idx, t in enumerate(standard_targets, 1):
                                 _check_cancel()
                                 rpref = str(t.get("root_prefix") or "").strip().lower()
                                 wkey = str(t.get("weapon_key") or "").strip().lower()
@@ -2614,6 +2678,135 @@ def make_handler(job: JobState):
                                         "mount_skipped_reason": info.get("mount_skipped_reason", ""),
                                         "spawn_hook_file": hook_name,
                                     })
+
+                            if pure_res_targets and wep_base_dir is not None:
+                                from split_mod_core.pure_res_weapon_cloner import (
+                                    clone_pure_res_weapon,
+                                    detect_donor_weapon_kits,
+                                    write_pure_res_standalone_fbmod,
+                                )
+                                pure_res_batch: list[dict] = []
+                                for pidx, t in enumerate(pure_res_targets, 1):
+                                    _check_cancel()
+                                    wkey = str(t.get("weapon_key") or "").strip().lower()
+                                    wcls = str(t.get("weapon_class") or "").strip().lower()
+                                    rpref = str(t.get("root_prefix") or "").strip().lower()
+                                    new_slug = str(t.get("new_slug") or f"{wkey}_standalone").strip()
+                                    title = str(t.get("title") or "").strip()
+                                    dname = str(t.get("display_name") or "").strip() or title or new_slug
+                                    donor_u = str(t.get("donor_unlock_ebx") or "").strip()
+                                    _emit(f"[纯 RES {pidx}/{len(pure_res_targets)}] 正在从原版资产克隆 {wkey} 蓝图链 -> {new_slug} ...")
+                                    cres = clone_pure_res_weapon(
+                                        reader,
+                                        wep_base_dir,
+                                        weapon_key=wkey,
+                                        weapon_class=wcls,
+                                        root_prefix=rpref,
+                                        new_slug=new_slug,
+                                        display_name=dname,
+                                        donor_unlock_ebx=donor_u,
+                                        namespace=namespace,
+                                    )
+                                    d_facs, d_clss = detect_donor_weapon_kits(wep_base_dir, cres.donor_unlock_ebx)
+                                    fac_mode, fac_targets = _normalize_target_factions(
+                                        str(t.get("faction_mode") or "follow_mod"),
+                                        t.get("target_factions"),
+                                        d_facs or fallback_f,
+                                    )
+                                    cls_mode, cls_targets = _normalize_target_factions(
+                                        str(t.get("class_mode") or "follow_mod"),
+                                        t.get("target_classes"),
+                                        d_clss or [x["code"] for x in _detect_weapon_classes(reader, wcls)["detected_classes"]],
+                                    )
+                                    pure_res_batch.append({
+                                        "result": cres,
+                                        "title": title,
+                                        "faction_mode": fac_mode,
+                                        "target_factions": fac_targets,
+                                        "class_mode": cls_mode,
+                                        "target_classes": cls_targets,
+                                    })
+
+                                if combine_pack and len(pure_res_batch) > 1:
+                                    raw_mod_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
+                                    pack_slug = re.sub(r"[^a-z0-9_]+", "_", (pack_name_raw or f"{mod_p.stem}_weapons_pack").lower()).strip("_") or "combined_weapons"
+                                    out_file = wep_out_dir / f"{pack_slug}.fbmod"
+                                    pack_title = pack_name_raw or f"{raw_mod_title} (Standalone Pack x{len(pure_res_batch)})"
+                                    info = write_pure_res_standalone_fbmod(
+                                        pure_res_batch,
+                                        out_file,
+                                        base_dir=wep_base_dir,
+                                        title=pack_title,
+                                        version="1.0",
+                                    )
+                                    mounted_kits = info.get("mounted_kits") or []
+                                    _emit(
+                                        f"  已生成纯 RES 合并包：{out_file.name}（含 {len(pure_res_batch)} 把武器，{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                        f"自动挂载兵种表={len(mounted_kits)} 个，审计={'通过' if info['audit_passed'] else '异常'}）"
+                                    )
+                                    outputs.append({
+                                        "combined": True,
+                                        "item_count": len(pure_res_batch),
+                                        "weapon_key": ", ".join(it["result"].weapon_key for it in pure_res_batch),
+                                        "new_slug": ", ".join(it["result"].new_slug for it in pure_res_batch),
+                                        "mod_title": info.get("mod_title", ""),
+                                        "filename": out_file.name,
+                                        "output": str(out_file),
+                                        "records": info["records"],
+                                        "bytes": info["bytes"],
+                                        "bundle_name": info["bundle_name"],
+                                        "audit_passed": info["audit_passed"],
+                                        "rid_odd_ok": info.get("rid_odd_ok", True),
+                                        "audio_chunks_registered": 0,
+                                        "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
+                                        "shuffled_ebx": info["shuffled_ebx"],
+                                        "mounted_kits": mounted_kits,
+                                        "unmounted_custom_factions": info.get("unmounted_custom_factions") or [],
+                                        "unmounted_custom_classes": info.get("unmounted_custom_classes") or [],
+                                        "mount_skipped_reason": info.get("mount_skipped_reason", ""),
+                                        "spawn_hook_file": "",
+                                    })
+                                else:
+                                    for pit in pure_res_batch:
+                                        cres = pit["result"]
+                                        out_file = wep_out_dir / f"{cres.new_slug}.fbmod"
+                                        info = write_pure_res_standalone_fbmod(
+                                            [pit],
+                                            out_file,
+                                            base_dir=wep_base_dir,
+                                            title=pit["title"] or f"Standalone Weapon - {cres.new_slug}",
+                                            version="1.0",
+                                        )
+                                        mounted_kits = info.get("mounted_kits") or []
+                                        _emit(
+                                            f"  已生成（纯 RES 克隆原枪底座）：{out_file.name}（{info['records']} 条记录，{info['bytes'] / (1024 * 1024):.2f} MB，"
+                                            f"自动挂载兵种表={len(mounted_kits)} 个，3P 皮肤 MVDB={cres.stats.get('mvdb_3p_entries', 0)} 条，审计={'通过' if info['audit_passed'] else '异常'}）"
+                                        )
+                                        outputs.append({
+                                            "weapon_key": cres.weapon_key,
+                                            "weapon_class": cres.weapon_class,
+                                            "new_slug": cres.new_slug,
+                                            "mod_title": info.get("mod_title", ""),
+                                            "filename": out_file.name,
+                                            "output": str(out_file),
+                                            "records": info["records"],
+                                            "bytes": info["bytes"],
+                                            "bundle_name": info["bundle_name"],
+                                            "audit_passed": info["audit_passed"],
+                                            "rid_odd_ok": info.get("rid_odd_ok", True),
+                                            "audio_chunks_registered": 0,
+                                            "streaming_chunks_preserved": info.get("streaming_chunks_preserved", 0),
+                                            "shuffled_ebx": info["shuffled_ebx"],
+                                            "faction_mode": pit["faction_mode"],
+                                            "target_factions": pit["target_factions"],
+                                            "class_mode": pit["class_mode"],
+                                            "target_classes": pit["target_classes"],
+                                            "mounted_kits": mounted_kits,
+                                            "unmounted_custom_factions": info.get("unmounted_custom_factions") or [],
+                                            "unmounted_custom_classes": info.get("unmounted_custom_classes") or [],
+                                            "mount_skipped_reason": info.get("mount_skipped_reason", ""),
+                                            "spawn_hook_file": "",
+                                        })
                             job.finish({
                                 "action": "weapon_relocate",
                                 "out_dir": str(wep_out_dir),

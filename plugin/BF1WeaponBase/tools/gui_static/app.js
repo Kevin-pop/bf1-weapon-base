@@ -3279,39 +3279,56 @@ async function scanWeaponMod() {
   if (sumEl) sumEl.textContent = "正在解析武器蓝图与完整依赖子图...";
   document.getElementById("weapon_output_container").innerHTML = "";
   try {
-    const res = await api("/api/weapon/analyze", "POST", { path: modPath });
+    const base_dir = (document.getElementById("base_dir")?.value || "").trim();
+    const res = await api("/api/weapon/analyze", "POST", { path: modPath, base_dir });
     weaponScanData = res;
     const weps = res.weapons || [];
     const resOnlyWeps = res.res_only_weapons || [];
     if (!weps.length) {
-      if (resOnlyWeps.length) {
-        const listDesc = resOnlyWeps.map(w => `<code>${esc(w.weapon_key)}</code>（Mesh ${w.mesh_res_count} / 贴图 ${w.texture_res_count} / EBX 0）`).join("、");
-        if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：检测到 ${resOnlyWeps.length} 把纯 RES 改模武器（无武器蓝图 EBX）。`;
-        box.innerHTML = `<div class="banner banner-warn">
-          <div><strong>检测到纯模型/贴图覆盖包（0 EBX）：</strong>${listDesc}</div>
-          <div style="margin-top:4px;">该 Mod 仅替换了原版武器的 RES 模型/贴图资源，包内不含武器蓝图 EBX，无法直接通过现有搬迁流程一键生成独立新武器。若希望既保留原枪又能继续配合原版外观皮肤使用，需以独立武器模板克隆原枪蓝图后再导入改模资源。</div>
-          <div style="margin-top:6px;">
-            <button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('skin', ${esc(JSON.stringify(res.path || modPath))})">🎨 仅提取贴图试试「新增皮肤 Mod」（UV 可能错位）→</button>
-          </div>
-        </div>`;
-        updateViewUI();
-        return;
-      }
       if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版武器的资产目录。`;
       box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器路径（<code>gameplay/weapons/&lt;分类&gt;/&lt;武器名&gt;/...</code>）的资产，该 Mod 可能本身已是新增武器 Mod 或非武器 Mod。</div>`;
       updateViewUI();
       return;
     }
-    if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${weps.length} 把可搬迁武器`;
+    const pureResCnt = weps.filter(w => w.mode === "pure_res_clone").length;
+    if (sumEl) {
+      sumEl.textContent = pureResCnt
+        ? `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${weps.length} 把可转为新增武器的目标（含 ${pureResCnt} 把纯 RES 改模，将克隆原枪蓝图并保留原版皮肤槽位）`
+        : `已扫描 ${res.filename}（${res.title || "无标题"}）：发现 ${weps.length} 把可搬迁武器`;
+    }
     const clsLabel = {
       smg: "冲锋枪", sidearms: "手枪", lmgs: "轻机枪", rifles: "步枪",
-      singleaction: "栓动步枪", slr: "半自动步枪", shotguns: "霰弹枪",
+      singleaction: "栓动步枪", slr: "半自动步枪", semiauto: "半自动步枪", shotguns: "霰弹枪",
       melee: "近战", gadgets: "配备",
     };
     box.innerHTML = `<div class="veh-grid">` + weps.map((w, idx) => {
+      const isPureRes = w.mode === "pure_res_clone";
       const checked = idx === 0 ? "checked" : "";
       const warnTag = (w.shared_non_relocated && w.shared_non_relocated.length)
         ? `<span class="tag-warn" title="共享全局表已自动剥离，不污染原版">隔离共享表 ${w.shared_non_relocated.length} 项</span>` : "";
+      const modeTag = isPureRes
+        ? (w.requires_base_dir
+          ? `<span class="tag-warn" title="请先在环境依赖设置中配置原版资产目录">纯 RES 改模 · 需原版目录</span>`
+          : `<span class="tag-on" title="克隆原枪蓝图，保留原版动作/音效/瞄具与全部原版外观皮肤">纯 RES 改模 · 克隆原枪</span>`)
+        : "";
+      const metaRow = isPureRes
+        ? `<span>Mesh RES <strong>${w.mesh_res_count || 0}</strong></span><span>· 贴图 RES <strong>${w.texture_res_count || 0}</strong></span><span>· EBX <strong>0（自动克隆原枪）</strong></span>${modeTag}`
+        : `<span>EBX <strong>${w.ebx_count}</strong></span><span>· RES <strong>${w.res_count}</strong></span><span>· Chunk <strong>${w.chunk_count}</strong></span>${warnTag}`;
+      const pureResExtra = isPureRes ? `
+          <div class="muted" style="font-size:11px; margin-bottom:4px;">保留原枪动作/音效/瞄具及全部原版外观皮肤，默认继承原枪阵营与兵种。</div>
+          ${(w.warnings && w.warnings.length) ? `<div class="banner banner-warn" style="margin:4px 0; padding:6px 8px; font-size:11.5px;">${w.warnings.map(x => esc(x)).join("<br/>")}</div>` : ""}
+          <div class="field-col">
+            <label style="font-size:11.5px;">游戏内显示名称（支持中文）</label>
+            <input type="text" id="wep_dname_${idx}" value="${esc(w.suggested_display_name || w.suggested_title || w.weapon_key)}" placeholder="例如 Model 10-A（改模）" />
+          </div>
+          ${(w.variants && w.variants.length > 1) ? `
+          <div class="field-col">
+            <label style="font-size:11.5px;">原版底座变体（决定默认数值与配件）</label>
+            <select id="wep_variant_${idx}">
+              ${w.variants.map(v => `<option value="${esc(v.unlock_ebx)}" ${v.unlock_ebx === w.default_donor_unlock_ebx ? "selected" : ""}>${esc(v.label)} (${esc(v.debug_id)})</option>`).join("")}
+            </select>
+          </div>` : `<input type="hidden" id="wep_variant_${idx}" value="${esc(w.default_donor_unlock_ebx || "")}" />`}
+      ` : "";
       return `
         <div class="veh-card">
           <div class="veh-card-head">
@@ -3322,11 +3339,9 @@ async function scanWeaponMod() {
             <span class="tag-auto">${esc(clsLabel[w.weapon_class] || w.weapon_class)}</span>
           </div>
           <div class="veh-meta-row">
-            <span>EBX <strong>${w.ebx_count}</strong></span>
-            <span>· RES <strong>${w.res_count}</strong></span>
-            <span>· Chunk <strong>${w.chunk_count}</strong></span>
-            ${warnTag}
+            ${metaRow}
           </div>
+          ${pureResExtra}
           <div class="field-col">
             <label style="font-size:11.5px;">新独立代号（仅小写字母/数字/下划线）</label>
             <input type="text" id="wep_slug_${idx}" value="${esc(w.suggested_slug)}" placeholder="例如 mp18_custom" />
@@ -3374,13 +3389,19 @@ async function runWeaponRelocate() {
     if (!w) return;
     const slug = (document.getElementById("wep_slug_" + idx).value || "").trim() || w.suggested_slug;
     const title = (document.getElementById("wep_title_" + idx).value || "").trim() || w.suggested_title;
+    const dnameEl = document.getElementById("wep_dname_" + idx);
+    const varEl = document.getElementById("wep_variant_" + idx);
     const fac = collectPolicySelection("wep_fac", idx);
     const cls = collectPolicySelection("wep_cls", idx);
     targets.push({
+      mode: w.mode || "relocate",
       weapon_key: w.weapon_key,
+      weapon_class: w.weapon_class,
       root_prefix: w.root_prefix,
       new_slug: slug,
       title,
+      display_name: dnameEl ? (dnameEl.value || "").trim() : "",
+      donor_unlock_ebx: varEl ? (varEl.value || "").trim() : (w.default_donor_unlock_ebx || ""),
       faction_mode: fac.mode,
       target_factions: fac.items,
       class_mode: cls.mode,
@@ -3389,6 +3410,11 @@ async function runWeaponRelocate() {
   });
   if (!targets.length) {
     alert("请至少勾选 1 把要转为新增武器 Mod 的武器。");
+    return;
+  }
+  if (targets.some(t => t.mode === "pure_res_clone") && !base_dir) {
+    openEnvModal();
+    alert("纯 RES 改模转新增武器需要先在「环境依赖设置」配置原版资产对照缓存目录。");
     return;
   }
   const seenWepSlugs = new Set();

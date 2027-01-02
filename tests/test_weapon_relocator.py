@@ -246,6 +246,53 @@ class WeaponRelocatorTests(unittest.TestCase):
         )
         self.assertEqual(skipped, [])
 
+    def test_pure_res_meshset_relocation_updates_names_hashes_and_chunks(self) -> None:
+        """_relocate_meshset_res should relocate FullName, ShortName, LOD names/hashes, and chunk GUIDs."""
+        from split_mod_core import pure_res_weapon_cloner as prc
+
+        old_cg = uuid.UUID("11111111-2222-3333-4444-555555555555").bytes_le
+        new_cg = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").bytes_le
+        # Minimal synthetic MeshSet RES: header (0x80) + 1 LOD struct at 0x100 (0xA0 bytes) + 16B reloc table
+        data = bytearray(0x200)
+        struct.pack_into("<Q", data, 0x20, 0x100)  # lod0 pointer
+        data[0x120:0x130] = old_cg  # chunk guid inside lod0
+        reloc = b"\x00" * 16
+        extra = bytearray(32)
+        struct.pack_into("<IQIIII", extra, 0, 0x49B156D4, 0x123456789ABCDEF1, 16, len(data), 0, len(reloc))
+
+        new_name = "gameplay/weapons/standalone/demo_gun/demo_gun_mesh1p_mesh"
+        new_rid = 0x5555555555555555
+        out_res, out_extra, out_hash = prc._relocate_meshset_res(
+            bytes(data) + reloc,
+            bytes(extra),
+            new_mesh_name=new_name,
+            new_rid=new_rid,
+            chunk_guid_map={old_cg: new_cg},
+        )
+        new_dsz = struct.unpack_from("<I", out_extra, 16)[0]
+        self.assertEqual(new_dsz + len(reloc), len(out_res))
+        self.assertEqual(struct.unpack_from("<Q", out_extra, 4)[0], new_rid)
+        self.assertIn(new_cg, out_res[:new_dsz])
+        self.assertNotIn(old_cg, out_res[:new_dsz])
+        full_off, short_off, name_hash = struct.unpack_from("<QQi", out_res, 0x58)
+        self.assertEqual(name_hash, out_hash)
+        self.assertTrue(out_res[full_off:].startswith(new_name.encode("ascii") + b"\x00"))
+        self.assertTrue(out_res[short_off:].startswith(b"demo_gun_mesh1p_mesh\x00"))
+        lod_dbg, lod_full, lod_short, _lod_h = struct.unpack_from("<QQQi", out_res, 0x100 + 0x80)
+        self.assertTrue(out_res[lod_dbg:].startswith(f"Mesh:{new_name}_lod0".encode("ascii") + b"\x00"))
+        self.assertEqual(lod_full, lod_dbg + 5)
+        self.assertTrue(out_res[lod_short:].startswith(b"demo_gun_mesh1p_mesh_lod0\x00"))
+
+    def test_pure_res_cstring_offset_and_loc_hash(self) -> None:
+        from split_mod_core import pure_res_weapon_cloner as prc
+
+        blob = b"Gameplay/Test\x00weapons/remingtonm10_1p_bpb\x00other\x00"
+        self.assertEqual(prc._find_cstring_offset_ci(blob, "WEAPONS/REMINGTONM10_1P_BPB"), 14)
+        self.assertIsNone(prc._find_cstring_offset_ci(blob, "weapons/missing_1p_bpb"))
+        # Additive DJB2 seeded with 0xFFFFFFFF
+        h = prc._loc_hash("A")
+        self.assertEqual(h, ((0xFFFFFFFF * 33) + ord("A")) & 0xFFFFFFFF)
+
 
 if __name__ == "__main__":
     unittest.main()
