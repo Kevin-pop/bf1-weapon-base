@@ -241,6 +241,50 @@ def _build_cloned_mesh_ebx(
     return out, new_file_guid + root_new_ig, ig_map
 
 
+def _build_cloned_mesh3p_object_blueprint_ebx(
+    stock_obj_bp_bytes: bytes,
+    *,
+    new_name: str,
+    new_file_guid: bytes,
+    slug: str,
+    stock_mesh3p_fg: bytes,
+    new_mesh3p_ref32: bytes,
+    mesh3p_ig_map: dict[bytes, bytes],
+) -> tuple[bytes, bytes]:
+    """Clone stock <wkey>_mesh3p.ebx (ObjectBlueprint -> MeshProxyEntityData) to point at the cloned 3P mesh."""
+    e = parse_ebx(stock_obj_bp_bytes)
+    classes, insts = walk_ebx_instances(e)
+    strs = bytearray(e["strs"])
+    objs = bytearray(e["objs"])
+    imports = list(e["imports"])
+
+    root_new_ig = b""
+    for i, it in enumerate(insts):
+        _idx, _ci, _cn, _off, _sz, exp = it
+        if exp:
+            old_ig = _ebx_inst_guid(e, classes, it)
+            if old_ig is not None:
+                new_ig = _deterministic_guid_bytes(_NS_CLONE_INST_GUID, f"{slug}:mesh3p_bp:inst:{i}")
+                pos = objs.find(old_ig)
+                if pos >= 0:
+                    objs[pos : pos + 16] = new_ig
+                if i == 0:
+                    root_new_ig = new_ig
+
+    r_ci, r_off = insts[0][1], insts[0][3]
+    name_fo = _find_field_offset_by_name(classes, r_ci, "Name")
+    if name_fo is not None:
+        struct.pack_into("<I", objs, r_off + name_fo, _append_cstring(strs, new_name))
+
+    for idx, imp in enumerate(imports):
+        if imp[:16] == stock_mesh3p_fg:
+            old_ig = imp[16:32]
+            imports[idx] = mesh3p_ig_map.get(old_ig, new_mesh3p_ref32)
+
+    out = _rebuild_ebx(e, file_guid=new_file_guid, imports=imports, strs=strs, objs=objs)
+    return out, new_file_guid + root_new_ig
+
+
 def _build_cloned_weapon_blueprint_ebx(
     stock_bp_bytes: bytes,
     *,
@@ -250,8 +294,10 @@ def _build_cloned_weapon_blueprint_ebx(
     stock_mesh3p_fg: bytes | None,
     new_mesh3p_ref32: bytes | None,
     mesh3p_ig_map: dict[bytes, bytes],
+    stock_mesh3p_bp_fg: bytes | None = None,
+    new_mesh3p_bp_ref32: bytes | None = None,
 ) -> tuple[bytes, bytes]:
-    """Clone stock SoldierWeaponBlueprint EBX, repointing only the 3P mesh import."""
+    """Clone stock SoldierWeaponBlueprint EBX, repointing the 3P mesh and 3P ObjectBlueprint imports."""
     e = parse_ebx(stock_bp_bytes)
     classes, insts = walk_ebx_instances(e)
     strs = bytearray(e["strs"])
@@ -281,6 +327,10 @@ def _build_cloned_weapon_blueprint_ebx(
             if imp[:16] == stock_mesh3p_fg:
                 old_ig = imp[16:32]
                 imports[idx] = mesh3p_ig_map.get(old_ig, new_mesh3p_ref32)
+    if stock_mesh3p_bp_fg and new_mesh3p_bp_ref32:
+        for idx, imp in enumerate(imports):
+            if imp[:16] == stock_mesh3p_bp_fg:
+                imports[idx] = new_mesh3p_bp_ref32
 
     out = _rebuild_ebx(e, file_guid=new_file_guid, imports=imports, strs=strs, objs=objs)
     return out, new_file_guid + root_new_ig
@@ -846,7 +896,15 @@ def clone_pure_res_weapon(
         new_rid = _odd_res_rid(new_mesh_name, old_rid)
         raw_res = reader.read_unpacked(mesh_rec)
 
-        # Find and remap all chunks referenced by this MeshSet RES
+        # Map chunk GUID -> LOD streaming flag (0x40=streamed, 0x41=resident) at lp+0x50
+        # so streamed LODs live ONLY in CHUNKS_BUNDLE_HASH with flags=0x02 (prevents B10).
+        chunk_lod_flag_map: dict[bytes, int] = {}
+        if len(raw_res) >= 0x50:
+            for lp in struct.unpack_from("<6Q", raw_res, 0x20):
+                if lp and lp + 0x74 <= len(raw_res):
+                    lod_flag = struct.unpack_from("<I", raw_res, lp + 0x50)[0]
+                    chunk_lod_flag_map[bytes(raw_res[lp + 0x64 : lp + 0x74])] = lod_flag
+
         cguid_map: dict[bytes, bytes] = {}
         matched_crecs: list[tuple[bytes, bytes, dict[str, Any]]] = []
         for idx_c, (old_cg, crec) in enumerate(chunks_by_guid.items()):
@@ -862,21 +920,27 @@ def clone_pure_res_weapon(
             new_rid=new_rid,
             chunk_guid_map=cguid_map,
         )
-        for _old_cg, new_cg, crec in matched_crecs:
+        for old_cg, new_cg, crec in matched_crecs:
             new_cg_str = str(uuid.UUID(bytes_le=new_cg)).lower()
             c_extra = bytearray(crec.get("extra_bytes", b""))
             if len(c_extra) != 24:
                 c_extra = bytearray(24)
             struct.pack_into("<i", c_extra, 16, new_mesh_hash)
             c_payload, c_orig_sz, c_slice = _make_chunk_payload(reader, crec)
+            if chunk_lod_flag_map.get(old_cg) == 0x40:
+                rec_chunk_bundles = (CHUNKS_BUNDLE_HASH,)
+                rec_chunk_flags = 0x02
+            else:
+                rec_chunk_bundles = chunk_bundles
+                rec_chunk_flags = 0x08 | 0x02
             relocated.append(
                 RelocatedRecord(
                     kind="chunk",
                     old_name=str(crec["name"]).lower(),
                     new_name=new_cg_str,
                     payload=c_payload,
-                    flags=0x08 | 0x02,
-                    bundles=chunk_bundles,
+                    flags=rec_chunk_flags,
+                    bundles=rec_chunk_bundles,
                     extra_bytes=bytes(c_extra),
                     payload_slice=c_slice,
                     orig_size=c_orig_sz,
@@ -951,6 +1015,38 @@ def clone_pure_res_weapon(
     else:
         warnings.append("源包仅包含第一人称模型，第三人称及预览界面将沿用原版网格。")
 
+    # 4b. Clone stock <wkey>_mesh3p.ebx (ObjectBlueprint -> MeshProxyEntityData) if present
+    stock_m3p_bp_fg: bytes | None = None
+    new_m3p_bp_ref32: bytes | None = None
+    if stock_m3p_fg and new_m3p_ref32:
+        stock_m3p_bp_name = f"{rpref}/{wk}_mesh3p"
+        stock_m3p_bp_path = find_base_ebx(base_dir, stock_m3p_bp_name)
+        if stock_m3p_bp_path is not None:
+            stock_m3p_bp_bytes = stock_m3p_bp_path.read_bytes()
+            stock_m3p_bp_fg = stock_m3p_bp_bytes[40:56]
+            new_m3p_bp_name = f"{target_root}/{slug}_mesh3p"
+            new_m3p_bp_fg = _deterministic_guid_bytes(_NS_CLONE_FILE_GUID, f"{slug}:mesh3p_bp:{new_m3p_bp_name}")
+            new_m3p_bp_bytes, new_m3p_bp_ref32 = _build_cloned_mesh3p_object_blueprint_ebx(
+                stock_m3p_bp_bytes,
+                new_name=new_m3p_bp_name,
+                new_file_guid=new_m3p_bp_fg,
+                slug=slug,
+                stock_mesh3p_fg=stock_m3p_fg,
+                new_mesh3p_ref32=new_m3p_ref32,
+                mesh3p_ig_map=m3p_ig_map,
+            )
+            relocated.append(
+                RelocatedRecord(
+                    kind="ebx",
+                    old_name=stock_m3p_bp_name.lower(),
+                    new_name=new_m3p_bp_name.lower(),
+                    payload=new_m3p_bp_bytes,
+                    flags=0x08,
+                    bundles=b_3p_hashes,
+                )
+            )
+            stats["ebx_cloned"] += 1
+
     # 5. Clone SoldierWeaponBlueprint EBX
     new_bp_name = f"{target_root}/{slug}"
     new_bp_fg = _deterministic_guid_bytes(_NS_CLONE_FILE_GUID, f"{slug}:bp:{new_bp_name}")
@@ -962,6 +1058,8 @@ def clone_pure_res_weapon(
         stock_mesh3p_fg=stock_m3p_fg,
         new_mesh3p_ref32=new_m3p_ref32,
         mesh3p_ig_map=m3p_ig_map,
+        stock_mesh3p_bp_fg=stock_m3p_bp_fg,
+        new_mesh3p_bp_ref32=new_m3p_bp_ref32,
     )
     relocated.append(
         RelocatedRecord(
@@ -1312,11 +1410,12 @@ def write_pure_res_standalone_fbmod(
         if rec.kind == "ebx" and len(rec.payload) >= 64:
             if check_ebx_layout(rec.payload):
                 shuffled_ebx.append(rec.new_name)
+        rec_flags = rec.flags if (rec.kind == "chunk" and set(rec.bundles) == {CHUNKS_BUNDLE_HASH}) else (rec.flags | 0x08)
         spec: dict[str, Any] = {
             "kind": rec.kind,
             "name": rec.new_name.lower(),
             "size": rec.orig_size if rec.payload_slice is not None else len(rec.payload),
-            "flags": rec.flags | 0x08,
+            "flags": rec_flags,
             "handler": 0,
             "user_data": "",
             "bundles": rec.bundles,
