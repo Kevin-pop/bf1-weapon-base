@@ -102,13 +102,14 @@ def _get_export_ref32(ebx_bytes: bytes) -> bytes:
 
 
 def _find_field_offset_by_name(classes: list[dict[str, Any]], ci: int, target: str) -> int | None:
+    """Resolve field offset relative to instance base (do NOT add parent '$' fo)."""
     for fn, _ft, fc, fo in classes[ci].get("fields") or ():
         if fn == target:
             return fo
         if fn == "$":
             sub = _find_field_offset_by_name(classes, fc, target)
             if sub is not None:
-                return fo + sub
+                return sub
     return None
 
 
