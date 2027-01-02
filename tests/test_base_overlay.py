@@ -378,6 +378,126 @@ class Program {
             r = subprocess.run([str(exe), str(ebx_path), str(reg_path)], check=True, capture_output=True, text=True)
             self.assertIn("MVDB_OK", r.stdout)
 
+    @unittest.skipUnless(find_csc(), "Windows .NET Framework csc.exe required")
+    def test_ebx_table_item_supports_differing_rep_and_exp_groups(self):
+        def build_ebx(inst_groups: list[tuple[int, int]], exp_count: int, arr1_ids: list[int]) -> bytes:
+            hdr = bytearray(64)
+            struct.pack_into("<I", hdr, 0, 0x0FB2D1CE)
+            classes = (
+                struct.pack("<IIBBHH2x", 0x11111111, 0, 0, 4, 0, 20)
+                + struct.pack("<IIBBHH2x", 0x22222222, 0, 0, 4, 0, 80)
+            )
+            insts = b"".join(struct.pack("<HH", ci, cnt) for ci, cnt in inst_groups)
+            desc = classes + insts
+            while (len(hdr) + len(desc)) % 16 != 0:
+                desc += b"\0"
+            arr_desc = struct.pack("<III", 0, 0, 3) + struct.pack("<III", 4, len(arr1_ids), 3)
+            meta = hdr + desc + arr_desc
+            while len(meta) % 16 != 0:
+                meta += b"\0"
+            strs = bytearray(16)
+            pos = 0
+            for r_i, (ci, cnt) in enumerate(inst_groups):
+                csz = 20 if ci == 0 else 80
+                is_exp = r_i < exp_count
+                for _ in range(cnt):
+                    if pos % 4 != 0:
+                        pos += 4 - (pos % 4)
+                    if is_exp:
+                        pos += 16
+                    pos += csz - 8
+            objs = bytearray(pos)
+            while len(objs) % 16 != 0:
+                objs += b"\0"
+            body = bytearray(struct.pack("<I", len(arr1_ids)))
+            for aid in arr1_ids:
+                body += struct.pack("<I", aid)
+            while len(body) % 16 != 0:
+                body += b"\0"
+            struct.pack_into("<I", meta, 4, len(meta))
+            struct.pack_into("<I", meta, 8, len(strs) + len(objs) + len(body))
+            struct.pack_into("<I", meta, 12, 0)
+            struct.pack_into("<6H", meta, 16, len(inst_groups), exp_count, 0, 2, 0, 0)
+            struct.pack_into("<III", meta, 28, len(strs), 2, len(objs))
+            return bytes(meta) + bytes(strs) + bytes(objs) + bytes(body)
+
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            # Case 1: rep=3, exp=2 where inst[1] (exp=True) and inst[2] (exp=False) share class 1 (csz=80 -> phys 72).
+            ebx1 = td / "rep3_exp2.ebx"
+            ebx1.write_bytes(build_ebx([(0, 1), (1, 2), (1, 3)], exp_count=2, arr1_ids=[2, 3, 4, 5, 6]))
+            # Case 2: rep=2, exp=2 where all groups are exported; append two items sequentially.
+            ebx2 = td / "rep2_exp2.ebx"
+            ebx2.write_bytes(build_ebx([(0, 1), (1, 2)], exp_count=2, arr1_ids=[2, 3]))
+
+            row_hex = (b"\xAA" * 72).hex()
+            arr_hex = struct.pack("<I", 0x12345678).hex()
+            reg1 = td / "add1.reg"
+            reg1.write_text(f"format=1\nname=T1\nitem=1,1,28,72,{row_hex};0/5/4/{arr_hex}\n", encoding="utf-8")
+            reg2 = td / "add2.reg"
+            reg2.write_text(f"format=1\nname=T2\nitem=1,1,28,72,{row_hex};0/5/4/{arr_hex}\n", encoding="utf-8")
+
+            driver = td / "EbxGroupDriver.cs"
+            exe = td / "EbxGroupDriver.exe"
+            driver.write_text(r'''
+using System;
+using System.IO;
+using WeaponLink;
+class Program {
+    static void CheckCase(byte[] stock, string[] regPaths, ushort wantRep, ushort wantExp, ushort wantLastCidx, ushort wantLastCnt, uint[] wantIds) {
+        var entries = new EbxEntry[regPaths.Length];
+        for (int i = 0; i < regPaths.Length; i++) entries[i] = EbxEntry.Parse(File.ReadAllBytes(regPaths[i]));
+        var outB = EbxTable.Merge(stock, entries);
+        int start = BitConverter.ToInt32(outB, 4);
+        int imp = BitConverter.ToInt32(outB, 12);
+        ushort rep = BitConverter.ToUInt16(outB, 16);
+        ushort exp = BitConverter.ToUInt16(outB, 18);
+        ushort nc = BitConverter.ToUInt16(outB, 22);
+        ushort nf = BitConverter.ToUInt16(outB, 24);
+        ushort ns = BitConverter.ToUInt16(outB, 26);
+        int nst = BitConverter.ToInt32(outB, 28);
+        int na = BitConverter.ToInt32(outB, 32);
+        int nb = BitConverter.ToInt32(outB, 36);
+        if (rep != wantRep) throw new Exception("rep mismatch: " + rep + " != " + wantRep);
+        if (exp != wantExp) throw new Exception("exp mismatch: " + exp + " != " + wantExp);
+        if (nb % 16 != 0) throw new Exception("obj not 16B aligned: " + nb);
+        int instAt = 64 + 32 * imp + ns + 16 * nf + 16 * nc;
+        ushort lastCidx = BitConverter.ToUInt16(outB, instAt + 4 * (rep - 1));
+        ushort lastCnt = BitConverter.ToUInt16(outB, instAt + 4 * (rep - 1) + 2);
+        if (lastCidx != wantLastCidx) throw new Exception("lastCidx mismatch: " + lastCidx);
+        if (lastCnt != wantLastCnt) throw new Exception("lastCnt mismatch: " + lastCnt);
+        int at = (instAt + 4 * rep + 15) & ~15;
+        int bodyStart = start + nst + nb;
+        uint off1 = BitConverter.ToUInt32(outB, at + 12);
+        uint cnt1 = BitConverter.ToUInt32(outB, at + 12 + 4);
+        if ((int)cnt1 != wantIds.Length) throw new Exception("arr1 cnt mismatch: " + cnt1);
+        for (int i = 0; i < wantIds.Length; i++) {
+            uint got = BitConverter.ToUInt32(outB, bodyStart + (int)off1 + 4 * i);
+            if (got != wantIds[i]) throw new Exception("arr1[" + i + "] mismatch: " + got + " != " + wantIds[i]);
+        }
+        for (int i = 0; i < na; i++) {
+            uint off = BitConverter.ToUInt32(outB, at + 12 * i);
+            uint cnt = BitConverter.ToUInt32(outB, at + 12 * i + 4);
+            if (off != 0 && BitConverter.ToUInt32(outB, bodyStart + (int)off - 4) != cnt)
+                throw new Exception("bad array header " + i);
+        }
+    }
+    static int Main(string[] args) {
+        CheckCase(File.ReadAllBytes(args[0]), new[] { args[2] }, 3, 2, 1, 4, new uint[] { 2, 3, 4, 5, 6, 7 });
+        CheckCase(File.ReadAllBytes(args[1]), new[] { args[2], args[3] }, 3, 2, 1, 2, new uint[] { 2, 3, 4, 5 });
+        Console.WriteLine("EBX_GROUP_OK");
+        return 0;
+    }
+}
+''', encoding="utf-8")
+            subprocess.run(
+                [find_csc(), "-nologo", "-platform:x64", f"-out:{exe}", str(driver), str(SRC / "Binary.cs"), str(SRC / "Ebx.cs")],
+                check=True,
+                capture_output=True,
+            )
+            r = subprocess.run([str(exe), str(ebx1), str(ebx2), str(reg1), str(reg2)], check=True, capture_output=True, text=True)
+            self.assertIn("EBX_GROUP_OK", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

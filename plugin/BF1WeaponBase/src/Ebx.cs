@@ -26,7 +26,7 @@ public sealed class EbxEntry {
 public sealed class EbxTable {
     struct Arr{public uint Off,Count,Type;}
     readonly byte[] head; List<byte[]> imports=new List<byte[]>(); byte[] des; List<Arr> arr=new List<Arr>(); List<byte> str,obj; byte[] body;
-    readonly int fieldAt,classAt,instAt,instCount,expCount,classCount,fieldCount;
+    readonly int fieldAt,classAt,instAt,expCount,classCount,fieldCount; int instCount;
     readonly Dictionary<string,int> importIndex=new Dictionary<string,int>();
     readonly Dictionary<string,uint> strIndex=new Dictionary<string,uint>();
     static uint R(byte[] b,int p){return BitConverter.ToUInt32(b,p);} static ushort R2(byte[] b,int p){return BitConverter.ToUInt16(b,p);}
@@ -59,6 +59,29 @@ public sealed class EbxTable {
             if(fh==dollar){int sub=FindFieldOffset(fcls,fieldHash,depth+1);if(sub>=0)return sub;}
         }
         return -1;
+    }
+    int ClassPhysSize(int cidx){
+        if(cidx<0||cidx>=classCount)return -1;
+        int co=classAt+16*cidx; int align=Math.Max((int)des[co+9],1); int sz=R2(des,co+12);
+        if(sz<8)return -1;
+        return align==4?sz-8:sz;
+    }
+    int ObjectEndOffset(){
+        int pos=0;
+        for(int r=0;r<instCount;r++){
+            int cidx=R2(des,instAt+4*r),cnt=R2(des,instAt+4*r+2);
+            if(cidx<0||cidx>=classCount)return -1;
+            int co=classAt+16*cidx; int align=Math.Max((int)des[co+9],1); int sz=R2(des,co+12);
+            if(sz<8)return -1;
+            bool isExp=r<expCount;
+            for(int k=0;k<cnt;k++){
+                if(pos%align!=0)pos+=align-(pos%align);
+                if(isExp)pos+=16;
+                if(align!=4)pos+=8;
+                pos+=sz-8;
+            }
+        }
+        return pos;
     }
     List<int> FindInstanceFieldBases(int targetClassIdx){
         var res=new List<int>(); int pos=0;
@@ -164,14 +187,43 @@ public sealed class EbxTable {
         else{ var half=v.Split(';');var p=half[0].Split(',');int ix=int.Parse(p[0]),cls=int.Parse(p[1]),bas=int.Parse(p[2]),size=int.Parse(p[3]);var row=Bin.Hex(p[4]);Bin.Need(row.Length==size,"item size");Texts(row,p.Skip(5));
             foreach(var s in half.Skip(1)){var q=s.Split('/');if(q[3].Length>0)sizes[uint.Parse(q[1])]=int.Parse(q[2]);}
             foreach(var s in half.Skip(1)){var q=s.Split('/');W(row,int.Parse(q[0]),NewArray(uint.Parse(q[1]),Bin.Hex(q[3]),int.Parse(q[2])));}
-            int cnt=R2(des,instAt+4*cls+2),id=1;for(int i=0;i<instCount;i++)id+=i<instCount?R2(des,instAt+4*i+2):0; Bin.Need(cls==instCount-1,"object class must be last");
-            int used=bas+cnt*size; Bin.Need(obj.Count>=used&&obj.Skip(used).All(b=>b==0),"object padding"); obj.RemoveRange(used,obj.Count-used); obj.AddRange(row); while(obj.Count%16!=0)obj.Add(0);
-            Buffer.BlockCopy(BitConverter.GetBytes((ushort)(cnt+1)),0,des,instAt+4*cls+2,2); Insert(ix,L((uint)id),4);}
+            int id=1;for(int i=0;i<instCount;i++)id+=R2(des,instAt+4*i+2);
+            int endOff=ObjectEndOffset();
+            if(endOff<0){
+                Bin.Need(cls==instCount-1,"object class must be last");
+                int cnt=R2(des,instAt+4*cls+2);
+                int used=bas+cnt*size; Bin.Need(obj.Count>=used&&obj.Skip(used).All(b=>b==0),"object padding"); obj.RemoveRange(used,obj.Count-used); obj.AddRange(row); while(obj.Count%16!=0)obj.Add(0);
+                Buffer.BlockCopy(BitConverter.GetBytes((ushort)(cnt+1)),0,des,instAt+4*cls+2,2);
+            }else{
+                int targetCidx=-1;
+                if(cls>=0&&cls<instCount){int cand=R2(des,instAt+4*cls);if(ClassPhysSize(cand)==size)targetCidx=cand;}
+                if(targetCidx<0){for(int r=instCount-1;r>=expCount;r--){int cand=R2(des,instAt+4*r);if(ClassPhysSize(cand)==size){targetCidx=cand;break;}}}
+                if(targetCidx<0){for(int r=instCount-1;r>=0;r--){int cand=R2(des,instAt+4*r);if(ClassPhysSize(cand)==size){targetCidx=cand;break;}}}
+                Bin.Need(targetCidx>=0,"object class not found");
+                Bin.Need(obj.Count>=endOff&&obj.Skip(endOff).All(b=>b==0),"object padding");
+                obj.RemoveRange(endOff,obj.Count-endOff);
+                int align=Math.Max((int)des[classAt+16*targetCidx+9],1);
+                while(obj.Count%align!=0)obj.Add(0);
+                obj.AddRange(row);
+                while(obj.Count%16!=0)obj.Add(0);
+                int last=instCount-1;
+                if(last>=expCount&&R2(des,instAt+4*last)==targetCidx){
+                    int cnt=R2(des,instAt+4*last+2);
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)(cnt+1)),0,des,instAt+4*last+2,2);
+                }else{
+                    int needLen=Pad(instAt+4*(instCount+1));
+                    if(des.Length<needLen){Array.Resize(ref des,needLen);}
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)targetCidx),0,des,instAt+4*instCount,2);
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)1),0,des,instAt+4*instCount+2,2);
+                    instCount++;
+                }
+            }
+            Insert(ix,L((uint)id),4);}
     }}
     void Texts(byte[] row,IEnumerable<string> t){foreach(var s in t){int i=s.IndexOf(':');W(row,int.Parse(s.Substring(0,i)),Str(s.Substring(i+1)));}}
     public byte[] Save(){
         while(str.Count%16!=0)str.Add(0); var h=new List<byte>(head); foreach(var i in imports)h.AddRange(i); h.AddRange(des); foreach(var z in arr){h.AddRange(L(z.Off));h.AddRange(L(z.Count));h.AddRange(L(z.Type));} while(h.Count%16!=0)h.Add(0);
-        var bo=body.ToList(); while(bo.Count%16!=0)bo.Add(0); var o=h.ToArray(); W(o,4,(uint)o.Length);W(o,8,(uint)(str.Count+obj.Count+bo.Count));W(o,12,(uint)imports.Count);W(o,28,(uint)str.Count);W(o,32,(uint)arr.Count);W(o,36,(uint)obj.Count);
+        var bo=body.ToList(); while(bo.Count%16!=0)bo.Add(0); var o=h.ToArray(); W(o,4,(uint)o.Length);W(o,8,(uint)(str.Count+obj.Count+bo.Count));W(o,12,(uint)imports.Count);o[16]=(byte)instCount;o[17]=(byte)(instCount>>8);W(o,28,(uint)str.Count);W(o,32,(uint)arr.Count);W(o,36,(uint)obj.Count);
         return o.Concat(str).Concat(obj).Concat(bo).ToArray();
     }
     public static byte[] Merge(byte[] stock,IEnumerable<EbxEntry> entries){var t=new EbxTable(stock);foreach(var e in entries)t.Apply(e);return t.Save();}
