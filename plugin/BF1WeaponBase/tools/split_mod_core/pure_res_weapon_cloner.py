@@ -391,6 +391,12 @@ def _build_cloned_weapon_unlock_ebx(
                 for pos in range(0, len(buf) - 3, 4):
                     if buf[pos : pos + 4] == old_pat:
                         buf[pos : pos + 4] = new_pat
+        # Clear Weapon1pBlueprintBundleReference.Parents to avoid BF1 dereferencing a null SharedBundleReference
+        # at bf1_no_drm.exe+0xccb84e (observed rcx=0x0000000100000000 in crash dump).
+        if insts and e["arrays"] and e["arrays"][0][1] == 0:
+            fo_1p_bpb = _find_field_offset_by_name(classes, insts[0][1], "Weapon1pBlueprintBundleReference")
+            if fo_1p_bpb is not None and insts[0][3] + fo_1p_bpb + 28 <= len(objs):
+                struct.pack_into("<I", objs, insts[0][3] + fo_1p_bpb + 24, 0)
 
     return _rebuild_ebx(e, file_guid=new_file_guid, imports=imports, strs=strs, objs=objs, body=body)
 
