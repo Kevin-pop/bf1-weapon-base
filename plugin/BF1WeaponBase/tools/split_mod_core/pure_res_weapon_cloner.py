@@ -216,6 +216,9 @@ def _build_cloned_mesh_ebx(
     name_fo = _find_field_offset_by_name(classes, r_ci, "Name")
     if name_fo is not None:
         struct.pack_into("<I", objs, r_off + name_fo, _append_cstring(strs, new_name))
+    nh_fo = _find_field_offset_by_name(classes, r_ci, "NameHash")
+    if nh_fo is not None and r_off + nh_fo + 4 <= len(objs):
+        struct.pack_into("<i", objs, r_off + nh_fo, _fnv1_i32(new_name.lower()))
     msr_fo = _find_field_offset_by_name(classes, r_ci, "MeshSetResource")
     if msr_fo is not None:
         got_rid = struct.unpack_from("<Q", objs, r_off + msr_fo)[0]
