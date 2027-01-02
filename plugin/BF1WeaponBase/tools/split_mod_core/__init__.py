@@ -18,6 +18,8 @@ from .constants import *  # noqa: F401, F403
 from .binary_io import *  # noqa: F401, F403
 from .frostbite_db import *  # noqa: F401, F403
 from .moddata_reader import *  # noqa: F401, F403
+from .handler_materialize import *  # noqa: F401, F403
+from .moddata_plus_builder import *  # noqa: F401, F403
 from .ebx_codec import *  # noqa: F401, F403
 from .ebx_merger import *  # noqa: F401, F403
 from .handlers import *  # noqa: F401, F403

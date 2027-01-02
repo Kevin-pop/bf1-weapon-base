@@ -321,6 +321,30 @@ def write_db_object(obj: Any) -> bytes:
     return _encode_db_value(obj, None)
 
 
+def write_sb_with_offsets(bundles: DbList) -> tuple[bytes, list[tuple[str, int, int]]]:
+    """Serialize a SuperBundle {'bundles': [...]} and return exact (path, offset, size) per bundle."""
+    list_body = bytearray()
+    offsets: list[tuple[str, int, int]] = []
+    # Root is unnamed DbObject containing key 'bundles' (DbList).
+    # We compute prefix size once we know list_body's encoded length.
+    rel_entries: list[tuple[str, int, int]] = []
+    for item in bundles:
+        start = len(list_body)
+        raw = _encode_db_value(item, None)
+        list_body.extend(raw)
+        bpath = str(item.get("path", "")) if isinstance(item, DbObject) else ""
+        rel_entries.append((bpath, start, len(raw)))
+    list_body.append(_TAG_END)
+
+    list_bytes = bytes([_TAG_LIST]) + b"bundles\x00" + _write_7bit(len(list_body)) + bytes(list_body)
+    obj_body = list_bytes + bytes([_TAG_END])
+    root_hdr = bytes([_TAG_OBJECT | _FLAG_UNNAMED]) + _write_7bit(len(obj_body))
+    prefix_len = len(root_hdr) + len(b"\x01bundles\x00") + len(_write_7bit(len(list_body)))
+    for bpath, rel_start, size in rel_entries:
+        offsets.append((bpath, prefix_len + rel_start, size))
+    return root_hdr + obj_body, offsets
+
+
 # ---------------------------------------------------------------------------
 # CAS catalog (cas.cat / NyanNyanNyanNyan) reader / writer
 # ---------------------------------------------------------------------------
