@@ -316,6 +316,9 @@ def _build_cloned_weapon_unlock_ebx(
         fo_id = _find_field_offset(e, ci, _djb2("Identifier"))
         if fo_id is not None:
             struct.pack_into("<I", objs, off + fo_id, new_identifier & 0xFFFFFFFF)
+        fo_wid = _find_field_offset_by_name(classes, ci, "WeaponIdentifier")
+        if fo_wid is not None and off + fo_wid + 4 <= len(objs):
+            struct.pack_into("<I", objs, off + fo_wid, new_identifier & 0xFFFFFFFF)
         for bname, bval in (("AutoAvailable", 1), ("HiddenInProgression", 0), ("HiddenIfLocked", 0)):
             fo_b = _find_field_offset(e, ci, _djb2(bname))
             if fo_b is not None and off + fo_b < len(objs):
