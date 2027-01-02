@@ -208,6 +208,44 @@ class WeaponRelocatorTests(unittest.TestCase):
             written_audio = next(r for r in verify_reader.records if r["kind"] == "chunk" and r["name"].lower() == audio_rec.new_name.lower())
             self.assertIn(wr.CHUNKS_BUNDLE_HASH, written_audio["bundles"])
 
+    def test_detect_res_only_mesh_weapons(self) -> None:
+        """Pure-RES weapon mesh mods (0 EBX) should be surfaced by detect_res_only_mesh_weapons."""
+        class _ResOnlyReader:
+            records = [
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/shotguns/remingtonm10/remingtonm10_mesh1p_mesh",
+                    "res_type": 0x49B156D4,
+                },
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/shotguns/remingtonm10/remingtonm10_mesh3p_mesh",
+                    "res_type": 0x49B156D4,
+                },
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/shotguns/remingtonm10/t_remingtonm10_cs",
+                    "res_type": 0x6BDE20BA,
+                },
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/smg/mp18/t_mp18_cs",
+                    "res_type": 0x6BDE20BA,
+                },
+            ]
+
+        found = wr.WeaponRelocator.detect_res_only_mesh_weapons(_ResOnlyReader())
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["weapon_key"], "remingtonm10")
+        self.assertEqual(found[0]["mesh_res_count"], 2)
+        self.assertEqual(found[0]["texture_res_count"], 1)
+        # Existing EBX-backed prefixes are skipped
+        skipped = wr.WeaponRelocator.detect_res_only_mesh_weapons(
+            _ResOnlyReader(),
+            existing_prefixes=["gameplay/weapons/shotguns/remingtonm10/"],
+        )
+        self.assertEqual(skipped, [])
+
 
 if __name__ == "__main__":
     unittest.main()

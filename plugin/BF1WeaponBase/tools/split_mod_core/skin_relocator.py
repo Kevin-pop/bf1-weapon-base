@@ -189,6 +189,8 @@ class SkinWeaponCandidate:
             ],
             "mesh_res_count": len(self.mesh_res_names),
             "mesh_res_names": list(self.mesh_res_names),
+            "has_mesh_edits": bool(self.mesh_res_names),
+            "recommended_target": "weapon" if self.mesh_res_names else "skin",
             "can_convert": self.can_convert,
             "reason": self.reason,
             "warnings": list(self.warnings),
@@ -215,6 +217,8 @@ class SkinAnalysis:
             "mod_title": self.mod_title,
             "source_path": self.source_path,
             "is_pure_texture": self.is_pure_texture,
+            "has_mesh_edits": self.total_mesh_res > 0,
+            "recommended_target": "weapon" if self.total_mesh_res > 0 else "skin",
             "total_texture_res": self.total_texture_res,
             "total_mesh_res": self.total_mesh_res,
             "total_ebx": self.total_ebx,
@@ -931,7 +935,9 @@ class SkinRelocator:
             if cand.mesh_res_names:
                 cand.warnings.append(
                     f"该 Mod 同时修改了 {len(cand.mesh_res_names)} 个模型 Mesh（如 {cand.mesh_res_names[0].rsplit('/', 1)[-1]}），"
-                    "BF1 皮肤系统仅支持替换贴图/材质，转换时将跳过模型修改；若贴图依赖自定义 UV 可能错位。"
+                    "BF1 皮肤系统仅支持替换贴图/材质，无法在皮肤槽单独替换 3D 模型。"
+                    "建议改走「新增武器 Mod」（既保留原枪又可继续配合原版外观皮肤使用）；"
+                    "若仅提取贴图且贴图依赖自定义模型 UV，进游戏可能错位。"
                 )
 
             candidates.append(cand)

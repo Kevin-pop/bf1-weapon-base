@@ -2255,6 +2255,10 @@ def make_handler(job: JobState):
                     reader = split_mod.FbmodReader(mod_p)
                     rel = split_mod.WeaponRelocator()
                     subgraphs = rel.analyze(reader, fast_scan=True)
+                    res_only_weapons = rel.detect_res_only_mesh_weapons(
+                        reader,
+                        existing_prefixes=[sg.root_prefix for sg in subgraphs],
+                    )
                     faction_info = _detect_mod_factions(reader, subgraphs=subgraphs, kind="weapon")
                     raw_title = (reader.details[0] if getattr(reader, "details", None) else "") or mod_p.stem
                     slugs = _build_suggested_slugs(mod_p.stem, [sg.weapon_key for sg in subgraphs], "standalone_wep")
@@ -2285,6 +2289,7 @@ def make_handler(job: JobState):
                         "filename": mod_p.name,
                         "title": raw_title,
                         "weapons": weapons,
+                        "res_only_weapons": res_only_weapons,
                         **faction_info,
                     })
                     return

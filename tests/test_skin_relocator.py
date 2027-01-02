@@ -210,6 +210,45 @@ class TestSkinRelocator(unittest.TestCase):
             self.assertFalse(an.candidates[0].can_convert)
             self.assertIn("不支持选择皮肤", an.candidates[0].reason)
 
+    def test_mesh_edit_mod_routes_recommendation_to_weapon(self) -> None:
+        """Weapon mods carrying custom MeshSet RES should set has_mesh_edits=True and recommend 'weapon'."""
+        class _DummyReader:
+            path = Path("dummy_mesh_mod.fbmod")
+            details = ("Dummy Mesh Mod",)
+            records = [
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/shotguns/remingtonm10/t_remingtonm10_cs",
+                    "res_type": 0x6BDE20BA,
+                    "res_rid": 1,
+                    "size": 16,
+                    "extra_bytes": b"",
+                },
+                {
+                    "kind": "res",
+                    "name": "gameplay/weapons/shotguns/remingtonm10/remingtonm10_mesh1p_mesh",
+                    "res_type": 0x49B156D4,
+                    "res_rid": 2,
+                    "size": 32,
+                    "extra_bytes": b"",
+                },
+            ]
+
+            def read_unpacked(self, rec):
+                return b"\x00" * 64
+
+        an = SkinRelocator.analyze(_DummyReader(), BASE_DIR)
+        d = an.to_dict()
+        self.assertFalse(d["is_pure_texture"])
+        self.assertTrue(d["has_mesh_edits"])
+        self.assertEqual(d["recommended_target"], "weapon")
+        self.assertEqual(len(d["candidates"]), 1)
+        c = d["candidates"][0]
+        self.assertTrue(c["has_mesh_edits"])
+        self.assertEqual(c["recommended_target"], "weapon")
+        self.assertEqual(c["mesh_res_count"], 1)
+        self.assertTrue(any("新增武器 Mod" in w for w in c["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -479,6 +479,74 @@ class WeaponRelocator:
 
         return subgraphs
 
+    @classmethod
+    def detect_res_only_mesh_weapons(
+        cls,
+        reader: ModRecordReader,
+        *,
+        existing_prefixes: Iterable[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Detect stock-overriding weapon mesh mods that only carry RES/Chunk records (0 EBX).
+
+        These pure-RES mesh replacements cannot be relocated by ``WeaponRelocator`` alone
+        because there is no weapon blueprint EBX in the source archive, but surfacing them
+        avoids a misleading "no weapon assets found" message in the UI.
+        """
+        skip_prefixes = {p.lower() for p in existing_prefixes}
+        grouped: dict[str, dict[str, Any]] = {}
+        for rec in reader.records:
+            if rec.get("kind") != "res":
+                continue
+            nl = str(rec.get("name") or "").lower()
+            m = _WEAPON_DIR_RE.match(nl)
+            if not m:
+                continue
+            wclass = m.group("wclass").lower()
+            wkey = m.group("wkey").lower()
+            if wclass in _IGNORED_WEAPON_CLASSES or wkey in _IGNORED_WEAPON_KEYS:
+                continue
+            prefix = m.group(0).lower()
+            if prefix in skip_prefixes:
+                continue
+            leaf = nl.rsplit("/", 1)[-1]
+            is_mesh = (
+                "_mesh" in leaf
+                or leaf.endswith("mesh1p")
+                or leaf.endswith("mesh3p")
+                or int(rec.get("res_type") or 0) == 0x49B156D4
+            )
+            bucket = grouped.setdefault(
+                prefix,
+                {
+                    "weapon_key": wkey,
+                    "weapon_class": wclass,
+                    "root_prefix": prefix,
+                    "mesh_res_names": [],
+                    "texture_res_count": 0,
+                    "res_count": 0,
+                },
+            )
+            bucket["res_count"] += 1
+            if is_mesh:
+                bucket["mesh_res_names"].append(nl)
+            elif leaf.startswith("t_") or int(rec.get("res_type") or 0) == 0x6BDE20BA:
+                bucket["texture_res_count"] += 1
+        out: list[dict[str, Any]] = []
+        for prefix in sorted(grouped.keys()):
+            g = grouped[prefix]
+            if not g["mesh_res_names"]:
+                continue
+            out.append({
+                "weapon_key": g["weapon_key"],
+                "weapon_class": g["weapon_class"],
+                "root_prefix": g["root_prefix"],
+                "mesh_res_count": len(g["mesh_res_names"]),
+                "mesh_res_names": list(g["mesh_res_names"]),
+                "texture_res_count": g["texture_res_count"],
+                "res_count": g["res_count"],
+            })
+        return out
+
     def build_plan(
         self,
         reader: ModRecordReader,

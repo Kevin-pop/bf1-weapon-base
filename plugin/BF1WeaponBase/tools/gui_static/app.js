@@ -3282,7 +3282,21 @@ async function scanWeaponMod() {
     const res = await api("/api/weapon/analyze", "POST", { path: modPath });
     weaponScanData = res;
     const weps = res.weapons || [];
+    const resOnlyWeps = res.res_only_weapons || [];
     if (!weps.length) {
+      if (resOnlyWeps.length) {
+        const listDesc = resOnlyWeps.map(w => `<code>${esc(w.weapon_key)}</code>（Mesh ${w.mesh_res_count} / 贴图 ${w.texture_res_count} / EBX 0）`).join("、");
+        if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：检测到 ${resOnlyWeps.length} 把纯 RES 改模武器（无武器蓝图 EBX）。`;
+        box.innerHTML = `<div class="banner banner-warn">
+          <div><strong>检测到纯模型/贴图覆盖包（0 EBX）：</strong>${listDesc}</div>
+          <div style="margin-top:4px;">该 Mod 仅替换了原版武器的 RES 模型/贴图资源，包内不含武器蓝图 EBX，无法直接通过现有搬迁流程一键生成独立新武器。若希望既保留原枪又能继续配合原版外观皮肤使用，需以独立武器模板克隆原枪蓝图后再导入改模资源。</div>
+          <div style="margin-top:6px;">
+            <button type="button" class="btn-ghost" style="padding:2px 8px;font-size:11.5px;" onclick="jumpToStandaloneRelocator('skin', ${esc(JSON.stringify(res.path || modPath))})">🎨 仅提取贴图试试「新增皮肤 Mod」（UV 可能错位）→</button>
+          </div>
+        </div>`;
+        updateViewUI();
+        return;
+      }
       if (sumEl) sumEl.textContent = `已扫描 ${res.filename}：未发现覆盖原版武器的资产目录。`;
       box.innerHTML = `<div class="banner banner-warn">未在 <code>${esc(res.filename)}</code> 中检测到覆盖原版武器路径（<code>gameplay/weapons/&lt;分类&gt;/&lt;武器名&gt;/...</code>）的资产，该 Mod 可能本身已是新增武器 Mod 或非武器 Mod。</div>`;
       updateViewUI();
@@ -3538,16 +3552,30 @@ async function scanSkinMod() {
       updateViewUI();
       return;
     }
+    const totalMeshRes = Number(res.total_mesh_res ?? res.mesh_res_count ?? 0);
+    const hasMeshEdits = Boolean(res.has_mesh_edits || totalMeshRes > 0);
     const pureBadge = res.is_pure_texture
       ? `<span class="tag-on">✓ 纯武器贴图 Mod（融合时也会自动转为新增皮肤）</span>`
-      : `<span class="tag-warn">⚠ 混合 Mod（含模型 ${res.total_mesh_res ?? res.mesh_res_count ?? 0} / EBX ${res.total_ebx ?? res.ebx_count ?? 0} / 其它 ${res.total_other_res ?? res.other_res_count ?? 0}，仅提取贴图，若贴图依赖自定义模型 UV 可能错位）</span>`;
+      : `<span class="tag-warn">⚠ 混合 Mod（含模型 ${totalMeshRes} / EBX ${res.total_ebx ?? res.ebx_count ?? 0} / 其它 ${res.total_other_res ?? res.other_res_count ?? 0}）</span>`;
+    const meshGuideBanner = hasMeshEdits
+      ? `<div class="banner banner-info" style="margin:8px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>💡 <strong>检测到改模 Mod（含 ${totalMeshRes} 个武器模型 Mesh）：</strong>BF1 皮肤系统仅支持替换贴图/材质，无法在原枪外观栏单独切换 3D 模型；建议改走<strong>「新增武器 Mod」</strong>（既保留原枪又可继续叠用原版外观皮肤）。下方含模型的武器已默认取消勾选，如仍仅需提取贴图可手动勾选。</span>
+          <button type="button" class="btn-ghost" style="padding:3px 10px;font-size:12px;" onclick="jumpToStandaloneRelocator('weapon', ${esc(JSON.stringify(res.path || modPath))})">🔫 改用「转为新增武器 Mod」→</button>
+        </div>`
+      : "";
     if (sumEl) sumEl.textContent = `已扫描 ${res.filename}（${res.mod_title || "无标题"}）：发现 ${cands.length} 把含贴图覆盖的武器`;
-    box.innerHTML = `<div style="margin-bottom:8px;">${pureBadge}</div><div class="veh-grid">` + cands.map((c, idx) => {
-      const checked = c.can_convert ? "checked" : "";
+    box.innerHTML = `<div style="margin-bottom:8px;">${pureBadge}</div>${meshGuideBanner}<div class="veh-grid">` + cands.map((c, idx) => {
+      const candHasMesh = Boolean(c.has_mesh_edits || (c.mesh_res_count || 0) > 0);
+      const checked = (c.can_convert && !candHasMesh) ? "checked" : "";
       const disabled = c.can_convert ? "" : "disabled";
-      const statusBadge = c.can_convert
-        ? `<span class="tag-on">可转换</span>`
-        : `<span class="tag-err" title="${esc(c.reason || "")}">暂不可转：${esc(c.reason || "缺少基准")}</span>`;
+      const statusBadge = !c.can_convert
+        ? `<span class="tag-err" title="${esc(c.reason || "")}">暂不可转：${esc(c.reason || "缺少基准")}</span>`
+        : (candHasMesh
+          ? `<span class="tag-warn" title="含武器模型 Mesh，建议走新增武器 Mod">含模型 Mesh · 建议走新增武器</span>`
+          : `<span class="tag-on">可转换</span>`);
+      const warnHtml = (c.warnings && c.warnings.length)
+        ? `<div style="margin-top:4px;font-size:11.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:5px 7px;">${c.warnings.map(w => esc(w)).join("<br/>")}</div>`
+        : "";
       return `
         <div class="veh-card">
           <div class="veh-card-head">
@@ -3559,9 +3587,11 @@ async function scanSkinMod() {
           </div>
           <div class="veh-meta-row">
             <span>贴图 <strong>${c.texture_count}</strong></span>
+            ${candHasMesh ? `<span>· 模型 <strong>${c.mesh_res_count}</strong></span>` : ""}
             <span>· 分类 <strong>${esc(c.weapon_class)}</strong></span>
             ${c.has_3p_donor ? `<span class="tag-auto">含 3P 皮肤</span>` : `<span class="tag-opt">仅 1P</span>`}
           </div>
+          ${warnHtml}
           <div class="field-col">
             <label style="font-size:11.5px;">新增皮肤代号（仅小写字母/数字/下划线）</label>
             <input type="text" id="skin_slug_${idx}" value="${esc(c.suggested_slug || "")}" placeholder="例如 m1918_custom_skin" ${disabled} />
