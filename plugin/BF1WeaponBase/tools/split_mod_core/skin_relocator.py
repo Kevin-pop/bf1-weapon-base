@@ -29,8 +29,9 @@ from typing import Any
 from .binary_io import (
     BF1_STOCK_HEAD,
     FbmodReader,
-    default_frosty_embed_specs,
+    build_derived_mod_details,
     encode_cas,
+    extract_source_mod_embeds,
     write_fbmod_streaming,
 )
 from .constants import H_FROSTY_LOC, H_MVDB, H_TABLE, H_TEXT
@@ -1444,9 +1445,11 @@ def write_standalone_skin_fbmod(
     dest_path: Path,
     *,
     title: str = "",
-    author: str = "BF1WeaponBase Skin Relocator",
-    version: str = "1.0",
+    author: str = "",
+    version: str = "",
     include_weapon_ebx: bool = True,
+    source_reader: FbmodReader | None = None,
+    title_suffix: str = "",
 ) -> dict[str, Any]:
     """Write one or more SkinRelocationResults into a single Frosty v5 .fbmod."""
     if not results:
@@ -1513,14 +1516,27 @@ def write_standalone_skin_fbmod(
                 }
             )
     merged_handlers = merge_table_handler_specs(all_handlers, owner="skin_pack")
+    embed_specs = extract_source_mod_embeds(source_reader)
     # Also merge duplicate H_MVDB specs targeting the same MVDB EBX
-    final_specs = default_frosty_embed_specs() + _merge_mvdb_and_loc_specs(encoded_specs + merged_handlers)
+    final_specs = embed_specs + _merge_mvdb_and_loc_specs(encoded_specs + merged_handlers)
 
-    safe_title = _sanitize_fbmod_title(
-        title or (f"Skin - {results[0].skin_slug}" if len(results) == 1 else f"Combined Skins ({len(results)})"),
-        results[0].skin_slug,
+    auto_suffix = title_suffix or ("(Skin)" if len(results) == 1 else "(Skins)")
+    details = build_derived_mod_details(
+        source_reader,
+        title=title,
+        title_suffix=auto_suffix,
+        fallback_title=_sanitize_fbmod_title(
+            title or (f"Skin - {results[0].skin_slug}" if len(results) == 1 else f"Combined Skins ({len(results)})"),
+            results[0].skin_slug,
+        ),
+        default_author="BF1WeaponBase Skin Relocator",
+        default_category="Skins",
+        default_version="1.0",
+        extra_description="Converted to additive selectable weapon skin(s).",
+        author=author,
+        version=version,
     )
-    details = [safe_title, author, "Skins", version, "Converted to additive selectable weapon skin(s).", ""]
+    safe_title = details[0]
     rec_cnt, payload_cnt = write_fbmod_streaming(dest_path, "bf1", BF1_STOCK_HEAD, details, final_specs)
     return {
         "output": str(dest_path),

@@ -330,6 +330,98 @@ def default_frosty_embed_specs() -> list[dict]:
     ]
 
 
+def extract_source_mod_embeds(source_reader: object | None) -> list[dict]:
+    """Copy Frosty v5 embed records (Icon + Screenshot0..3) from ``source_reader``.
+
+    Falls back to ``default_frosty_embed_specs()`` when ``source_reader`` is None
+    or contains no embed records.
+    """
+    if source_reader is None:
+        return default_frosty_embed_specs()
+    recs = getattr(source_reader, "records", None) or []
+    src_path = str(getattr(source_reader, "path", "") or "")
+    embeds: list[dict] = []
+    for rec in recs:
+        if rec.get("kind") != "embed":
+            continue
+        spec: dict = {
+            "kind": "embed",
+            "name": rec["name"],
+            "size": rec["size"],
+            "flags": rec["flags"],
+            "handler": rec["handler"],
+            "user_data": rec["user_data"],
+            "bundles": rec["bundles"],
+            "extra_bytes": rec["extra_bytes"],
+        }
+        if rec.get("index", -1) >= 0 and src_path:
+            spec["payload_slice"] = (src_path, rec["file_offset"], rec["stored_size"], rec["sha1"])
+        embeds.append(spec)
+    return embeds if embeds else default_frosty_embed_specs()
+
+
+def build_derived_mod_details(
+    source_reader: object | None,
+    *,
+    title: str = "",
+    title_suffix: str = "(Standalone)",
+    fallback_title: str = "",
+    default_author: str = "BF1WeaponBase",
+    default_category: str = "Weapons",
+    default_version: str = "1.0",
+    default_description: str = "",
+    author: str = "",
+    category: str = "",
+    version: str = "",
+    description: str = "",
+    extra_description: str = "",
+    sanitize_title_fn: object | None = None,
+) -> list[str]:
+    """Build Frosty v5 6-element ``details`` preserving original mod metadata.
+
+    Preserves the source mod's original Title (appending ``title_suffix`` when not
+    already present), Author, Category, Version, Description, and Link field.
+    """
+    src_details = list(getattr(source_reader, "details", None) or [])
+    while len(src_details) < 6:
+        src_details.append("")
+
+    orig_title = (src_details[0] or "").strip()
+    orig_author = (src_details[1] or "").strip()
+    orig_category = (src_details[2] or "").strip()
+    orig_version = (src_details[3] or "").strip()
+    orig_desc = (src_details[4] or "").strip()
+    orig_link = (src_details[5] or "").strip()
+
+    explicit_title = (title or "").strip()
+    suffix = (title_suffix or "").strip()
+    if orig_title:
+        if suffix and suffix.casefold() not in orig_title.casefold():
+            mod_title = f"{orig_title} {suffix}"
+        else:
+            mod_title = orig_title
+    else:
+        mod_title = (fallback_title or "").strip() or explicit_title
+        if suffix and mod_title and suffix.casefold() not in mod_title.casefold():
+            mod_title = f"{mod_title} {suffix}"
+
+    if sanitize_title_fn is not None and callable(sanitize_title_fn):
+        mod_title = str(sanitize_title_fn(mod_title))
+
+    mod_author = (author or "").strip() or orig_author or default_author
+    mod_category = (category or "").strip() or orig_category or default_category
+    mod_version = (version or "").strip() or orig_version or default_version
+
+    if description:
+        mod_desc = description.strip()
+    elif orig_desc:
+        mod_desc = f"{orig_desc}\n\n{extra_description.strip()}" if extra_description.strip() else orig_desc
+    else:
+        mod_desc = extra_description.strip() or default_description
+
+    return [mod_title, mod_author, mod_category, mod_version, mod_desc, orig_link]
+
+
 def write_fbmod_streaming(dest: Path, profile: str, head: int, details: list[str], specs: list[dict]) -> tuple[int, int]:
     """Write a Frosty v5 .fbmod streaming slice payloads in 4 MB chunks.
 

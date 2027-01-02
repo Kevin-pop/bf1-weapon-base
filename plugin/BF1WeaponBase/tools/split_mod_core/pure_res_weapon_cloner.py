@@ -21,8 +21,9 @@ from typing import Any
 from .binary_io import (
     BF1_STOCK_HEAD,
     FbmodReader,
-    default_frosty_embed_specs,
+    build_derived_mod_details,
     encode_cas,
+    extract_source_mod_embeds,
     write_fbmod_streaming,
 )
 from .constants import H_MVDB, H_TABLE, H_TEXT
@@ -1331,10 +1332,12 @@ def write_pure_res_standalone_fbmod(
     *,
     base_dir: str | Path,
     title: str = "",
-    author: str = "BF1WeaponBase PureResCloner",
-    version: str = "1.0",
+    author: str = "",
+    version: str = "",
     superbundle: str = "",
     bundle_type: int = 0x1173736B,
+    source_reader: FbmodReader | None = None,
+    title_suffix: str = "",
 ) -> dict[str, Any]:
     """Write one or more PureResCloneResult items into a single additive Frosty v5 .fbmod.
 
@@ -1444,17 +1447,27 @@ def write_pure_res_standalone_fbmod(
     first_res: PureResCloneResult = items[0]["result"]
     owner_tag = first_res.new_slug if len(items) == 1 else f"pure_res_pack_{len(items)}"
     merged_handlers = merge_table_handler_specs(all_handlers, owner=owner_tag)
-    final_specs = default_frosty_embed_specs() + bundle_specs + _merge_mvdb_and_loc_specs(asset_specs + merged_handlers, owner=owner_tag)
+    embed_specs = extract_source_mod_embeds(source_reader)
+    final_specs = embed_specs + bundle_specs + _merge_mvdb_and_loc_specs(asset_specs + merged_handlers, owner=owner_tag)
 
-    mod_title = _sanitize_fbmod_title(
-        title or (f"{first_res.new_slug} (Standalone)" if len(items) == 1 else f"Standalone Weapons Pack x{len(items)}"),
-        first_res.new_slug,
-    )
-    mod_desc = (
+    auto_suffix = title_suffix or ("(Standalone)" if len(items) == 1 else f"(Standalone Pack x{len(items)})")
+    extra_desc = (
         f"Standalone weapon(s) cloned from stock blueprint(s) with custom RES mesh/textures. "
         f"Additive-only: {len(all_recs)} assets, {len(mounted_kits_all)} kit table mount(s)."
     )
-    details = [mod_title, author, "Weapons", version, mod_desc, ""]
+    details = build_derived_mod_details(
+        source_reader,
+        title=title,
+        title_suffix=auto_suffix,
+        fallback_title=(first_res.new_slug if len(items) == 1 else f"Standalone Weapons Pack x{len(items)}"),
+        default_author="BF1WeaponBase PureResCloner",
+        default_category="Weapons",
+        default_version="1.0",
+        author=author,
+        version=version,
+        extra_description=extra_desc,
+    )
+    mod_title = details[0]
     slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, final_specs)
 
     verify_reader = FbmodReader(dest)

@@ -223,6 +223,7 @@ def fuse_mods(
                             skin_tmp,
                             title=an.mod_title or ip.stem,
                             include_weapon_ebx=False,
+                            source_reader=rd_pre,
                         )
                         effective_inputs[idx] = skin_tmp
                         wkeys = [r.weapon_key for r in skin_results]

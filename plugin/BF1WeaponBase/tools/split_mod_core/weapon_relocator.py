@@ -829,17 +829,20 @@ class WeaponRegistryMounter:
         class_mode: str = "follow_mod",
         target_classes: list[str] | None = None,
         title: str = "",
-        author: str = "BF1WeaponBase WeaponRelocator",
-        version: str = "1.0",
+        author: str = "",
+        version: str = "",
         superbundle: str = "win32/globals",
         bundle_type: int = 2,
+        source_reader: object | None = None,
+        title_suffix: str = "(Standalone)",
     ) -> dict[str, Any]:
         """Materialize a relocated standalone weapon as a valid additive-only Frosty v5 .fbmod."""
         from .binary_io import (
             BF1_STOCK_HEAD,
             FbmodReader,
-            default_frosty_embed_specs,
+            build_derived_mod_details,
             encode_cas,
+            extract_source_mod_embeds,
             write_fbmod_streaming,
         )
         from .ebx_codec import check_ebx_layout
@@ -903,14 +906,26 @@ class WeaponRegistryMounter:
         )
         specs.extend(mount_specs)
 
-        mod_title = _sanitize_fbmod_title(title, plan.new_slug)
-        mod_desc = (
+        extra_desc = (
             f"Auto-relocated standalone weapon '{plan.new_slug}' (from stock '{plan.weapon_key}'). "
             f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}, "
             f"{len(mount_specs)} kit table mount(s)."
         )
-        details = [mod_title, author, "Weapons", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
+        details = build_derived_mod_details(
+            source_reader,
+            title=title,
+            title_suffix=title_suffix,
+            fallback_title=_sanitize_fbmod_title(title, plan.new_slug),
+            default_author="BF1WeaponBase WeaponRelocator",
+            default_category="Weapons",
+            default_version="1.0",
+            author=author,
+            version=version,
+            extra_description=extra_desc,
+        )
+        mod_title = details[0]
+        embed_specs = extract_source_mod_embeds(source_reader)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, embed_specs + specs)
 
         verify_reader = FbmodReader(dest)
         rid_odd_ok = all(
@@ -946,17 +961,20 @@ class WeaponRegistryMounter:
         base_dir: str | Path | None = None,
         pack_slug: str = "combined_weapons",
         title: str = "",
-        author: str = "BF1WeaponBase WeaponRelocator",
-        version: str = "1.0",
+        author: str = "",
+        version: str = "",
         superbundle: str = "win32/globals",
         bundle_type: int = 2,
+        source_reader: object | None = None,
+        title_suffix: str = "",
     ) -> dict[str, Any]:
         """Materialize multiple relocated standalone weapons into one additive Frosty v5 .fbmod."""
         from .binary_io import (
             BF1_STOCK_HEAD,
             FbmodReader,
-            default_frosty_embed_specs,
+            build_derived_mod_details,
             encode_cas,
+            extract_source_mod_embeds,
             write_fbmod_streaming,
         )
         from .ebx_codec import check_ebx_layout
@@ -1058,14 +1076,27 @@ class WeaponRegistryMounter:
 
         specs = merge_table_handler_specs(raw_specs, owner=pack_slug)
         slugs = [it["result"].plan.new_slug for it in items]
-        mod_title = _sanitize_fbmod_title(title, pack_slug)
-        mod_desc = (
+        auto_suffix = title_suffix or f"(Standalone Pack x{len(items)})"
+        extra_desc = (
             f"Combined additive standalone weapons ({len(items)}): {', '.join(slugs)}. "
             f"{total_assets} assets across {len(bundle_names)} bundle(s), "
             f"{len(mounted_kits)} kit table mount(s)."
         )
-        details = [mod_title, author, "Weapons", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
+        details = build_derived_mod_details(
+            source_reader,
+            title=title,
+            title_suffix=auto_suffix,
+            fallback_title=_sanitize_fbmod_title(title, pack_slug),
+            default_author="BF1WeaponBase WeaponRelocator",
+            default_category="Weapons",
+            default_version="1.0",
+            author=author,
+            version=version,
+            extra_description=extra_desc,
+        )
+        mod_title = details[0]
+        embed_specs = extract_source_mod_embeds(source_reader)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, embed_specs + specs)
 
         verify_reader = FbmodReader(dest)
         return {

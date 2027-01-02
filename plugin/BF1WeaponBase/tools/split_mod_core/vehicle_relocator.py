@@ -1205,17 +1205,20 @@ class VehicleRegistryMounter:
         faction_mode: str = "follow_mod",
         target_factions: list[str] | None = None,
         title: str = "",
-        author: str = "BF1WeaponBase VehicleRelocator",
-        version: str = "1.0",
+        author: str = "",
+        version: str = "",
         superbundle: str = "win32/globals",
         bundle_type: int = 2,
+        source_reader: object | None = None,
+        title_suffix: str = "(Standalone)",
     ) -> dict[str, Any]:
         """Materialize a relocated standalone vehicle as a valid additive-only Frosty v5 .fbmod."""
         from .binary_io import (
             BF1_STOCK_HEAD,
             FbmodReader,
-            default_frosty_embed_specs,
+            build_derived_mod_details,
             encode_cas,
+            extract_source_mod_embeds,
             write_fbmod_streaming,
         )
         from .ebx_codec import check_ebx_layout
@@ -1287,14 +1290,25 @@ class VehicleRegistryMounter:
         )
         specs.extend(mount_specs)
 
-        mod_title = title.strip() or f"Standalone Vehicle - {plan.new_slug}"
-        mod_desc = (
+        extra_desc = (
             f"Auto-relocated standalone vehicle '{plan.new_slug}' (from stock '{plan.vehicle_key}'). "
             f"Additive-only: {len(all_recs)} assets in bundle {full_bundle_name}, "
             f"{len(mount_specs)} bundle collection mount(s)."
         )
-        details = [mod_title, author, "Vehicles", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
+        details = build_derived_mod_details(
+            source_reader,
+            title=title,
+            title_suffix=title_suffix,
+            fallback_title=f"Standalone Vehicle - {plan.new_slug}",
+            default_author="BF1WeaponBase VehicleRelocator",
+            default_category="Vehicles",
+            default_version="1.0",
+            author=author,
+            version=version,
+            extra_description=extra_desc,
+        )
+        embed_specs = extract_source_mod_embeds(source_reader)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, embed_specs + specs)
 
         # Round-trip verify with FbmodReader
         verify_reader = FbmodReader(dest)
@@ -1321,17 +1335,20 @@ class VehicleRegistryMounter:
         base_dir: str | Path | None = None,
         pack_slug: str = "combined_vehicles",
         title: str = "",
-        author: str = "BF1WeaponBase VehicleRelocator",
-        version: str = "1.0",
+        author: str = "",
+        version: str = "",
         superbundle: str = "win32/globals",
         bundle_type: int = 2,
+        source_reader: object | None = None,
+        title_suffix: str = "",
     ) -> dict[str, Any]:
         """Materialize multiple relocated standalone vehicles into one additive Frosty v5 .fbmod."""
         from .binary_io import (
             BF1_STOCK_HEAD,
             FbmodReader,
-            default_frosty_embed_specs,
+            build_derived_mod_details,
             encode_cas,
+            extract_source_mod_embeds,
             write_fbmod_streaming,
         )
         from .ebx_codec import check_ebx_layout
@@ -1427,14 +1444,26 @@ class VehicleRegistryMounter:
 
         specs = merge_table_handler_specs(raw_specs, owner=pack_slug)
         slugs = [it["result"].plan.new_slug for it in items]
-        mod_title = title.strip() or f"Standalone Vehicles Pack - {pack_slug}"
-        mod_desc = (
+        auto_suffix = title_suffix or f"(Standalone Pack x{len(items)})"
+        extra_desc = (
             f"Combined additive standalone vehicles ({len(items)}): {', '.join(slugs)}. "
             f"{total_assets} assets across {len(bundle_names)} bundle(s), "
             f"{len(mounted_collections)} collection mount(s)."
         )
-        details = [mod_title, author, "Vehicles", version, mod_desc, ""]
-        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, default_frosty_embed_specs() + specs)
+        details = build_derived_mod_details(
+            source_reader,
+            title=title,
+            title_suffix=auto_suffix,
+            fallback_title=f"Standalone Vehicles Pack - {pack_slug}",
+            default_author="BF1WeaponBase VehicleRelocator",
+            default_category="Vehicles",
+            default_version="1.0",
+            author=author,
+            version=version,
+            extra_description=extra_desc,
+        )
+        embed_specs = extract_source_mod_embeds(source_reader)
+        slots, nbytes = write_fbmod_streaming(dest, "bf1", BF1_STOCK_HEAD, details, embed_specs + specs)
 
         verify_reader = FbmodReader(dest)
         return {

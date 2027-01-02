@@ -2042,8 +2042,8 @@ def make_handler(job: JobState):
                                     out_file,
                                     base_dir=base_dir,
                                     pack_slug=pack_slug,
-                                    title=pack_title,
-                                    version="1.0",
+                                    title=pack_name_raw,
+                                    source_reader=reader,
                                 )
                                 mounted_cols = info.get("mounted_collections") or []
                                 custom_unm = info.get("unmounted_custom_factions") or []
@@ -2102,8 +2102,8 @@ def make_handler(job: JobState):
                                         base_dir=base_dir,
                                         faction_mode=fac_mode,
                                         target_factions=fac_targets,
-                                        title=title or f"Standalone Vehicle - {plan.new_slug}",
-                                        version="1.0",
+                                        title=title,
+                                        source_reader=reader,
                                     )
                                     mounted_cols = info.get("mounted_collections") or []
                                     custom_unm = info.get("unmounted_custom_factions") or []
@@ -2242,7 +2242,8 @@ def make_handler(job: JobState):
                         results,
                         base_d,
                         dest,
-                        title=str(body.get("title") or "").strip() or f"Skin - {results[0].skin_slug}",
+                        title=str(body.get("title") or "").strip(),
+                        source_reader=reader,
                     )
                     info["ok"] = True
                     info["warnings"] = list(dict.fromkeys(warnings_all))
@@ -2548,8 +2549,8 @@ def make_handler(job: JobState):
                                     out_file,
                                     base_dir=wep_base_dir,
                                     pack_slug=pack_slug,
-                                    title=pack_title,
-                                    version="1.0",
+                                    title=pack_name_raw,
+                                    source_reader=reader,
                                 )
                                 mounted_kits = info.get("mounted_kits") or []
                                 custom_unm_f = info.get("unmounted_custom_factions") or []
@@ -2622,8 +2623,8 @@ def make_handler(job: JobState):
                                         target_factions=fac_targets,
                                         class_mode=cls_mode,
                                         target_classes=cls_targets,
-                                        title=title or f"Standalone Weapon - {plan.new_slug}",
-                                        version="1.0",
+                                        title=title,
+                                        source_reader=reader,
                                     )
                                     mounted_kits = info.get("mounted_kits") or []
                                     custom_unm_f = info.get("unmounted_custom_factions") or []
@@ -2736,8 +2737,8 @@ def make_handler(job: JobState):
                                         pure_res_batch,
                                         out_file,
                                         base_dir=wep_base_dir,
-                                        title=pack_title,
-                                        version="1.0",
+                                        title=pack_name_raw,
+                                        source_reader=reader,
                                     )
                                     mounted_kits = info.get("mounted_kits") or []
                                     _emit(
@@ -2774,8 +2775,8 @@ def make_handler(job: JobState):
                                             [pit],
                                             out_file,
                                             base_dir=wep_base_dir,
-                                            title=pit["title"] or f"Standalone Weapon - {cres.new_slug}",
-                                            version="1.0",
+                                            title=pit["title"],
+                                            source_reader=reader,
                                         )
                                         mounted_kits = info.get("mounted_kits") or []
                                         _emit(
